@@ -37,9 +37,13 @@ extension DemoSelfCheck {
         guard try await hits("harbour", from: .space(redCross.id)).contains(where: isEventFile) else {
             throw Failure(description: "the sealed shift's file wasn't found inside its space")
         }
+        // ("rota" also starts "rotation", the lecture's slides, which are found everywhere, rightly.)
         for workplace: Workplace in [.everywhere, .space(uni.id), .inbox] {
-            for word in ["harbour", "rota"] {
-                if try await hits(word, from: workplace).contains(where: isEventFile) {
+            for word in ["harbour", "rota", "shift"] {
+                let leaked = try await hits(word, from: workplace).contains {
+                    Self.container(of: $0.item) == .space(redCross.id) || $0.title == "Shift rota.pdf"
+                }
+                if leaked {
                     throw Failure(description: "the sealed shift's file was found from \(workplace) by \"\(word)\"")
                 }
             }

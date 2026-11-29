@@ -199,6 +199,35 @@ A Windows or phone version, sync between devices, a different local model (if Ap
 Keep this section current. Newest first.
 
 ### Decisions
+- **Phase 5 as built: meaning and the text of files (2026-11-27).** The rules that came out of it:
+  - **Index schema 5.** Notes are chunked by Markdown structure (about 1,000 characters, at most 1,600), files
+    by page; chunks carry their vector (Float32, normalized) and the stamp of the model that made it. Files are
+    rows with an origin (a container's folder, or an event folder), a text state and a count of readings
+    started; their pages are in full-text and trigram tables of their own. Files are diffed at each refresh,
+    so text is read again only when a file's size or date changes. The walk now goes into `Attachments`
+    folders (before, attachments weren't indexed at all, not even by name).
+  - **Reading files**: PDFs with PDFKit, imported by class only (the module brings AppKit along), and pages
+    without text with Vision; pictures with Vision after an ImageIO header check (100 megapixels at most,
+    decoded at most 4,096 pixels); plain text by the indexer itself. A reading is counted before it starts, so
+    a file that crashes or hangs twice isn't tried again until it changes; a reading has a two-minute deadline
+    that cancelling the pass cuts short; what was read of a file that changed meanwhile is thrown away. When
+    Vision fails, simpler settings are tried (on the macOS 27 runner the first request failed with an unknown
+    error; on macOS 26 it works).
+  - **Event files** are indexed into their subject's home space only (`CalendarReach.indexedHomes`), removed
+    from every other space before anything is added, and indexed nowhere without a usable home, so a sealed
+    space's event files are found only inside it. The app works the homes out at once, never after a pause,
+    whenever the events, a home or an event folder change.
+  - **Search** shows results by words at once and fuses those by meaning in (reciprocal rank fusion, k = 60);
+    a similarity under 0.35 is not shown. **Related** comes from the note's own space's workplace and leaves
+    out what the note links to or embeds. `related` returns `SearchHit`s, notes and files.
+  - **Pausing changed:** `Indexer.pause()` now holds back only reading files and making vectors, never the
+    indexing of notes (phase 2's pause also held back refreshes; the app never used it). Low Power Mode and
+    Settings › Files pause; search by words never falls behind.
+  - **Measured:** `RetrievalBenchmark` asks ten demo questions phrased away from the notes' words, on a copy of
+    the demo library, and reports how many find their note or file in the top five; the diagnostics report and
+    the crash check run it with the real embedder.
+  - **Timing tests** measure the thread's CPU time: on the macOS 26 runner the Vision tests running at the same
+    moment slowed a wall-clock measurement past its bound.
 - **Check everything after phase 5 (user, 2026-11-25):** "once you finish this phase check for everythinggg,
   security, functionability and everything". Before 0.3.0 is released, the review is wider than section R:
   security and sealing, every feature against this brief (does it work as described), data safety,

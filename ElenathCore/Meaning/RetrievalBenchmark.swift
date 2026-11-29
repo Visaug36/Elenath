@@ -16,6 +16,10 @@ public enum RetrievalBenchmark {
         public var found: Int
         /// The questions whose note or file wasn't among the first `topCount` results.
         public var missed: [String]
+        /// Results found by meaning alone (not by words) for `questions`, in all: how much meaning adds.
+        public var shown = 0
+        /// Results found by meaning alone for `unrelatedQuestions`, in all: noise, which should be none.
+        public var noise = 0
     }
 
     /// How far down the results the expected one may be.
@@ -36,12 +40,43 @@ public enum RetrievalBenchmark {
         Question(text: "Inertia of a ring around its centre", expected: "Formula sheet.pdf"),
     ]
 
+    /// Questions the demo library has nothing about: whatever meaning search shows for them is noise.
+    public static let unrelatedQuestions = [
+        "How long should sourdough rise?",
+        "Which vaccines does a puppy need?",
+        "Best time of year to visit Lisbon",
+        "How do I patch a bicycle tyre?",
+        "A good recipe for lentil soup",
+    ]
+
     /// Writes the demo library into `folder` (empty, or not there yet), indexes it with `embedder`, and with
     /// `extractor` for its files, asks every question by meaning from everywhere, and scores the answers. Nothing
     /// outside `folder` is read or written.
     public static func run(
         embedder: any Embedder, extractor: (any TextExtractor)?, in folder: URL, now: Date = Date()
     ) async throws -> Score {
+        let retrieval = try await prepare(embedder: embedder, extractor: extractor, in: folder, now: now)
+        return try await score(retrieval)
+    }
+
+    /// The score for each of `standOuts` (`Retrieval.defaultStandOut`), on one indexed copy of the demo library:
+    /// what chooses the cut.
+    public static func sweep(
+        standOuts: [Float], embedder: any Embedder, extractor: (any TextExtractor)?, in folder: URL,
+        now: Date = Date()
+    ) async throws -> [(standOut: Float, score: Score)] {
+        let retrieval = try await prepare(embedder: embedder, extractor: extractor, in: folder, now: now)
+        var scores: [(standOut: Float, score: Score)] = []
+        for standOut in standOuts {
+            await retrieval.setStandOut(standOut)
+            scores.append((standOut, try await score(retrieval)))
+        }
+        return scores
+    }
+
+    private static func prepare(
+        embedder: any Embedder, extractor: (any TextExtractor)?, in folder: URL, now: Date
+    ) async throws -> Retrieval {
         let fileSystem = LocalFileSystem()
         let root = folder.appending(component: "Library", directoryHint: .isDirectory)
         let safety = folder.appending(component: "Safety", directoryHint: .isDirectory)
@@ -60,6 +95,10 @@ public enum RetrievalBenchmark {
         await indexer.embedAll()
         let retrieval = Retrieval(indexDirectory: index, spaces: { await catalog.spaces() })
         await retrieval.setEmbedder(embedder)
+        return retrieval
+    }
+
+    private static func score(_ retrieval: Retrieval) async throws -> Score {
         var score = Score(asked: 0, found: 0, missed: [])
         for question in questions {
             score.asked += 1
@@ -70,7 +109,19 @@ public enum RetrievalBenchmark {
             } else {
                 score.missed.append(question.text)
             }
+            score.shown += try await meaningOnly(question.text, retrieval)
+        }
+        for question in unrelatedQuestions {
+            score.noise += try await meaningOnly(question, retrieval)
         }
         return score
+    }
+
+    /// How many results meaning search adds to those by words.
+    private static func meaningOnly(_ text: String, _ retrieval: Retrieval) async throws -> Int {
+        let query = SearchQuery(text: text, limit: 50)
+        let byWords = Set(try await retrieval.search(query, from: .everywhere).map(\.item))
+        return try await retrieval.searchByMeaning(query, from: .everywhere).filter { !byWords.contains($0.item) }
+            .count
     }
 }

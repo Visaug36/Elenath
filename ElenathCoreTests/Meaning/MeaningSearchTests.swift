@@ -1,6 +1,7 @@
-import ElenathCore
 import Foundation
 import Testing
+
+@testable import ElenathCore
 
 /// Search by meaning fused with keyword search, and related notes, with the stand-in embedder: texts that
 /// share words are close.
@@ -41,6 +42,51 @@ struct MeaningSearchTests {
             build(&query)
             return try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title)
         }
+    }
+
+    @Test("When every text looks somewhat alike, only what stands out comes out by meaning")
+    func onlyWhatStandsOut() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.space("Uni")
+        try fixture.write("Momentum of a spinning wheel is conserved.\n", to: "Uni/Momentum.md")
+        let others = [
+            "Bread": "Flour, water and salt, left to rise overnight.",
+            "Lisbon": "Trams climb the hills above the river.",
+            "Puppy": "Vaccinations at eight and twelve weeks.",
+            "Garden": "Tomatoes want sun and a deep watering.",
+            "Chess": "Control the centre and castle early.",
+            "Coffee": "Grind just before brewing, two minutes steeping.",
+            "Bikes": "Patch the inner tube, then check the tyre wall.",
+            "Soup": "Lentils, carrots and cumin simmered slowly.",
+            "Taxes": "Receipts kept in one folder until April.",
+            "Choir": "Tenors breathe before the long phrase.",
+        ]
+        for (title, text) in others {
+            try fixture.write(text + "\n", to: "Uni/\(title).md")
+        }
+        let indexer = fixture.indexer()
+        let retrieval = fixture.retrieval()
+        let embedder = HashingEmbedder(bias: 1.5)
+        await indexer.refreshAll()
+        await indexer.setEmbedder(embedder)
+        await retrieval.setEmbedder(embedder)
+        await indexer.embedAll()
+        let query = SearchQuery(text: "spinning wheel conserved", limit: 20)
+        let found = try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title)
+        #expect(found == ["Momentum"])
+        // Without the cut, the fixed similarity lets every unrelated note through: what this test guards.
+        await retrieval.setStandOut(0)
+        let everything = try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title)
+        #expect(everything.count == others.count + 1)
+    }
+
+    @Test("The stand-out cut: mean plus that many standard deviations, and nothing for too few scores")
+    func standOutCut() {
+        #expect(Retrieval.standOutCut([0.5, 0.6, 0.7], by: 1.5) == -.infinity)
+        let scores: [Float] = [0.6, 0.6, 0.6, 0.6, 0.8, 0.8, 0.8, 0.8]
+        #expect(abs(Retrieval.standOutCut(scores, by: 1.5) - (0.7 + 1.5 * 0.1)) < 0.0001)
+        #expect(Retrieval.standOutCut(scores, by: 0) == -.infinity)
     }
 
     @Test func meaningFindsWhatEveryWordWouldMiss() async throws {

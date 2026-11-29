@@ -30,6 +30,19 @@ struct RetrievalBenchmarkTests {
         }
     }
 
+    @Test("A sweep scores each cut on one indexed copy, and a cut of zero lets more through")
+    func sweep() async throws {
+        let folder = try TempFolder()
+        defer { folder.remove() }
+        let scores = try await RetrievalBenchmark.sweep(
+            standOuts: [0, 1.5], embedder: HashingEmbedder(bias: 1.5), extractor: nil, in: folder.child("Sweep"),
+            now: Date(timeIntervalSince1970: 1_794_321_000))
+        #expect(scores.map(\.standOut) == [0, 1.5])
+        let (open, cut) = (scores[0].score, scores[1].score)
+        #expect(open.noise > cut.noise)
+        #expect(open.shown > cut.shown)
+    }
+
     @Test("The backlog counts the files and passages still to do, and empties as they are done")
     func backlog() async throws {
         let fixture = try await LibraryFixture()

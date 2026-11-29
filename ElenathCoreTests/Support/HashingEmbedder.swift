@@ -4,10 +4,14 @@ import Foundation
 /// A stand-in for the real embedder: each word (lowercased letters and digits) is hashed into one of
 /// `dimension` slots with a sign, and the sum is normalized. Texts that share words come out close, the same
 /// on every machine, without a model.
+///
+/// With a `bias`, every vector also leans the same way, as a contextual embedding's do: then texts that share
+/// no word still come out fairly close (about bias² / (1 + bias²)), and only a closeness that stands out tells.
 struct HashingEmbedder: Embedder {
     var dimension = 64
     var scripts: [String] = [Script.latin]
     var revision = 1
+    var bias: Float = 0
 
     func models() async -> [EmbeddingModel] {
         scripts.map {
@@ -23,7 +27,10 @@ struct HashingEmbedder: Embedder {
                 let hash = Self.fnv1a(word)
                 vector[Int(hash % UInt64(model.dimension))] += hash >> 63 == 0 ? 1 : -1
             }
-            return VectorMath.normalized(vector)
+            guard bias > 0, let own = VectorMath.normalized(vector) else { return VectorMath.normalized(vector) }
+            // The same direction for every text: all slots alike.
+            let shared = bias / Float(model.dimension).squareRoot()
+            return VectorMath.normalized(own.map { $0 + shared })
         }
     }
 

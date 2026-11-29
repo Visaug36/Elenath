@@ -80,8 +80,27 @@ extension DemoSelfCheck {
 
         // The diagnostics report, the retrieval benchmark included, runs on the demo and names no note.
         let report = await Diagnostics.run(model: model)
-        for line in report.split(separator: "\n") where line.contains("benchmark") || line.contains("Files:") {
+        for line in report.split(separator: "\n")
+        where line.contains("benchmark") || line.contains("Files:") || line.contains("meaning alone") {
             say("SELF-CHECK note: \(line.trimmingCharacters(in: .whitespaces))")
+        }
+        try await sweepStandOut()
+    }
+
+    /// How each cut does with this runner's embedder: the questions found, and what meaning alone adds for them and
+    /// for unrelated questions. What chooses `Retrieval.defaultStandOut`.
+    private func sweepStandOut() async throws {
+        guard !(model.meaningScripts?.isEmpty ?? true) else { return }
+        let folder = FileManager.default.temporaryDirectory.appending(
+            component: "Elenath-sweep-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let scores = try await RetrievalBenchmark.sweep(
+            standOuts: [0, 1, 1.5, 2, 2.5, 3], embedder: ContextualEmbedder(), extractor: SystemTextExtractor(),
+            in: folder)
+        for (standOut, score) in scores {
+            say(
+                "SELF-CHECK note: stand out \(standOut): \(score.found) of \(score.asked) found, \(score.shown) by meaning alone, noise \(score.noise), missed \(score.missed)"
+            )
         }
     }
 

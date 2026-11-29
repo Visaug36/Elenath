@@ -155,6 +155,9 @@ enum Diagnostics {
             lines.append(
                 "  Retrieval benchmark: \(score.found) of \(score.asked) in the top \(RetrievalBenchmark.topCount), in \(format(clock.now - start))"
             )
+            lines.append(
+                "  Found by meaning alone: \(score.shown) for the questions, \(score.noise) for unrelated ones (should be few)"
+            )
             for question in score.missed {
                 lines.append("    Missed: \(question)")
             }

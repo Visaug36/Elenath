@@ -173,6 +173,14 @@ public actor Retrieval {
     /// How close a chunk must be to count as about the same thing: the dot product of normalized vectors.
     /// Measured with `RetrievalBenchmark` on the real embedder; nothing below it is shown.
     public static let minimumSimilarity: Float = 0.35
+    /// How far above a question's usual closeness a chunk must be, in standard deviations of how close every
+    /// chunk of the index is to it. Contextual embeddings make most texts look fairly close to each other, so a
+    /// fixed similarity lets everything through; what stands out is what is about the question. Chosen with
+    /// `RetrievalBenchmark` on the real embedder (CLAUDE.md, "Phase 5 as built").
+    public static let defaultStandOut: Float = 1.5
+    /// Fewer chunks than this tell too little to say what stands out: only `minimumSimilarity` applies.
+    static let standOutMinimumCount = 8
+    private var standOut = Retrieval.defaultStandOut
     /// Reciprocal rank fusion's constant: a hit's score is the sum of 1 / (k + rank) over the rankings.
     static let fusionConstant = 60.0
 
@@ -300,6 +308,11 @@ public actor Retrieval {
 
     // MARK: - Meaning
 
+    /// For the benchmark: how many standard deviations a chunk must stand out by (`defaultStandOut`).
+    func setStandOut(_ value: Float) {
+        standOut = value
+    }
+
     /// The embedder whose vectors meaning search and related notes use; nil leaves them out.
     public func setEmbedder(_ embedder: (any Embedder)?) {
         self.embedder = embedder
@@ -317,11 +330,17 @@ public actor Retrieval {
             let vector = try await embedder.vectors(for: [text], with: model).first ?? nil
         else { return keyword }
         let words = SearchTerms(query.text).words
-        var scored: [(score: Float, hit: SearchHit)] = []
+        var searched: [(index: SpaceIndex, filter: IndexFilter)] = []
         for index in try await readable(from: workplace) {
-            guard let filter = Retrieval.filter(for: query, in: index.container, from: workplace) else { continue }
-            let best = try bestChunks(in: index, model: model, near: vector, limit: query.limit)
-            scored += try Retrieval.hits(for: best, in: index, filter: filter, terms: words)
+            if let filter = Retrieval.filter(for: query, in: index.container, from: workplace) {
+                searched.append((index, filter))
+            }
+        }
+        let matches = try bestChunks(in: searched.map(\.index), model: model, near: vector, limit: query.limit)
+        var scored: [(score: Float, hit: SearchHit)] = []
+        for (index, filter) in searched {
+            scored += try Retrieval.hits(
+                for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: filter, terms: words)
         }
         scored.sort { $0.score > $1.score }
         return Retrieval.fused(keyword, scored.map(\.hit), limit: query.limit)
@@ -343,12 +362,12 @@ public actor Retrieval {
         for model in await embedder.models() {
             let own = try cachedVectors(home, model: model).filter { $0.note == rowID }.map(\.vector)
             guard let mean = VectorMath.mean(own).flatMap(VectorMath.normalized) else { continue }
+            let matches = try bestChunks(
+                in: readable, model: model, near: mean, limit: limit, skippingNotes: linkedNotes,
+                skippingFiles: linkedFiles, skippingIn: home)
             for index in readable {
-                let isHome = index.container == note.container
-                let matches = try bestChunks(
-                    in: index, model: model, near: mean, limit: limit, skippingNotes: isHome ? linkedNotes : [],
-                    skippingFiles: isHome ? linkedFiles : [])
-                for (score, hit) in try Retrieval.hits(for: matches, in: index, filter: IndexFilter(), terms: [])
+                for (score, hit) in try Retrieval.hits(
+                    for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: IndexFilter(), terms: [])
                 where score > (best[hit.item]?.score ?? -1) {
                     best[hit.item] = (score, hit)
                 }
@@ -369,29 +388,52 @@ public actor Retrieval {
 
     /// The notes and files of an index with a chunk closest to `vector`, best chunk each, at least
     /// `minimumSimilarity`, at most `limit` of them.
+    /// The notes and files of each index with a chunk close to `vector`, best chunk each, at most `limit` per
+    /// index, by the index's identity. One cut for them all: at least `minimumSimilarity`, and standing out
+    /// (`standOutCut`) among every chunk of `indexes` the question may read, so a small space is judged with the
+    /// rest. The notes and files to skip are skipped in `skippingIn` alone.
     private func bestChunks(
-        in index: SpaceIndex, model: EmbeddingModel, near vector: [Float], limit: Int,
-        skippingNotes: Set<Int64> = [], skippingFiles: Set<Int64> = []
-    ) throws -> [ChunkMatch] {
-        var best: [ChunkOwner: (chunk: ChunkVector, score: Float)] = [:]
-        for chunk in try cachedVectors(index, model: model) {
-            let owner: ChunkOwner
-            if let note = chunk.note {
-                guard !skippingNotes.contains(note) else { continue }
-                owner = .note(note)
-            } else if let file = chunk.file {
-                guard !skippingFiles.contains(file) else { continue }
-                owner = .file(file)
-            } else {
-                continue
-            }
-            let score = VectorMath.dot(vector, chunk.vector)
-            if score >= Retrieval.minimumSimilarity, score > (best[owner]?.score ?? -1) {
-                best[owner] = (chunk, score)
+        in indexes: [SpaceIndex], model: EmbeddingModel, near vector: [Float], limit: Int,
+        skippingNotes: Set<Int64> = [], skippingFiles: Set<Int64> = [], skippingIn skipped: SpaceIndex? = nil
+    ) throws -> [ObjectIdentifier: [ChunkMatch]] {
+        var scored: [(index: ObjectIdentifier, owner: ChunkOwner, chunk: ChunkVector, score: Float)] = []
+        for index in indexes {
+            let skips = index === skipped
+            for chunk in try cachedVectors(index, model: model) {
+                let owner: ChunkOwner
+                if let note = chunk.note {
+                    guard !(skips && skippingNotes.contains(note)) else { continue }
+                    owner = .note(note)
+                } else if let file = chunk.file {
+                    guard !(skips && skippingFiles.contains(file)) else { continue }
+                    owner = .file(file)
+                } else {
+                    continue
+                }
+                scored.append((ObjectIdentifier(index), owner, chunk, VectorMath.dot(vector, chunk.vector)))
             }
         }
-        return best.map { (owner: $0.key, chunk: $0.value.chunk, score: $0.value.score) }
-            .sorted { $0.score > $1.score }.prefix(limit).map { $0 }
+        let cut = max(Retrieval.minimumSimilarity, Retrieval.standOutCut(scored.map(\.score), by: standOut))
+        var best: [ObjectIdentifier: [ChunkOwner: (chunk: ChunkVector, score: Float)]] = [:]
+        for match in scored where match.score >= cut {
+            if match.score > (best[match.index]?[match.owner]?.score ?? -1) {
+                best[match.index, default: [:]][match.owner] = (match.chunk, match.score)
+            }
+        }
+        return best.mapValues { chunks in
+            chunks.map { (owner: $0.key, chunk: $0.value.chunk, score: $0.value.score) }
+                .sorted { $0.score > $1.score }.prefix(limit).map { $0 }
+        }
+    }
+
+    /// The closeness a chunk needs to stand out among `scores`: their mean plus `standOut` standard deviations.
+    /// Nothing (minus infinity) when there are too few to tell, or `standOut` isn't positive.
+    static func standOutCut(_ scores: [Float], by standOut: Float) -> Float {
+        guard scores.count >= standOutMinimumCount, standOut > 0 else { return -.infinity }
+        let count = Float(scores.count)
+        let mean = scores.reduce(0, +) / count
+        let variance = scores.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / count
+        return mean + standOut * variance.squareRoot()
     }
 
     /// Search hits for chunk matches that pass the filter, each with its chunk's text as the snippet.

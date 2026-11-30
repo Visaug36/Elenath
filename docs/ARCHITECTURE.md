@@ -1263,15 +1263,20 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
   then file names).
   `Retrieval.searchByMeaning(_:from:)` adds a meaning ranking: the question's vector against every chunk the
   workplace may read (through `Reach`, with the same space, folder, tag, kind and date filters), best chunk
-  per note, at least `Retrieval.minimumSimilarity`. The two lists are fused by **reciprocal rank fusion**
+  per note, at least `Retrieval.minimumSimilarity` and **standing out**: at least `Retrieval.defaultStandOut`
+  standard deviations above the mean closeness of every chunk the question may read, over all the containers it
+  reads at once (contextual embeddings make most texts look fairly close; with fewer than 8 chunks only the
+  minimum applies). Related notes use the same cut. The two lists are fused by **reciprocal rank fusion**
   (score = Σ 1 / (60 + rank)); a meaning hit's snippet is its chunk's text. `Retrieval.setEmbedder(_:)` and
   `Indexer.setEmbedder(_:)` take the same embedder.
 - **Keyword first:** questions of one or two characters, and questions no model can read, are keyword only,
   and keyword results never wait for vectors. The app shows keyword results at once and fuses the meaning
   results in when they arrive.
 - **Measured, not assumed:** `RetrievalBenchmark` holds demo questions with the notes they should find
-  (from `DemoLibrary`); its score (the share of questions whose note is in the top 5) is in the diagnostics
-  report on the real embedder, and decides between embedder options.
+  (from `DemoLibrary`) and questions the demo has nothing about; its score (how many questions find their
+  note in the top 5, and what meaning alone adds for both kinds) is in the diagnostics report on the real
+  embedder, and `sweep` compares cuts on one indexed copy (the crash check prints it): it decides between
+  embedder options and chose the stand-out cut.
 
 ### Related notes
 

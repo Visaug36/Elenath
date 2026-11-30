@@ -49,12 +49,15 @@ extension DemoSelfCheck {
             }
         }
 
-        // Meaning, when this Mac has an embedding model.
+        // Meaning, when this Mac has an embedding model. macOS may deliver it after launch: the app looks again
+        // until it does (`retryForModelIfWaiting`), and every passage gets its meaning then.
         let lecture = NoteRef(container: .space(uni.id), path: ItemPath("Physics/Lecture 7 notes.md")!)
-        if model.meaningScripts?.isEmpty ?? true {
+        if try await !waitForEmbeddingModel() {
             say("SELF-CHECK note: no embedding model on this Mac; search by meaning and related notes are off")
         } else {
-            try await waitForBackground("the passages to get their meaning") { $0.passagesWaiting == 0 }
+            try await waitForBackground("the passages to get their meaning") {
+                $0.passagesWaiting == 0 && $0.passagesWithoutModel == 0
+            }
             let related = try await retrieval.related(to: lecture, from: .space(uni.id), limit: 5)
             for hit in related where Self.container(of: hit.item) == .space(redCross.id) {
                 throw Failure(description: "a note related to a lecture came from the sealed space")
@@ -90,7 +93,7 @@ extension DemoSelfCheck {
     /// How each cut does with this runner's embedder: the questions found, and what meaning alone adds for them and
     /// for unrelated questions. What chooses `Retrieval.defaultStandOut`.
     private func sweepStandOut() async throws {
-        guard !(model.meaningScripts?.isEmpty ?? true) else { return }
+        guard await !(model.services?.indexer.embeddingScripts().isEmpty ?? true) else { return }
         let folder = FileManager.default.temporaryDirectory.appending(
             component: "Elenath-sweep-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -110,6 +113,17 @@ extension DemoSelfCheck {
         case .file(let container, _): container
         case .eventFile(let container, _, _): container
         }
+    }
+
+    /// Whether the embedder has a model, waiting up to two minutes for macOS to deliver one.
+    private func waitForEmbeddingModel() async throws -> Bool {
+        guard let services = model.services else { return false }
+        let deadline = ContinuousClock.now + .seconds(120)
+        while await services.indexer.embeddingScripts().isEmpty {
+            guard ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .seconds(1))
+        }
+        return true
     }
 
     /// Waits until the background pass has stopped and the backlog is as `done` says.

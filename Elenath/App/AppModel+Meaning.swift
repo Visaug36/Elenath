@@ -44,7 +44,29 @@ extension AppModel {
             } while backgroundIndexingAgain && session == librarySession && !Task.isCancelled
             if session == librarySession {
                 backgroundIndexing = nil
+                retryForModelIfWaiting()
             }
+        }
+    }
+
+    /// While passages wait for a model macOS hasn't delivered yet, looks again later: 30 seconds, then twice as
+    /// long each time, at most every ten minutes. Once nothing waits for a model, the interval starts over.
+    private func retryForModelIfWaiting() {
+        guard indexBacklog.passagesWithoutModel > 0 else {
+            modelRetryDelay = .seconds(30)
+            return
+        }
+        guard modelRetry == nil else { return }
+        let session = librarySession
+        let delay = modelRetryDelay
+        modelRetryDelay = min(delay * 2, .seconds(600))
+        modelRetry = Task {
+            try? await Task.sleep(for: delay)
+            guard session == librarySession, !Task.isCancelled else { return }
+            modelRetry = nil
+            // Asked afresh: the model may be there now.
+            meaningScripts = nil
+            scheduleBackgroundIndexing()
         }
     }
 

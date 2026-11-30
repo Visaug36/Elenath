@@ -140,6 +140,9 @@ final class AppModel {
     @ObservationIgnored var eventFolderTask: Task<Void, Never>?
     @ObservationIgnored var eventFoldersAgain = false
     @ObservationIgnored var powerObserver: (any NSObjectProtocol)?
+    /// Looks again for an embedding model while passages wait for one, at growing intervals.
+    @ObservationIgnored var modelRetry: Task<Void, Never>?
+    @ObservationIgnored var modelRetryDelay: Duration = .seconds(30)
 
     // MARK: - Editing and importing
 
@@ -631,6 +634,9 @@ final class AppModel {
         closeSession()
         backgroundIndexing?.cancel()
         backgroundIndexing = nil
+        modelRetry?.cancel()
+        modelRetry = nil
+        modelRetryDelay = .seconds(30)
         eventFolderTask?.cancel()
         eventFolderTask = nil
         indexBacklog = IndexBacklog()

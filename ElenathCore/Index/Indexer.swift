@@ -47,12 +47,18 @@ public struct IndexBacklog: Hashable, Sendable {
     /// Files whose text was read, and files that couldn't be read (broken, locked, too slow).
     public var filesRead = 0
     public var filesUnreadable = 0
+    /// Passages in a script the embedder has no model for yet: macOS may still deliver one while Elenath runs.
+    public var passagesWithoutModel = 0
 
-    public init(filesWaiting: Int = 0, passagesWaiting: Int = 0, filesRead: Int = 0, filesUnreadable: Int = 0) {
+    public init(
+        filesWaiting: Int = 0, passagesWaiting: Int = 0, filesRead: Int = 0, filesUnreadable: Int = 0,
+        passagesWithoutModel: Int = 0
+    ) {
         self.filesWaiting = filesWaiting
         self.passagesWaiting = passagesWaiting
         self.filesRead = filesRead
         self.filesUnreadable = filesUnreadable
+        self.passagesWithoutModel = passagesWithoutModel
     }
 }
 
@@ -486,6 +492,7 @@ public actor Indexer {
             backlog.passagesWaiting += (try? index.chunksWaiting(scripts: scripts)) ?? 0
             backlog.filesRead += (try? index.fileCount(in: .read)) ?? 0
             backlog.filesUnreadable += (try? index.fileCount(in: .failed)) ?? 0
+            backlog.passagesWithoutModel += (try? index.chunksWaitingForModel(besides: scripts)) ?? 0
         }
         return backlog
     }

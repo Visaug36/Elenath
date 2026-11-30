@@ -582,6 +582,19 @@ final class SpaceIndex {
         return Int(count ?? 0)
     }
 
+    /// How many chunks wait for a vector in a script other than `scripts`: one without a model yet.
+    func chunksWaitingForModel(besides scripts: Set<String>) throws -> Int {
+        var condition = "vector IS NULL AND script IS NOT NULL"
+        if !scripts.isEmpty {
+            condition +=
+                " AND script NOT IN (" + Array(repeating: "?", count: scripts.count).joined(separator: ", ") + ")"
+        }
+        let count = try database.first(
+            "SELECT count(*) FROM chunks WHERE \(condition)", scripts.sorted().map { .text($0) }
+        ) { $0.int(0) }
+        return Int(count ?? 0)
+    }
+
     /// The scripts of chunks still waiting for a vector, other than `scripts`.
     func waitingScripts(besides scripts: Set<String>) throws -> Set<String> {
         let found = try database.query(

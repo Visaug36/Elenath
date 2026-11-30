@@ -18,7 +18,12 @@
 
         public func models() async -> [EmbeddingModel] {
             Script.all.compactMap { script in
-                guard let embedding = embedding(for: script), embedding.hasAvailableAssets else { return nil }
+                guard let embedding = embedding(for: script) else { return nil }
+                guard embedding.hasAvailableAssets else {
+                    // Asked afresh next time: the model may arrive while Elenath runs.
+                    embeddings[script] = nil
+                    return nil
+                }
                 return EmbeddingModel(
                     stamp: EmbedderStamp(identifier: embedding.modelIdentifier, revision: embedding.revision),
                     script: script, dimension: embedding.dimension)

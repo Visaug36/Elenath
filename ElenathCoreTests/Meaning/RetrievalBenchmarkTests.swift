@@ -43,6 +43,25 @@ struct RetrievalBenchmarkTests {
         #expect(open.shown > cut.shown)
     }
 
+    @Test("A model that arrives after the first pass is used by the next one; until then its passages wait for it")
+    func lateModel() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.space("Uni")
+        try fixture.write("Angular momentum is conserved.\n", to: "Uni/Lecture 8.md")
+        try fixture.write("Torque turns a wheel.\n", to: "Uni/Lecture 7.md")
+        let embedder = LateEmbedder()
+        let indexer = fixture.indexer()
+        await indexer.setEmbedder(embedder)
+        await indexer.refreshAll()
+        #expect(await indexer.embedAll() == 0)
+        #expect(await indexer.backlog() == IndexBacklog(passagesWithoutModel: 2))
+        embedder.arrive()
+        #expect(await indexer.backlog() == IndexBacklog(passagesWaiting: 2))
+        #expect(await indexer.embedAll() == 2)
+        #expect(await indexer.backlog() == IndexBacklog())
+    }
+
     @Test("The backlog counts the files and passages still to do, and empties as they are done")
     func backlog() async throws {
         let fixture = try await LibraryFixture()
@@ -59,5 +78,24 @@ struct RetrievalBenchmarkTests {
         #expect(await indexer.backlog() == IndexBacklog(filesWaiting: 0, passagesWaiting: 2, filesRead: 1))
         await indexer.embedAll()
         #expect(await indexer.backlog() == IndexBacklog(filesRead: 1))
+    }
+}
+
+/// An embedder whose model isn't on the Mac until `arrive()`, as when macOS delivers it after launch.
+private final class LateEmbedder: Embedder, @unchecked Sendable {
+    private let lock = NSLock()
+    private var hasArrived = false
+    private let inner = HashingEmbedder()
+
+    func arrive() {
+        lock.withLock { hasArrived = true }
+    }
+
+    func models() async -> [EmbeddingModel] {
+        lock.withLock { hasArrived } ? await inner.models() : []
+    }
+
+    func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?] {
+        try await inner.vectors(for: texts, with: model)
     }
 }

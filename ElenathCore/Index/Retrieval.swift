@@ -225,7 +225,7 @@ public actor Retrieval {
                 found.insert(row.note.path)
                 var hit = SearchHit(
                     item: .note(NoteRef(container: index.container, path: row.note.path)), title: row.note.title,
-                    snippet: Retrieval.unmark(row.markedSnippet, terms: terms.words), matchedTerms: terms.words,
+                    snippet: KeywordSnippet.make(of: row.text, words: terms.words), matchedTerms: terms.words,
                     modified: row.note.modified)
                 hit.kind = row.note.kind
                 ranked.append((hit, row.rank))
@@ -233,7 +233,7 @@ public actor Retrieval {
             // Files by the words of a page, ranked with the notes.
             var foundFiles = Set<Int64>()
             for row in try index.searchFiles(match: match, filter: filter, limit: query.limit) {
-                let snippet = Retrieval.unmark(row.markedSnippet, terms: terms.words)
+                let snippet = KeywordSnippet.make(of: row.text, words: terms.words)
                 guard let hit = Retrieval.hit(row.file, in: index.container, snippet: snippet, terms: terms.words)
                 else { continue }
                 foundFiles.insert(row.file.id)
@@ -251,7 +251,7 @@ public actor Retrieval {
                 }
                 for row in try index.searchFileSubstrings(terms.substringWords, filter: filter, limit: query.limit)
                 where !foundFiles.contains(row.file.id) {
-                    let snippet = Retrieval.snippet(of: row.markedSnippet, around: terms.words)
+                    let snippet = Retrieval.snippet(of: row.text, around: terms.words)
                     guard let hit = Retrieval.hit(row.file, in: index.container, snippet: snippet, terms: terms.words)
                     else { continue }
                     foundFiles.insert(row.file.id)
@@ -1002,48 +1002,6 @@ public actor Retrieval {
 
     private static func isNewer(_ first: Date?, than second: Date?) -> Bool {
         (first ?? .distantPast) > (second ?? .distantPast)
-    }
-
-    /// Turns the control characters SQLite puts around matches into ranges, and line breaks into spaces.
-    ///
-    /// SQLite marks whole words. In text written without spaces a "word" can be a whole sentence, so a
-    /// mark is narrowed to the term itself when the term is in such a script.
-    private static func unmark(_ marked: String, terms: [String]) -> MarkedText {
-        var text = String.UnicodeScalarView()
-        var marks: [NSRange] = []
-        var length = 0
-        var markStart: Int?
-        for scalar in marked.unicodeScalars {
-            switch scalar {
-            case "\u{2}":
-                markStart = length
-            case "\u{3}":
-                if let start = markStart, length > start {
-                    marks.append(NSRange(location: start, length: length - start))
-                }
-                markStart = nil
-            case "\n", "\r", "\t":
-                text.append(" ")
-                length += 1
-            default:
-                text.append(scalar)
-                length += scalar.utf16.count
-            }
-        }
-        let result = String(text)
-        let unspaced = terms.filter { $0.unicodeScalars.contains { $0.value >= 0x2E80 } }
-        guard !unspaced.isEmpty else { return MarkedText(text: result, marks: marks) }
-        let whole = result as NSString
-        let narrowed = marks.map { mark -> NSRange in
-            for term in unspaced {
-                let found = whole.range(of: term, options: [.caseInsensitive], range: mark)
-                if found.location != NSNotFound {
-                    return found
-                }
-            }
-            return mark
-        }
-        return MarkedText(text: result, marks: narrowed)
     }
 
     /// A stretch of `body` around the first of `terms`, with every term in it marked.

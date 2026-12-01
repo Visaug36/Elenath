@@ -64,8 +64,7 @@ struct NoteRecord: Sendable {
         }
         let nsBody = body as NSString
         links = scan.links.compactMap { span in
-            let line = nsBody.substring(with: nsBody.lineRange(for: span.range))
-            let context = String(line.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+            let context = NoteRecord.context(of: span.range, in: nsBody)
             switch span.target {
             case .wiki(let link):
                 guard let title = link.targetComponents.last else { return nil }
@@ -90,6 +89,38 @@ struct NoteRecord: Sendable {
         }
         tasks = scan.tasks.map { TaskRecord(text: $0.text, isDone: $0.isDone, location: $0.boxRange.location) }
         preview = NoteRecord.preview(of: body, scan: scan)
+    }
+
+    /// How much of the line that holds a link "Linked from" shows, in UTF-16 units.
+    static let contextLength = 240
+
+    /// The line that holds a link, as "Linked from" shows it: the whole line when it is short, else the
+    /// `contextLength` units of it around the link. Only that much of the line is looked at, so a line of
+    /// thousands of links is indexed in time that grows with its length, not with its square (review C, 2).
+    static func context(of range: NSRange, in body: NSString) -> String {
+        let reach = contextLength
+        func isBreak(_ unit: unichar) -> Bool { unit == 0x0A || unit == 0x0D }
+        var start = range.location
+        let lowest = max(0, range.location - reach)
+        while start > lowest, !isBreak(body.character(at: start - 1)) {
+            start -= 1
+        }
+        var end = NSMaxRange(range)
+        let highest = min(body.length, NSMaxRange(range) + reach)
+        while end < highest, !isBreak(body.character(at: end)) {
+            end += 1
+        }
+        if end - start > reach {
+            // A long line: the part around the link, from its line's start when that is near.
+            start = max(start, range.location - reach / 2)
+            end = min(end, max(start + reach, NSMaxRange(range)))
+            start = body.rangeOfComposedCharacterSequence(at: start).location
+            if end < body.length {
+                end = body.rangeOfComposedCharacterSequence(at: end).location
+            }
+        }
+        return body.substring(with: NSRange(location: start, length: end - start))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The first lines of a note as one line of plain text, for lists.
@@ -184,8 +215,8 @@ struct IndexedFileSearchRow: Sendable {
     var file: IndexedFileRow
     /// The PDF page that matched.
     var page: Int?
-    /// With U+0002 before and U+0003 after each matched word, or the page's text for a substring match.
-    var markedSnippet: String
+    /// The start of the page's text (`SpaceIndex.textLength`), for a snippet.
+    var text: String
     var rank: Double
 }
 
@@ -231,8 +262,8 @@ struct IndexedNoteRow: Sendable {
 
 struct IndexedSearchRow: Sendable {
     var note: IndexedNoteRow
-    /// With U+0002 before and U+0003 after each matched word.
-    var markedSnippet: String
+    /// The start of the note's text (`SpaceIndex.textLength`), for a snippet.
+    var text: String
     var rank: Double
 }
 
@@ -996,56 +1027,87 @@ final class SpaceIndex {
     }
 
     /// Full-text search: `match` is an FTS5 query. Titles count most, then tags, then text; newer notes
-    /// first on a tie.
+    /// first on a tie. Ranked first, then the start of each found note's text is read (`textLength`), for a
+    /// snippet: SQLite's `snippet()` takes time that grows with the square of a note's matches, for every note it
+    /// sorts (`KeywordSnippet`).
     func search(match: String, filter: IndexFilter, limit: Int) throws -> [IndexedSearchRow] {
         let (conditions, values) = SpaceIndex.conditions(for: filter)
         let extra = conditions.map { " AND " + $0 }.joined()
         let sql = """
-            SELECT \(SpaceIndex.noteColumns), snippet(note_text, 1, char(2), char(3), '…', 18),
-                bm25(note_text, 10.0, 1.0, 4.0) AS rank
+            SELECT n.id, \(SpaceIndex.noteColumns), bm25(note_text, 10.0, 1.0, 4.0) AS rank
             FROM note_text JOIN notes n ON n.id = note_text.rowid
             WHERE note_text MATCH ?\(extra)
             ORDER BY rank, n.modified DESC LIMIT ?
             """
-        return try database.query(sql, [.text(match)] + values + [.integer(Int64(limit))]) { row in
-            IndexedSearchRow(note: SpaceIndex.noteRow(row), markedSnippet: row.string(6), rank: row.double(7) ?? 0)
+        let ranked = try database.query(sql, [.text(match)] + values + [.integer(Int64(limit))]) { row in
+            (id: row.int(0), note: SpaceIndex.noteRow(row, from: 1), rank: row.double(7) ?? 0)
         }
+        let texts = try textStarts(of: ranked.map(\.id), in: "note_text")
+        return ranked.map { IndexedSearchRow(note: $0.note, text: texts[$0.id] ?? "", rank: $0.rank) }
+    }
+
+    /// How much of a found note's or page's text is read for its snippet, in characters: a little more than
+    /// `KeywordSnippet` looks through, so the snippet around a match near the end of that is whole.
+    static let textLength = KeywordSnippet.scanLength + 512
+
+    /// The start of the text (`textLength`) of each of `rowIDs` in a full-text table (`note_text` or
+    /// `file_text`), by row id.
+    private func textStarts(of rowIDs: [Int64], in table: String) throws -> [Int64: String] {
+        guard !rowIDs.isEmpty else { return [:] }
+        var texts: [Int64: String] = [:]
+        for batch in stride(from: 0, to: rowIDs.count, by: 200).map({ Array(rowIDs[$0..<min($0 + 200, rowIDs.count)]) })
+        {
+            let marks = Array(repeating: "?", count: batch.count).joined(separator: ", ")
+            let rows = try database.query(
+                "SELECT rowid, substr(body, 1, ?) FROM \(table) WHERE rowid IN (\(marks))",
+                [.integer(Int64(SpaceIndex.textLength))] + batch.map { SQLiteValue.integer($0) }
+            ) { row in
+                (row.int(0), row.string(1))
+            }
+            for (id, text) in rows {
+                texts[id] = text
+            }
+        }
+        return texts
     }
 
     /// Notes that contain every one of `terms` anywhere in their title or text, also inside words and in
-    /// text written without spaces. Returns each note with its body, for a snippet.
+    /// text written without spaces. Returns each note with the start of its text (`textLength`), for a snippet.
     func searchSubstrings(_ terms: [String], filter: IndexFilter, limit: Int) throws -> [(IndexedNoteRow, String)] {
         guard !terms.isEmpty else { return [] }
         let (conditions, values) = SpaceIndex.conditions(for: filter)
         let extra = conditions.map { " AND " + $0 }.joined()
         let limitValue = SQLiteValue.integer(Int64(limit))
+        let found: [(id: Int64, note: IndexedNoteRow)]
         if terms.allSatisfy({ $0.unicodeScalars.count >= 3 }) {
             // The trigram index finds substrings of three characters and more.
             let match = terms.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(
                 separator: " ")
             let sql = """
-                SELECT \(SpaceIndex.noteColumns), note_text.body
+                SELECT n.id, \(SpaceIndex.noteColumns)
                 FROM note_trigram JOIN notes n ON n.id = note_trigram.rowid
-                    JOIN note_text ON note_text.rowid = n.id
                 WHERE note_trigram MATCH ?\(extra)
                 ORDER BY n.modified DESC LIMIT ?
                 """
-            return try database.query(sql, [.text(match)] + values + [limitValue]) { row in
-                (SpaceIndex.noteRow(row), row.string(6))
+            found = try database.query(sql, [.text(match)] + values + [limitValue]) { row in
+                (row.int(0), SpaceIndex.noteRow(row, from: 1))
+            }
+        } else {
+            // Shorter than that (two characters of Chinese, say): look through the text itself.
+            let contains = terms.map { _ in "(instr(note_text.body, ?) > 0 OR instr(note_text.title, ?) > 0)" }
+            let sql = """
+                SELECT n.id, \(SpaceIndex.noteColumns)
+                FROM note_text JOIN notes n ON n.id = note_text.rowid
+                WHERE \(contains.joined(separator: " AND "))\(extra)
+                ORDER BY n.modified DESC LIMIT ?
+                """
+            let termValues = terms.flatMap { [SQLiteValue.text($0), SQLiteValue.text($0)] }
+            found = try database.query(sql, termValues + values + [limitValue]) { row in
+                (row.int(0), SpaceIndex.noteRow(row, from: 1))
             }
         }
-        // Shorter than that (two characters of Chinese, say): look through the text itself.
-        let contains = terms.map { _ in "(instr(note_text.body, ?) > 0 OR instr(note_text.title, ?) > 0)" }
-        let sql = """
-            SELECT \(SpaceIndex.noteColumns), note_text.body
-            FROM note_text JOIN notes n ON n.id = note_text.rowid
-            WHERE \(contains.joined(separator: " AND "))\(extra)
-            ORDER BY n.modified DESC LIMIT ?
-            """
-        let termValues = terms.flatMap { [SQLiteValue.text($0), SQLiteValue.text($0)] }
-        return try database.query(sql, termValues + values + [limitValue]) { row in
-            (SpaceIndex.noteRow(row), row.string(6))
-        }
+        let texts = try textStarts(of: found.map(\.id), in: "note_text")
+        return found.map { ($0.note, texts[$0.id] ?? "") }
     }
 
     /// Notes that pass a filter, newest first: a search without words.
@@ -1277,73 +1339,90 @@ final class SpaceIndex {
         return (sql, values)
     }
 
-    /// Files with a page that has every word of `match` (an FTS5 query), the best page of each, best first.
+    /// Files with a page that has every word of `match` (an FTS5 query), the best page of each, best first, with
+    /// the start of the page's text (`textLength`), for a snippet.
     func searchFiles(match: String, filter: IndexFilter, limit: Int) throws -> [IndexedFileSearchRow] {
         guard let (conditions, values) = SpaceIndex.fileConditions(for: filter) else { return [] }
         let sql = """
-            SELECT \(SpaceIndex.fileColumns), p.page, snippet(file_text, 0, char(2), char(3), '…', 18),
-                bm25(file_text) AS rank
+            SELECT \(SpaceIndex.fileColumns), p.page, p.id, bm25(file_text) AS rank
             FROM file_text JOIN file_pages p ON p.id = file_text.rowid JOIN files f ON f.id = p.file
             WHERE file_text MATCH ? AND \(conditions.joined(separator: " AND "))
             ORDER BY rank, f.modified DESC LIMIT ?
             """
         let rows = try database.query(sql, [.text(match)] + values + [.integer(Int64(limit * 4))]) { row in
             SpaceIndex.fileRow(row).map {
-                IndexedFileSearchRow(
-                    file: $0, page: row.optionalInt(5).map(Int.init), markedSnippet: row.string(6),
-                    rank: row.double(7) ?? 0)
+                (
+                    page: row.int(6),
+                    row: IndexedFileSearchRow(
+                        file: $0, page: row.optionalInt(5).map(Int.init), text: "", rank: row.double(7) ?? 0)
+                )
             }
         }
-        return SpaceIndex.bestPerFile(rows.compactMap { $0 }, limit: limit)
+        return try withPageTexts(SpaceIndex.bestPerFile(rows.compactMap { $0 }, limit: limit))
+    }
+
+    /// The rows with the start of their page's text.
+    private func withPageTexts(_ rows: [(page: Int64, row: IndexedFileSearchRow)]) throws -> [IndexedFileSearchRow] {
+        let texts = try textStarts(of: rows.map(\.page), in: "file_text")
+        return rows.map { found in
+            var row = found.row
+            row.text = texts[found.page] ?? ""
+            return row
+        }
     }
 
     /// Files with a page that contains every one of `terms`, also inside words and in text without spaces, newest
-    /// first, with the page's text for a snippet.
+    /// first, with the start of the page's text (`textLength`), for a snippet.
     func searchFileSubstrings(_ terms: [String], filter: IndexFilter, limit: Int) throws -> [IndexedFileSearchRow] {
         guard !terms.isEmpty, let (conditions, values) = SpaceIndex.fileConditions(for: filter) else { return [] }
         let extra = conditions.map { " AND " + $0 }.joined()
         let limitValue = SQLiteValue.integer(Int64(limit * 4))
-        let rows: [IndexedFileSearchRow?]
+        let rows: [(page: Int64, row: IndexedFileSearchRow)?]
         if terms.allSatisfy({ $0.unicodeScalars.count >= 3 }) {
             let match = terms.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(
                 separator: " ")
             rows = try database.query(
                 """
-                SELECT \(SpaceIndex.fileColumns), p.page, file_text.body
+                SELECT \(SpaceIndex.fileColumns), p.page, p.id
                 FROM file_trigram JOIN file_pages p ON p.id = file_trigram.rowid JOIN files f ON f.id = p.file
-                    JOIN file_text ON file_text.rowid = p.id
                 WHERE file_trigram MATCH ?\(extra)
                 ORDER BY f.modified DESC LIMIT ?
                 """, [.text(match)] + values + [limitValue]
             ) { row in
                 SpaceIndex.fileRow(row).map {
-                    IndexedFileSearchRow(
-                        file: $0, page: row.optionalInt(5).map(Int.init), markedSnippet: row.string(6), rank: 0)
+                    (
+                        page: row.int(6),
+                        row: IndexedFileSearchRow(file: $0, page: row.optionalInt(5).map(Int.init), text: "", rank: 0)
+                    )
                 }
             }
         } else {
             let contains = terms.map { _ in "instr(file_text.body, ?) > 0" }.joined(separator: " AND ")
             rows = try database.query(
                 """
-                SELECT \(SpaceIndex.fileColumns), p.page, file_text.body
+                SELECT \(SpaceIndex.fileColumns), p.page, p.id
                 FROM file_text JOIN file_pages p ON p.id = file_text.rowid JOIN files f ON f.id = p.file
                 WHERE \(contains)\(extra)
                 ORDER BY f.modified DESC LIMIT ?
                 """, terms.map { SQLiteValue.text($0) } + values + [limitValue]
             ) { row in
                 SpaceIndex.fileRow(row).map {
-                    IndexedFileSearchRow(
-                        file: $0, page: row.optionalInt(5).map(Int.init), markedSnippet: row.string(6), rank: 0)
+                    (
+                        page: row.int(6),
+                        row: IndexedFileSearchRow(file: $0, page: row.optionalInt(5).map(Int.init), text: "", rank: 0)
+                    )
                 }
             }
         }
-        return SpaceIndex.bestPerFile(rows.compactMap { $0 }, limit: limit)
+        return try withPageTexts(SpaceIndex.bestPerFile(rows.compactMap { $0 }, limit: limit))
     }
 
     /// The first row of each file, in the order given.
-    private static func bestPerFile(_ rows: [IndexedFileSearchRow], limit: Int) -> [IndexedFileSearchRow] {
+    private static func bestPerFile(
+        _ rows: [(page: Int64, row: IndexedFileSearchRow)], limit: Int
+    ) -> [(page: Int64, row: IndexedFileSearchRow)] {
         var seen = Set<Int64>()
-        return Array(rows.filter { seen.insert($0.file.id).inserted }.prefix(limit))
+        return Array(rows.filter { seen.insert($0.row.file.id).inserted }.prefix(limit))
     }
 
     /// Files whose name contains every one of `termKeys`, newest first.

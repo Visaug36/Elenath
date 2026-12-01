@@ -176,8 +176,23 @@ enum Diagnostics {
         }
     }
 
+    // MARK: - Helpers
+
+    /// An error by its type, case and code only (`ErrorSummary`): never a message that could name a path.
     private static func describe(_ error: any Error) -> String {
         ErrorSummary.describe(error)
+    }
+
+    /// The state without the folder's path, which would name the Mac's user.
+    private static func stateName(_ state: LibraryState) -> String {
+        switch state {
+        case .needsFolder: "no folder chosen"
+        case .loading: "opening"
+        case .ready: "open"
+        case .folderMissing: "the folder is missing"
+        case .noLibrary: "the folder holds no library"
+        case .unreadable: "the library's settings couldn't be read"
+        }
     }
 
     private static func format(_ duration: Duration) -> String {

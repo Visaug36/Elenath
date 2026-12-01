@@ -9,7 +9,8 @@
     struct SystemEmbedderTests {
         @Test("Models stay loaded while they are used, and are let go once idle (review C, 4 and 17)")
         func restAfterIdle() async throws {
-            let embedder = ContextualEmbedder(idleBeforeUnloading: .milliseconds(300))
+            // Margins of seconds: the runners are busy, and a sleep there can take much longer than asked.
+            let embedder = ContextualEmbedder(idleBeforeUnloading: .seconds(3))
             guard let model = await embedder.models().first(where: { $0.script == Script.latin }) else { return }
             _ = try await embedder.vectors(for: ["Torque turns a wheel."], with: model)
             #expect(await embedder.loadedScripts == [Script.latin])
@@ -17,12 +18,12 @@
             await embedder.rest()
             #expect(await embedder.loadedScripts == [Script.latin])
             // Used again before the time is up: the wait starts over.
-            try await Task.sleep(for: .milliseconds(200))
+            try await Task.sleep(for: .seconds(2))
             _ = try await embedder.vectors(for: ["Momentum is conserved."], with: model)
-            try await Task.sleep(for: .milliseconds(200))
+            try await Task.sleep(for: .seconds(2))
             #expect(await embedder.loadedScripts == [Script.latin])
             // Then idle long enough.
-            try await Task.sleep(for: .milliseconds(700))
+            try await Task.sleep(for: .seconds(6))
             #expect(await embedder.loadedScripts.isEmpty)
         }
 

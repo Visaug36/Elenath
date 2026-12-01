@@ -46,8 +46,8 @@ public enum FileTextLimits {
     /// Pictures and scanned pages are decoded at most this many pixels on their longer side: enough for print of
     /// 8 points on a page, and a picture takes at most 36 MB while it is read (review C, finding 9).
     public static let decodedSide = 3_000
-    /// A reading that takes longer is given up, and tried again in a later pass (`maximumAttempts`). Time the
-    /// Mac spends asleep doesn't count.
+    /// A reading that takes longer (the Mac's sleep included) is given up, and tried again in a later pass
+    /// (`maximumAttempts`).
     public static let timeout: Duration = .seconds(120)
     /// How often a file's reading may start without finishing (a crash, or the time running out) before it
     /// isn't tried again until the file changes. A reading stopped by a quit or a pause doesn't count.
@@ -145,8 +145,9 @@ func withDeadline<Value: Sendable>(
             }
         })
     let timer = Task.detached(priority: .utility) {
-        // Time asleep doesn't count: a reading isn't given up because the lid was closed.
-        try? await Task.sleep(for: limit, clock: .suspending)
+        // The continuous clock: on the macOS 27 runner a sleep on the suspending one overslept by seconds. A
+        // reading the Mac slept through is given up and simply tried again in a later pass.
+        try? await Task.sleep(for: limit)
         race.finish(nil)
     }
     let outcome = await withTaskCancellationHandler {

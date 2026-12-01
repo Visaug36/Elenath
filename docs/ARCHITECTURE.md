@@ -1202,7 +1202,10 @@ public enum Chunker {
 
 - Linear in the text (`HostileInputTests.expectLinear`), and at most `NoteLimits` of a note is read.
 - A chunk's text is what the embedder sees, with its heading path in front ("Torque — …") so a paragraph
-  keeps its topic.
+  keeps its topic. A heading can be a pasted page after a "#": each title in the path keeps
+  `maximumHeadingCharacters` (200) and the path `maximumPathCharacters` (300), the outermost titles going
+  first; a heading line and the paragraph after it are cut like a paragraph, so no chunk is ever longer than
+  the maximum.
 
 ### The embedder
 
@@ -1216,8 +1219,12 @@ public protocol Embedder: Sendable {
     /// never assumed: a script without a model (or whose assets aren't on the Mac yet) is left to keyword
     /// search.
     func models() async -> [EmbeddingModel]
-    /// One normalized vector per text (mean of its token vectors), or nil for a text the model can't read.
+    /// One normalized vector per text, or nil for a text the model can't read.
     func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?]
+    /// Asks the system for the model of a script that has text but no model yet.
+    func requestModel(for script: String) async
+    /// Indexing is done: the models may be let go (after a while; see below).
+    func rest() async
 }
 public struct EmbeddingModel: Hashable, Codable, Sendable {
     public var stamp: EmbedderStamp
@@ -1226,17 +1233,24 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
 }
 ```
 
-- **The real one** (`ContextualEmbedder`, behind `#if canImport(NaturalLanguage)`) uses
-  `NLContextualEmbedding(script:)`: `hasAvailableAssets` and `requestAssets()` (the system downloads models
-  over the air; whether it does without a network entitlement is on the diagnostics report), `load()`,
-  `embeddingResult(for:language:)`, then the mean of `enumerateTokenVectors` over the text, normalized. A
-  chunk longer than the model's `maximumSequenceLength` tokens is truncated by the model; chunks are cut
-  short enough that this is rare.
+- **The real ones**, both behind `#if canImport(NaturalLanguage)`, and which one the app uses is
+  `MeaningEmbedders.inUse()` (chosen by measuring both; see "Hybrid search"):
+  - `ContextualEmbedder` uses `NLContextualEmbedding(script:)`: `hasAvailableAssets` and `requestAssets()` (the
+    system, not Elenath, downloads a script's model the first time text in it appears, as it does dictionaries;
+    nothing of the notes goes with the request), `load()`, `embeddingResult(for:language:)`, then the mean of
+    `enumerateTokenVectors` over the text, normalized. A chunk longer than the model's `maximumSequenceLength`
+    tokens is truncated by the model; chunks are cut short enough that this is rare. A script without a model
+    is asked about again at most once a minute (every search and batch asks for the models), and `rest()` lets
+    the loaded models go only after two minutes without use, so a search right after indexing doesn't load
+    them again.
+  - `SentenceEmbedder` uses `NLEmbedding.sentenceEmbedding(for: .english)` for Latin text, a model trained for
+    sentence similarity, built into macOS.
 - **Which model reads a text** is decided by its script (`NLLanguageRecognizer`'s dominant language, then its
   script). Vectors of different models are never compared: a chunk stores the stamp of its model, and a
   question is embedded with each model its own text needs.
-- **Tests** use `HashingEmbedder` (in the tests): words hashed into a small vector, so related texts share
-  words and score close, deterministic on every machine.
+- **Tests** use `HashingEmbedder` (in the tests): each word that carries meaning (not "the", "of") counts in a
+  slot of its own, so texts are close exactly when they share such words, deterministic on every machine; with
+  a `bias` every vector also leans one way, as a contextual embedding's do.
 
 ### Vectors in the index
 
@@ -1246,14 +1260,20 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
   little-endian Float32s; an empty one marks a chunk the model couldn't read. A chunk's range is in the
   note's body, so the app opens a meaning hit at its chunk.
 - **Incremental:** a note's chunks are made again only when its content hash changed; a file's when its size
-  or date did (schema 5, below). Vectors are made afterwards, in the background, a batch at a time; keyword search works from
-  the first moment, and meaning search uses what is there.
+  or date did (schema 5, below). A chunk whose heading path and text are what they were keeps its vector, so
+  saving a long note embeds only the passages that changed (and a note renamed in Finder none). Vectors are made
+  afterwards, in the background, a batch of 16 at a time: the batch is read in the container's turn, the model
+  reads it outside that turn (a save is never held up behind it), and each vector is stored only where its
+  chunk still waits with the text it was made from (the note may have changed meanwhile, and its row number
+  been taken). The chunks that wait have an index of their own (`chunks_waiting`, partial on `vector IS
+  NULL`). Keyword search works from the first moment, and meaning search uses what is there.
 - **Stamped:** when a model's stamp in `meta` differs from the model's now (a macOS update), that model's
   vectors are dropped and made again. Settings › Files › Rebuild Index drops everything.
 - **Pausable:** `Indexer.pause()` and `resume()` hold back reading files and making vectors, never the indexing
   of notes, so search by words never falls behind; the app pauses for the user (Settings › Files) and while
-  the Mac is in Low Power Mode. `backlog()` counts what is still to do (files waiting, passages waiting) and
-  what was done (files read, unreadable).
+  the Mac is in Low Power Mode. A paused pass waits for `resume()` without waking up. `backlog()` counts what is
+  still to do (files waiting, passages waiting, passages whose script has no model yet) and what was done
+  (files read, unreadable).
 - Cosine similarity is a dot product of normalized vectors, with Accelerate (`vDSP_dotpr`) behind
   `#if canImport(Accelerate)` and a plain loop elsewhere.
 

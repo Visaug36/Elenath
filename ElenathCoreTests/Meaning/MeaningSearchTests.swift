@@ -78,8 +78,8 @@ struct MeaningSearchTests {
         // The stand-out rule finds the same here.
         await retrieval.setRelevance(.standOut(1.5))
         #expect(try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title) == ["Momentum"])
-        // With the minimum alone every unrelated note comes through: what this test guards.
-        await retrieval.setRelevance(.anyAboveMinimum)
+        // Plain closeness with the minimum alone lets every unrelated note through: what this test guards.
+        await retrieval.setMeaningSettings(Retrieval.MeaningSettings(relevance: .anyAboveMinimum))
         let everything = try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title)
         #expect(everything.count == others.count + 1)
         // Centered on what every text shares, the minimum alone tells them apart again.
@@ -129,8 +129,8 @@ struct MeaningSearchTests {
         }
         let kit = NoteRef(container: .space(shifts.id), path: ItemPath("Kit.md")!)
         #expect(try await retrieval.related(to: kit, from: .space(shifts.id), limit: 5).isEmpty)
-        // Under the old stand-out rule a workplace this small had no cut at all.
-        await retrieval.setRelevance(.standOut(1.5))
+        // Under the old stand-out rule, on plain closeness, a workplace this small had no cut at all.
+        await retrieval.setMeaningSettings(Retrieval.MeaningSettings(relevance: .standOut(1.5)))
         #expect(try await retrieval.searchByMeaning(query, from: .space(shifts.id)).count == 3)
     }
 

@@ -101,15 +101,15 @@ extension DemoSelfCheck {
     /// alone adds for them and for unrelated questions, from everywhere and from small workplaces. What chose the
     /// embedder `startMeaning` uses and `Retrieval.defaultSettings`.
     private func sweepRelevance() async throws {
-        // The plain default as the baseline; then centered on what every text shares (where closeness has
-        // another scale), standing out by more or less, above a floor of more or less.
-        let rules =
-            [Retrieval.MeaningSettings(relevance: .aboveBackground(0.05))]
-            + [0.15 as Float, 0.25, 0.35].flatMap { minimum in
-                [1.5 as Float, 2, 2.5].map {
-                    Retrieval.MeaningSettings(relevance: .standOut($0), isCentered: true, minimum: minimum)
-                }
-            }
+        // The default and its neighbours, to see whether a new model moves the balance; and the plain closeness
+        // the default replaced, as the baseline.
+        let rules = [
+            Retrieval.defaultSettings,
+            Retrieval.MeaningSettings(relevance: .standOut(1.5), isCentered: true, minimum: 0.35),
+            Retrieval.MeaningSettings(relevance: .standOut(2.5), isCentered: true, minimum: 0.35),
+            Retrieval.MeaningSettings(relevance: .standOut(2), isCentered: true, minimum: 0.25),
+            Retrieval.MeaningSettings(relevance: .aboveBackground(0.05)),
+        ]
         let embedders: [(name: String, embedder: any Embedder)] = [
             ("contextual", ContextualEmbedder()), ("sentence", SentenceEmbedder()),
         ]
@@ -127,6 +127,16 @@ extension DemoSelfCheck {
                 say(
                     "SELF-CHECK note: \(name) \(settings): \(score.found) of \(score.asked) found, \(score.shown) by meaning alone, noise \(score.noise), small noise \(score.smallNoise), missed \(score.missed.count)"
                 )
+            }
+            // What chose the defaults, kept: the embedder in use still finds a good share of the questions' notes
+            // and adds little to unrelated questions (5 of 12, and 6, when they were chosen).
+            if let chosen = scores.first(where: { $0.settings == Retrieval.defaultSettings })?.score,
+                ObjectIdentifier(type(of: embedder)) == ObjectIdentifier(type(of: MeaningEmbedders.inUse()))
+            {
+                try check(
+                    chosen.found >= 3, "search by meaning found \(chosen.found) of \(chosen.asked) questions' notes")
+                try check(
+                    chosen.noise <= 15, "search by meaning showed \(chosen.noise) results for unrelated questions")
             }
         }
     }

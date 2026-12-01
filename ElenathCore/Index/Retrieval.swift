@@ -484,8 +484,11 @@ public actor Retrieval {
         }
     }
 
-    /// What search by meaning and Related use.
-    public static let defaultSettings = MeaningSettings(relevance: .aboveBackground(0.05))
+    /// What search by meaning and Related use, chosen with `RetrievalBenchmark.sweep` on the macOS 26 runner's
+    /// contextual embedder (CLAUDE.md, "Phase 5 as built"): centered, standing out by two standard deviations, at
+    /// least 0.35. It found 5 of the 12 questions' notes in the first five, against 1 for the plain closeness above
+    /// the background sentences, with about one stray result per unrelated question.
+    public static let defaultSettings = MeaningSettings(relevance: .standOut(2), isCentered: true, minimum: 0.35)
     private var settings = Retrieval.defaultSettings
     /// The background sentences' vectors, by model.
     private var backgrounds: [String: [[Float]]] = [:]

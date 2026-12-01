@@ -103,6 +103,8 @@ final class AppModel {
     }
     /// The words to select in the note that opens next: a search result opens at its first match.
     var pendingHighlight: [String] = []
+    /// The passage the next note shown opens at (`open(_:atPassage:)`).
+    var pendingPassage: NSRange?
     /// ⌘O.
     var isJumpPanelShown = false
     /// The sheet for a new space or for editing one.
@@ -121,7 +123,33 @@ final class AppModel {
     private(set) var tags: [TagCount] = []
     /// Goes up whenever notes may have changed. Views that list notes ask again.
     private(set) var contentRevision = 0
+    /// Goes up when the background pass made vectors: what Related asks again on. Not at every save, since a
+    /// save keeps the vectors of what it didn't change and Related would read every vector of the space again.
+    var meaningRevision = 0
     private(set) var isIndexing = false
+
+    // MARK: - Meaning (AppModel+Meaning)
+
+    /// What reading files and finding meaning still have to do, as last counted.
+    var indexBacklog = IndexBacklog()
+    /// The user paused reading files and finding meaning (Settings › Files).
+    var isIndexingPausedByUser = false
+    /// The Mac is in Low Power Mode, which pauses them too.
+    var isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// The scripts the embedder has a model for on this Mac, once asked; empty when search finds words only.
+    var meaningScripts: [String]? = nil
+    /// The calendar's event folders, for working out which event files the index holds; set by `ElenathApp`.
+    @ObservationIgnored var eventFolders: (@MainActor () -> EventFolders?)? = nil
+    @ObservationIgnored var backgroundIndexing: Task<Void, Never>?
+    @ObservationIgnored var backgroundIndexingAgain = false
+    @ObservationIgnored var eventFolderTask: Task<Void, Never>?
+    @ObservationIgnored var eventFoldersAgain = false
+    /// Whether an event folder's files may have changed since the event folders were last given to the index.
+    @ObservationIgnored var eventFolderContentsChanged = true
+    @ObservationIgnored var powerObserver: (any NSObjectProtocol)?
+    /// Looks again for an embedding model while passages wait for one, at growing intervals.
+    @ObservationIgnored var modelRetry: Task<Void, Never>?
+    @ObservationIgnored var modelRetryDelay: Duration = .seconds(30)
 
     // MARK: - Editing and importing
 
@@ -157,7 +185,7 @@ final class AppModel {
     /// Bumped by every attempt to open a folder; results of older attempts are dropped.
     @ObservationIgnored private var loadGeneration = 0
     /// Bumped whenever a library opens; work started for an earlier library is dropped.
-    @ObservationIgnored private var librarySession = 0
+    @ObservationIgnored private(set) var librarySession = 0
     @ObservationIgnored private var sidebarGeneration = 0
     /// The workplace the sidebar's tags and sealed folders were last read for.
     @ObservationIgnored private var sidebarWorkplace: Workplace = .everywhere
@@ -284,6 +312,15 @@ final class AppModel {
     /// Opens a note. `highlighting` selects the first of those words in it.
     func open(_ note: NoteRef, highlighting terms: [String] = []) {
         pendingHighlight = terms
+        pendingPassage = nil
+        go(to: .note(note))
+    }
+
+    /// Opens a note at a passage (a range of its body, as the index chunked it): its first line is selected and
+    /// the passage shown. What a result found by meaning alone opens at, since no word of it matched.
+    func open(_ note: NoteRef, atPassage range: NSRange) {
+        pendingHighlight = []
+        pendingPassage = range
         go(to: .note(note))
     }
 
@@ -365,9 +402,10 @@ final class AppModel {
         replaceInNavigation(.note(old), with: .note(new))
     }
 
-    /// Whether an edit hasn't reached the disk yet.
+    /// Whether an edit hasn't reached the disk yet: the open note's, or one of a note being closed. A closed
+    /// note whose edits are on disk doesn't count while it is indexed, so quitting never waits for the index.
     var hasPendingSaves: Bool {
-        (session?.hasUnsavedChanges ?? false) || !closingSessions.isEmpty
+        (session?.hasUnsavedChanges ?? false) || closingSessions.contains { $0.hasUnsavedChanges }
     }
 
     /// Saves what is open and waits until every edit is on disk, or until `timeout` passes. Indexing
@@ -411,6 +449,7 @@ final class AppModel {
             }
         }
         contentChanged()
+        scheduleBackgroundIndexing()
     }
 
     /// Looks at a container's folder again after files or folders came or went.
@@ -424,6 +463,7 @@ final class AppModel {
             }
         }
         contentChanged()
+        scheduleBackgroundIndexing()
     }
 
     func refreshSidebar() {
@@ -609,6 +649,14 @@ final class AppModel {
         ownChanges = []
         recoveredEdits = []
         closeSession()
+        backgroundIndexing?.cancel()
+        backgroundIndexing = nil
+        modelRetry?.cancel()
+        modelRetry = nil
+        modelRetryDelay = .seconds(30)
+        eventFolderTask?.cancel()
+        eventFolderTask = nil
+        indexBacklog = IndexBacklog()
         services = nil
         calendar.close()
         spaces = []
@@ -781,7 +829,10 @@ final class AppModel {
             component: snapshot.id.rawValue.uuidString, directoryHint: .isDirectory)
         let notes = NoteStore(catalog: catalog, fileSystem: fileSystem, timeSource: timeSource)
         let indexer = Indexer(catalog: catalog, indexDirectory: indexDirectory, fileSystem: fileSystem)
-        let retrieval = Retrieval(indexDirectory: indexDirectory, spaces: { await catalog.spaces() })
+        // Event files are found only where their event's home is at the moment of the query.
+        let retrieval = Retrieval(
+            indexDirectory: indexDirectory, spaces: { await catalog.spaces() },
+            eventHomes: { [weak self] in await self?.eventHomeSpaces() })
         let importer = Importer(
             noteStore: notes, converter: DocumentConverter(), fileSystem: fileSystem, timeSource: timeSource)
         services = LibraryServices(
@@ -844,10 +895,14 @@ final class AppModel {
         isIndexing = true
         refreshSidebar()
         Task {
+            await startMeaning(services)
             let reports = await services.indexer.refreshAll()
             guard session == librarySession else { return }
             isIndexing = false
             contentChanged()
+            // The event files the index holds, then what is still to read and to find meaning in.
+            eventFoldersMayHaveChanged()
+            scheduleBackgroundIndexing()
             // Notes renamed in Finder while Elenath was closed.
             await notesMovedOutside(reports.values.flatMap(\.moved))
         }
@@ -866,6 +921,7 @@ final class AppModel {
         }
         isIndexing = false
         contentChanged()
+        scheduleBackgroundIndexing()
     }
 
     private func startWatching(_ root: URL) {
@@ -970,6 +1026,7 @@ final class AppModel {
             await session.fileMayHaveChanged()
         }
         contentChanged()
+        scheduleBackgroundIndexing()
         await notesMovedOutside(moves)
     }
 }

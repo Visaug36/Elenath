@@ -17,6 +17,11 @@ import Testing
 /// and file count cross every seal, its notes and its files' names never do. The markers are also planted
 /// in events' notes and file names, and everything `CalendarReach` gives is searched the same way.
 ///
+/// Files are read too (the fake extractor): each marker is in a PDF's pages, in a picture in an attachments
+/// folder, and in an event file of the event homed in that marker's space, which is indexed into that space
+/// (`CalendarReach.indexedHomes`). The event without a home has a word of its own, "walrus": its files are
+/// indexed nowhere, so no query may ever return it.
+///
 /// `scripts/check-rules.sh` fails when `Retrieval` or `CalendarReach` has a public query that this file
 /// doesn't call.
 @Suite("Sealing: nothing leaks")
@@ -24,6 +29,8 @@ struct SealingLeakTests {
     static let sealedMarker = "zebrafish"
     static let openMarker = "quokka"
     static let inboxMarker = "axolotl"
+    /// In the file of the event that has no home.
+    static let homelessMarker = "walrus"
 
     private struct Library {
         let fixture: LibraryFixture
@@ -51,8 +58,18 @@ struct SealingLeakTests {
             calendar = try await Library.plantCalendar(
                 in: calendarStore, fixture: fixture, uni: uni, redCross: redCross)
             indexer = fixture.indexer()
-            retrieval = fixture.retrieval()
+            let document = calendar
+            retrieval = fixture.retrieval(calendar: { document })
+            // Event files go into their home spaces' indexes, and every file's text is read.
+            await indexer.setEventFolders(
+                await Library.eventFolderHomes(fixture: fixture, store: calendarStore, calendar: calendar))
+            await indexer.setTextExtractor(FakeTextExtractor())
             await indexer.refreshAll()
+            await indexer.readAllFiles()
+            // Vectors too: meaning search and related notes must keep the seals like every other query.
+            await indexer.setEmbedder(HashingEmbedder())
+            await retrieval.setEmbedder(HashingEmbedder())
+            await indexer.embedAll()
         }
 
         /// A calendar with an event homed in each space and one with no home. Each marker is in its
@@ -85,11 +102,28 @@ struct SealingLeakTests {
                     event("Dentist", nil, location: "Main street", notes: "Ask about the \(openMarker)", hours: 4),
                 ])
             try await store.save(calendar)
-            for (event, marker) in zip(calendar.events, [sealedMarker, openMarker, openMarker]) {
+            let files = [
+                ("\(sealedMarker) rota.pdf", "Rota for the \(sealedMarker) night"),
+                ("\(openMarker) rota.pdf", "Rota for the \(openMarker) lab"),
+                ("Homeless form.pdf", "A \(homelessMarker) questionnaire"),
+            ]
+            for (event, (name, text)) in zip(calendar.events, files) {
                 let folder = try await store.eventFolders.ensureFolder(for: CalendarFixtures.firstOccurrence(of: event))
-                try Data("\(marker) inside".utf8).write(to: folder.appending(component: "\(marker) rota.pdf"))
+                try Data(FakeTextExtractor.pdf(text).utf8).write(to: folder.appending(component: name))
             }
             return calendar
+        }
+
+        /// Where each event folder's files are indexed, as the app works it out.
+        static func eventFolderHomes(
+            fixture: LibraryFixture, store: CalendarStore, calendar: CalendarDocument
+        ) async -> [EventFolderHome] {
+            let calendarReach = CalendarReach(
+                workplace: .everywhere, spaces: await fixture.catalog.spaces(),
+                settings: await fixture.catalog.calendarSettings())
+            return calendarReach.indexedHomes(
+                of: await store.eventFolders.markedFolders(), in: calendar,
+                calendarFolder: LibraryLayout.calendarFolder(in: fixture.root))
         }
 
         /// Everything the calendar shows of its events' content from a workplace, through `CalendarReach`:
@@ -156,8 +190,27 @@ struct SealingLeakTests {
                 A link to [[\(marker) plan]] and to [[Shared title]].
                 """, to: "\(folder)/\(marker) drills/\(marker) roster.md")
             try fixture.write("The \(marker) plan itself.\n", to: "\(folder)/\(marker) plan.md")
+            // Says nearly what the roster says, so related notes and meaning search have something to find, and
+            // the same note in another container differs only by its marker.
+            try fixture.write(
+                "Notes on the \(marker) protocol: call the \(marker) team, text about the protocol.\n",
+                to: "\(folder)/\(marker) protocol notes.md")
             try fixture.write("Same title in every container, by \(marker).\n", to: "\(folder)/Shared title.md")
-            try fixture.write("%PDF", to: "\(folder)/\(marker) drills/\(marker) scan.pdf")
+            try fixture.write(
+                FakeTextExtractor.pdf("The \(marker) inspection checklist", "Page two: \(marker) supplies"),
+                to: "\(folder)/\(marker) drills/\(marker) scan.pdf")
+            try fixture.write(
+                FakeTextExtractor.picture("Triage board for the \(marker) exercise"),
+                to: "\(folder)/\(marker) drills/Attachments/\(marker) whiteboard.png")
+        }
+
+        /// What a hit points at, as text.
+        static func describe(_ item: SearchHit.Item) -> [String] {
+            switch item {
+            case .note(let note): [note.path.description]
+            case .file(_, let path): [path.description]
+            case .eventFile(_, let event, let path): [path.description, event.string]
+            }
         }
 
         var containers: [Container] {
@@ -176,8 +229,16 @@ struct SealingLeakTests {
                     found += [hit.title, hit.preview, hit.note.path.description]
                 }
             }
-            let markers = [SealingLeakTests.sealedMarker, SealingLeakTests.openMarker, SealingLeakTests.inboxMarker]
-            for text in markers + ["", "roster", "plan", "protocol", "drills", "shared", "scan", "heading", "team"] {
+            let markers = [
+                SealingLeakTests.sealedMarker, SealingLeakTests.openMarker, SealingLeakTests.inboxMarker,
+                SealingLeakTests.homelessMarker,
+            ]
+            let words = [
+                "", "roster", "plan", "protocol", "drills", "shared", "scan", "heading", "team", "inspection",
+                "checklist", "supplies", "triage", "exercise", "whiteboard", "rota", "night", "lab", "homeless",
+                "questionnaire", "form",
+            ]
+            for text in markers + words {
                 for query in [
                     SearchQuery(text: text, limit: 200),
                     SearchQuery(text: text, space: redCross.id, limit: 200),
@@ -187,12 +248,10 @@ struct SealingLeakTests {
                     SearchQuery(text: text, tag: "\(SealingLeakTests.sealedMarker)-tag", limit: 200),
                     SearchQuery(text: text, kind: .idea, limit: 200),
                 ] {
-                    for hit in try await retrieval.search(query, from: workplace) {
-                        found += [hit.title, hit.snippet.text]
-                        switch hit.item {
-                        case .note(let note): found.append(note.path.description)
-                        case .file(_, let path): found.append(path.description)
-                        }
+                    for hit in try await retrieval.search(query, from: workplace)
+                        + (try await retrieval.searchByMeaning(query, from: workplace))
+                    {
+                        found += [hit.title, hit.snippet.text] + Library.describe(hit.item)
                     }
                 }
                 add(try await retrieval.titles(matching: text, from: workplace, limit: 200))
@@ -256,6 +315,9 @@ struct SealingLeakTests {
                     toMoved: [NoteMove(from: note, to: renamed)], from: workplace
                 ).map(\.path.description)
                 found += try await retrieval.attachmentNamesShared(by: note, from: workplace)
+                for hit in try await retrieval.related(to: note, from: workplace, limit: 50) {
+                    found += [hit.title, hit.snippet.text] + Library.describe(hit.item)
+                }
                 if let hit = try await retrieval.note(note, from: workplace) {
                     found += [hit.title, hit.preview]
                 }
@@ -306,6 +368,13 @@ struct SealingLeakTests {
         #expect(inside.contains("call the zebrafish team"))
         #expect(inside.contains("zebrafish scan.pdf"))
         #expect(inside.contains("zebrafish drills"))
+        // Its files' text: a PDF's pages, a picture in an attachments folder, and its event's file.
+        #expect(inside.contains("the zebrafish inspection checklist"))
+        #expect(inside.contains("page two: zebrafish supplies"))
+        #expect(inside.contains("triage board for the zebrafish exercise"))
+        #expect(inside.contains("zebrafish whiteboard.png"))
+        #expect(inside.contains("rota for the zebrafish night"))
+        #expect(inside.contains("zebrafish rota.pdf"))
     }
 
     @Test("Nothing from outside comes out inside the sealed space")
@@ -315,6 +384,7 @@ struct SealingLeakTests {
         let inside = try await library.everything(from: .space(library.redCross.id))
         #expect(!inside.contains(Self.openMarker))
         #expect(!inside.contains(Self.inboxMarker))
+        #expect(!inside.contains(Self.homelessMarker))
         #expect(!inside.contains("curious"))
     }
 
@@ -326,8 +396,12 @@ struct SealingLeakTests {
             let text = try await library.everything(from: workplace)
             #expect(text.contains("quokka roster"))
             #expect(text.contains("quokka scan.pdf"))
+            #expect(text.contains("the quokka inspection checklist"))
+            #expect(text.contains("triage board for the quokka exercise"))
+            #expect(text.contains("rota for the quokka lab"))
             #expect(text.contains("curious"))
             #expect(!text.contains(Self.inboxMarker), "the Inbox leaked to \(workplace)")
+            #expect(!text.contains(Self.homelessMarker))
         }
     }
 
@@ -338,8 +412,12 @@ struct SealingLeakTests {
         let text = try await library.everything(from: .inbox)
         #expect(text.contains("axolotl roster"))
         #expect(text.contains("axolotl scan.pdf"))
+        #expect(text.contains("the axolotl inspection checklist"))
+        #expect(text.contains("triage board for the axolotl exercise"))
         #expect(!text.contains(Self.openMarker))
         #expect(!text.contains(Self.sealedMarker))
+        #expect(!text.contains(Self.homelessMarker))
+        #expect(!text.contains("rota"))
         #expect(!text.contains("curious"))
     }
 
@@ -477,8 +555,8 @@ struct SealingLeakTests {
         }
         #expect(!everything.joined(separator: " ").lowercased().contains(Self.sealedMarker))
 
-        // The Inbox's count is a number and nothing more.
-        #expect(try await library.retrieval.inboxCount() == 3)
+        // The Inbox's count is a number and nothing more: the four notes planted there.
+        #expect(try await library.retrieval.inboxCount() == 4)
     }
 
     // MARK: - Sealing and unsealing
@@ -528,8 +606,8 @@ struct SealingLeakTests {
             let text = await library.calendarContent(from: workplace)
             #expect(!text.contains(Self.sealedMarker), "the sealed marker leaked to \(workplace)")
             #expect(!text.contains("found night shift by brief"))
-            // Nor do event files ever reach the index, from anywhere, in 0.2.
-            #expect(try await !library.everything(from: workplace).contains("rota"))
+            // The event without a home has its files indexed nowhere.
+            #expect(try await !library.everything(from: workplace).contains(Self.homelessMarker))
         }
         let inside = await library.calendarContent(from: .space(library.redCross.id))
         #expect(inside.contains("brief the zebrafish team"))
@@ -606,6 +684,164 @@ struct SealingLeakTests {
         let gone = CalendarReach(
             workplace: .everywhere, spaces: await library.fixture.catalog.spaces(), settings: damaged)
         #expect(gone.deletingSubjectWouldUnseal(lectures.id, in: library.calendar))
+    }
+
+    @Test("Meaning search and related notes see a sealed space's notes from inside it, and only there")
+    func meaningStaysInside() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let sealed = Container.space(library.redCross.id)
+        let roster = library.roster(Self.sealedMarker, in: sealed)
+        let inside = try await library.retrieval.related(to: roster, from: .space(library.redCross.id), limit: 10)
+        #expect(inside.map(\.title).contains("\(Self.sealedMarker) protocol notes"))
+        for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.ideas.id), .inbox] {
+            #expect(try await library.retrieval.related(to: roster, from: workplace, limit: 10).isEmpty)
+        }
+        // An open note's related notes never reach into the seal, though the sealed copy says nearly the same.
+        let open = library.roster(Self.openMarker, in: .space(library.uni.id))
+        let fromUni = try await library.retrieval.related(to: open, from: .space(library.uni.id), limit: 10)
+        #expect(fromUni.map(\.title).contains("\(Self.openMarker) protocol notes"))
+        #expect(
+            !fromUni.contains {
+                $0.title.contains(Self.sealedMarker) || $0.snippet.text.contains(Self.sealedMarker)
+            })
+        let query = SearchQuery(text: "protocol team notes", limit: 50)
+        let found = try await library.retrieval.searchByMeaning(query, from: .everywhere)
+        #expect(found.map(\.title).contains("\(Self.openMarker) protocol notes"))
+        #expect(!found.contains { $0.title.contains(Self.sealedMarker) || $0.snippet.text.contains(Self.sealedMarker) })
+    }
+
+    @Test("Event files are indexed into their home space only, and nowhere without a usable home")
+    func eventFilesGoHome() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let homes = await Library.eventFolderHomes(
+            fixture: library.fixture, store: library.calendarStore, calendar: library.calendar)
+        let shift = try #require(library.calendar.events.first { $0.title == "Night shift" })
+        let physics = try #require(library.calendar.events.first { $0.title == "Physics" })
+        let homed: Set<UUID> = Set(homes.map(\.occurrence.eventID))
+        #expect(homed == [shift.id, physics.id])
+        #expect(homes.count == 2)
+        let shiftHome = homes.first { $0.occurrence.eventID == shift.id }
+        let physicsHome = homes.first { $0.occurrence.eventID == physics.id }
+        #expect(shiftHome?.space == library.redCross.id)
+        #expect(physicsHome?.space == library.uni.id)
+        #expect(physicsHome?.homeFolder == ItemPath("Lectures"))
+
+        // Settings that can't be read, or a home whose space is gone, put event files nowhere: the space may
+        // have been sealed.
+        let folders = await library.calendarStore.eventFolders.markedFolders()
+        let calendarFolder = LibraryLayout.calendarFolder(in: library.fixture.root)
+        let damaged = CalendarReach(
+            workplace: .everywhere, spaces: await library.fixture.catalog.spaces(),
+            settings: CalendarSettings(from: ["calendar": .object(["homes": .array([])])]))
+        #expect(damaged.indexedHomes(of: folders, in: library.calendar, calendarFolder: calendarFolder).isEmpty)
+        let withoutRedCross = CalendarReach(
+            workplace: .everywhere,
+            spaces: await library.fixture.catalog.spaces().filter { $0.id != library.redCross.id },
+            settings: await library.fixture.catalog.calendarSettings())
+        #expect(
+            withoutRedCross.indexedHomes(of: folders, in: library.calendar, calendarFolder: calendarFolder).map(
+                \.space) == [library.uni.id])
+    }
+
+    @Test("An event whose home moves into a sealed space takes its files out of the open one")
+    func eventFilesFollowTheirHomeIntoTheSeal() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let lectures = try #require(library.calendar.subjects.first { $0.name == "Lectures" })
+        var settings = await library.fixture.catalog.calendarSettings()
+        settings.setHome(SubjectHome(space: library.redCross.id), forSubject: lectures.id)
+        try await library.fixture.catalog.saveCalendarSettings(settings)
+        await library.indexer.setEventFolders(
+            await Library.eventFolderHomes(
+                fixture: library.fixture, store: library.calendarStore, calendar: library.calendar))
+        // At once, before anything is read again: nothing of the lecture's file is found outside any more.
+        for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.ideas.id)] {
+            let text = try await library.everything(from: workplace)
+            #expect(!text.contains("quokka rota.pdf"), "\(workplace)")
+            #expect(!text.contains("rota for the quokka lab"), "\(workplace)")
+        }
+        await library.indexer.readAllFiles()
+        let inside = try await library.everything(from: .space(library.redCross.id))
+        #expect(inside.contains("rota for the quokka lab"))
+        #expect(try await !library.everything(from: .everywhere).contains("rota for the quokka lab"))
+    }
+
+    @Test(
+        "An event whose home moves into a sealed space has its files found nowhere outside it, before the index moves them"
+    )
+    func eventFilesLeaveAtOnce() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        #expect(try await library.everything(from: .everywhere).contains("quokka rota.pdf"))
+        let lectures = try #require(library.calendar.subjects.first { $0.name == "Lectures" })
+        var settings = await library.fixture.catalog.calendarSettings()
+        settings.setHome(SubjectHome(space: library.redCross.id), forSubject: lectures.id)
+        try await library.fixture.catalog.saveCalendarSettings(settings)
+        // The index still holds the file in Uni: nothing asks it to move them. Retrieval leaves it out all the
+        // same, from every workplace, by every query.
+        for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.ideas.id), .inbox] {
+            let text = try await library.everything(from: workplace)
+            #expect(!text.contains("quokka rota.pdf"), "\(workplace)")
+            #expect(!text.contains("rota for the quokka lab"), "\(workplace)")
+        }
+    }
+
+    @Test("Where each event's files may be found: its home's space, and nowhere for an event without a usable home")
+    func eventHomeSpaces() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let spaces = await library.fixture.catalog.spaces()
+        let settings = await library.fixture.catalog.calendarSettings()
+        // The same from every workplace: the map is what Retrieval checks event files against.
+        for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.redCross.id), .inbox] {
+            let calendarReach = CalendarReach(workplace: workplace, spaces: spaces, settings: settings)
+            let homes = calendarReach.eventHomeSpaces(in: library.calendar)
+            let byTitle = Dictionary(
+                uniqueKeysWithValues: library.calendar.events.map { ($0.title, homes[$0.id]) })
+            #expect(byTitle["Night shift"] == library.redCross.id, "\(workplace)")
+            #expect(byTitle["Physics"] == library.uni.id, "\(workplace)")
+            #expect(byTitle["Dentist"] == .some(nil), "\(workplace)")
+        }
+        // A home whose space is gone: nowhere, not the open spaces.
+        let withoutRedCross = CalendarReach(
+            workplace: .everywhere, spaces: spaces.filter { $0.id != library.redCross.id }, settings: settings)
+        let calendarReach = withoutRedCross
+        #expect(!calendarReach.eventHomeSpaces(in: library.calendar).values.contains(library.redCross.id))
+        #expect(calendarReach.eventHomeSpaces(in: library.calendar).count == 1)
+    }
+
+    @Test("Keyword hits handed to meaning search from another workplace are dropped")
+    func handedHitsKeepTheSeal() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let query = SearchQuery(text: Self.sealedMarker, limit: 50)
+        let inside = try await library.retrieval.search(query, from: .space(library.redCross.id))
+        #expect(!inside.isEmpty)
+        for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.ideas.id), .inbox] {
+            let fused = try await library.retrieval.searchByMeaning(query, from: workplace, keyword: inside)
+            #expect(
+                fused.allSatisfy { Retrieval.container(of: $0.item) != .space(library.redCross.id) }, "\(workplace)")
+            #expect(
+                !fused.contains { $0.title.contains(Self.sealedMarker) || $0.snippet.text.contains(Self.sealedMarker) })
+        }
+    }
+
+    @Test("Without a calendar to ask, no event file is found anywhere")
+    func eventFilesNeedTheirHomes() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let blind = library.fixture.retrieval()
+        await blind.setEmbedder(HashingEmbedder())
+        for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.redCross.id)] {
+            for word in [Self.openMarker, Self.sealedMarker, "rota"] {
+                let hits =
+                    try await blind.search(SearchQuery(text: word, limit: 50), from: workplace)
+                    + blind.searchByMeaning(SearchQuery(text: word, limit: 50), from: workplace)
+                #expect(!hits.contains { if case .eventFile = $0.item { true } else { false } }, "\(workplace)")
+            }
+        }
     }
 
     @Test("A space whose settings can't be read counts as sealed")

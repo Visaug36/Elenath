@@ -297,7 +297,9 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   its safety copy is gone too. To tell the two apart, the safety directory keeps a record of which folder
   was which space (`<library id>/folders.json`).
 - Every path it hands out is checked with `PathContainment`: inside the library, symbolic links resolved.
-  Listings leave out hidden items, Elenath's own folders, `Attachments`, board packages and links.
+  Listings leave out hidden items, Elenath's own folders, `Attachments`, board packages and links; a listing
+  names a folder's attachments folder (`FolderListing.attachmentsFolder`), and `attachmentFiles(in:of:)` lists the
+  files in it for the index.
 - Sealing a space, or unsealing one, is `update(_:)`. The index needs no rebuild: each space has its own
   database, and `Reach` decides at query time what may be read.
 
@@ -555,7 +557,7 @@ in Elenath's container (`Index/<library id>/<space id>.sqlite`), never inside th
 system's library. Its FTS5 and trigram tokenizer are checked by `SQLiteProbeTests`.
 
 Version 0.1 indexes notes (title, text, links, tags, tasks) and the names of other files. Chunks, vectors and
-the text of PDFs and images come in Phase 3.
+the text of PDFs, pictures and event files come in 0.3 ("Meaning" below).
 
 ### Sealing: `Reach` is the choke point
 
@@ -1171,13 +1173,332 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
 - **Undo:** each change registers a step that puts the whole calendar back as it was (`restore`), and Redo
   the same way. Edits of one subject within two seconds share a step, as in Ithil.
 
+## Meaning (`ElenathCore/Meaning`, `ElenathCore/Index`): phase 5
+
+Search by meaning, related notes, and the text inside PDFs, pictures and event files (0.3). Everything stays in
+the index, a cache rebuilt at will, and every question still goes through `Retrieval` and `Reach`.
+
+### Chunks
+
+```swift
+/// A stretch of a note, a PDF page or a picture's text: what one vector stands for.
+public struct Chunk: Hashable, Sendable {
+    public var headings: [String]       // the heading path above it ("Lecture 7 › Torque"), for notes
+    public var text: String             // plain text, Markdown markers left as they are
+    public var range: NSRange           // UTF-16 range in the note's body, or in the page's text
+    public var page: Int?               // 1-based PDF page; nil for notes and pictures
+}
+public enum Chunker {
+    /// A note by its Markdown structure: each heading starts a chunk, paragraphs gather until about
+    /// `targetCharacters` (≈ 250 tokens at 4 characters each), and a paragraph longer than
+    /// `maximumCharacters` is cut at sentence ends. Code blocks and tables stay whole up to the maximum.
+    public static func chunks(ofNote text: String) -> [Chunk]
+    /// Text by pages (PDFs): a chunk never spans pages; long pages are cut as above.
+    public static func chunks(ofPages pages: [String]) -> [Chunk]
+    public static let targetCharacters: Int      // 1,000
+    public static let maximumCharacters: Int     // 1,600, under the embedder's sequence length
+}
+```
+
+- Linear in the text (`HostileInputTests.expectLinear`), and at most `NoteLimits` of a note is read.
+- A chunk's text is what the embedder sees, with its heading path in front ("Torque — …") so a paragraph
+  keeps its topic. A heading can be a pasted page after a "#": each title in the path keeps
+  `maximumHeadingCharacters` (200) and the path `maximumPathCharacters` (300), the outermost titles going
+  first; a heading line and the paragraph after it are cut like a paragraph, so no chunk is ever longer than
+  the maximum.
+
+### The embedder
+
+```swift
+public struct EmbedderStamp: Hashable, Codable, Sendable {
+    public var identifier: String       // the model, e.g. NLContextualEmbedding's modelIdentifier
+    public var revision: Int
+}
+public protocol Embedder: Sendable {
+    /// The models this embedder has on this Mac right now, by the script they read. Asked at run time,
+    /// never assumed: a script without a model (or whose assets aren't on the Mac yet) is left to keyword
+    /// search.
+    func models() async -> [EmbeddingModel]
+    /// One normalized vector per text, or nil for a text the model can't read.
+    func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?]
+    /// Asks the system for the model of a script that has text but no model yet.
+    func requestModel(for script: String) async
+    /// Indexing is done: the models may be let go (after a while; see below).
+    func rest() async
+}
+public struct EmbeddingModel: Hashable, Codable, Sendable {
+    public var stamp: EmbedderStamp
+    public var script: String           // ISO 15924 ("Latn", "Cyrl", "Hani"…)
+    public var dimension: Int
+}
+```
+
+- **The real ones**, both behind `#if canImport(NaturalLanguage)`, and which one the app uses is
+  `MeaningEmbedders.inUse()` (chosen by measuring both; see "Hybrid search"):
+  - `ContextualEmbedder` uses `NLContextualEmbedding(script:)`: `hasAvailableAssets` and `requestAssets()` (the
+    system, not Elenath, downloads a script's model the first time text in it appears, as it does dictionaries;
+    nothing of the notes goes with the request), `load()`, `embeddingResult(for:language:)`, then the mean of
+    `enumerateTokenVectors` over the text, normalized. A chunk longer than the model's `maximumSequenceLength`
+    tokens is truncated by the model; chunks are cut short enough that this is rare. A script without a model
+    is asked about again at most once a minute (every search and batch asks for the models), and `rest()` lets
+    the loaded models go only after two minutes without use, so a search right after indexing doesn't load
+    them again.
+  - `SentenceEmbedder` uses `NLEmbedding.sentenceEmbedding(for: .english)` for Latin text, a model trained for
+    sentence similarity, built into macOS.
+- **Which model reads a text** is decided by its script (`NLLanguageRecognizer`'s dominant language, then its
+  script). Vectors of different models are never compared: a chunk stores the stamp of its model, and a
+  question is embedded with each model its own text needs.
+- **Tests** use `HashingEmbedder` (in the tests): each word that carries meaning (not "the", "of") counts in a
+  slot of its own, so texts are close exactly when they share such words, deterministic on every machine; with
+  a `bias` every vector also leans one way, as a contextual embedding's do.
+
+### Vectors in the index
+
+- Schema 4 added `chunks(id, note, file, page, location, length, headings, text, script, model, vector)`
+  and `meta(key, value)`, which holds each script's model stamp and a `chunks_version` that goes up whenever
+  chunks or vectors change (readers cache vectors until it does). A vector is a BLOB of `dimension`
+  little-endian Float32s; an empty one marks a chunk the model couldn't read. A chunk's range is in the
+  note's body, so the app opens a meaning hit at its chunk.
+- **Incremental:** a note's chunks are made again only when its content hash changed; a file's when its size
+  or date did (schema 5, below). A chunk whose heading path and text are what they were keeps its vector, so
+  saving a long note embeds only the passages that changed (and a note renamed in Finder none). Vectors are made
+  afterwards, in the background, a batch of 16 at a time: the batch is read in the container's turn, the model
+  reads it outside that turn (a save is never held up behind it), and each vector is stored only where its
+  chunk still waits with the text it was made from (the note may have changed meanwhile, and its row number
+  been taken). The chunks that wait have an index of their own (`chunks_waiting`, partial on `vector IS
+  NULL`). Keyword search works from the first moment, and meaning search uses what is there.
+- **Stamped:** when a model's stamp in `meta` differs from the model's now (a macOS update), that model's
+  vectors are dropped and made again. Settings › Files › Rebuild Index drops everything.
+- **Pausable:** `Indexer.pause()` and `resume()` hold back reading files and making vectors, never the indexing
+  of notes, so search by words never falls behind; the app pauses for the user (Settings › Files) and while
+  the Mac is in Low Power Mode. A paused pass waits for `resume()` without waking up. `backlog()` counts what is
+  still to do (files waiting, passages waiting, passages whose script has no model yet) and what was done
+  (files read, unreadable).
+- Cosine similarity is a dot product of normalized vectors, with Accelerate (`vDSP_dotpr`) behind
+  `#if canImport(Accelerate)` and a plain loop elsewhere.
+
+### Hybrid search
+
+- `Retrieval.search(_:from:)` stays the keyword ranking (FTS5 words in notes and in files' pages, then trigrams,
+  then file names). It ranks with `bm25` alone and makes each shown result's snippet itself (`KeywordSnippet`):
+  from the first 32 K characters of the text, around the first place the words match as the tokenizer matches
+  them (whole words, the last one as a word's start, without case or diacritics), with each match marked.
+  SQLite's `snippet()` took time that grew with the square of a row's matches, for every row it sorted (a 1 MB
+  note made two typed letters take seconds); substring searches read the same bounded start, never whole bodies.
+- `Retrieval.searchByMeaning(_:from:keyword:)` adds a meaning ranking: the question's vector against every chunk
+  the workplace may read (through `Reach`; the space, folder, tag, kind and date filters apply before the
+  limit), best chunk per note or file, judged by `Retrieval.MeaningSettings`:
+
+  ```swift
+  public struct MeaningSettings: Hashable, Sendable {
+      public var relevance: Relevance   // .anyAboveMinimum, .standOut(z), .aboveBackground(margin)
+      public var isCentered: Bool       // compare what is left once the background sentences' mean is taken away
+      public var minimum: Float         // the least closeness that counts
+  }
+  public static let defaultSettings = MeaningSettings(relevance: .standOut(2), isCentered: true, minimum: 0.35)
+  ```
+
+  Contextual embeddings point mostly the same way, so every text looks close to every other (on the runner
+  every unrelated note passed a plain 0.35). **Centered** closeness takes away what all texts share (the mean
+  of 20 bland background sentences' vectors, public text, so no space's content tilts another's results), and
+  **standing out** keeps a chunk at least `z` standard deviations above the mean closeness of every chunk the
+  question may read, over all its containers at once (with fewer than 8 chunks, the minimum alone). The keyword
+  list and the meaning list are fused by **reciprocal rank fusion**, the meaning list at half weight, so a
+  result found by meaning alone comes after every result found by words, and meaning reorders what words found.
+  A meaning hit's snippet is its chunk's start without marks, its `range` is the chunk's (the editor opens the
+  note there), and its `kind` is the note's. Given `keyword` (what `search` just returned, as the app has it),
+  the words aren't looked up twice; only its hits the workplace may read are kept. `Retrieval.setEmbedder(_:)`
+  and `Indexer.setEmbedder(_:)` take the same embedder.
+- **Keyword first:** questions of one or two characters, and questions no model can read, are keyword only,
+  and keyword results never wait for vectors. The app shows keyword results at once and fuses the meaning
+  results in when they arrive.
+- **Measured, not assumed:** `RetrievalBenchmark` holds 12 demo questions phrased away from the words of the
+  notes they should find (two asked inside the sealed space), 5 questions about things no note touches, and 240
+  filler notes about everyday things, so "in the first five" means something. Its score (questions whose note
+  is in the first five; results meaning alone adds for them; noise: what it adds for the unrelated questions,
+  from everywhere and from small workplaces) is in the diagnostics report for both system embedders, and
+  `sweep(settings:embedder:extractor:in:)` compares settings on one indexed copy. On the macOS 26 runner:
+
+  | Contextual embedder | Found (of 12) | Noise, everywhere | Noise, small spaces |
+  |---|---|---|---|
+  | plain, above the background sentences by 0.05 (the default before) | 1 | 16 | 0 |
+  | centered, stand-out 1.5, at least 0.15 | 8 | 83 | 17 |
+  | **centered, stand-out 2, at least 0.35 (default)** | 5 | 6 | 3 |
+  | centered, stand-out 2.5, at least 0.25 | 5 | 1 | 8 |
+
+  The sentence embedder found at most 6, with more noise, so the contextual one is used
+  (`MeaningEmbedders.inUse()`). The crash check fails if the default finds fewer than 3 or adds more than 15
+  results to the unrelated questions, and prints the neighbours, so a new model's shift is seen.
+
+### Related notes
+
+```swift
+// Retrieval
+/// Notes and files about the same things as `note`, best first: chunk vectors close to the note's own (the
+/// mean of its chunks), judged by the same settings, leaving out the notes it links to or that link to it in
+/// any space the workplace reads, and the files it links to. Only from containers the workplace may read.
+public func related(to note: NoteRef, from workplace: Workplace, limit: Int) async throws -> [SearchHit]
+```
+
+- Shown under the note, after the backlinks ("Related"), and later used by Nano bot's Link job. The app asks
+  again when the background pass made vectors (`AppModel.meaningRevision`), not at every save: each would read
+  every vector of the space again.
+- The leak tests ask `related(to:from:limit:)` from every workplace: a sealed space's marker never appears from
+  outside, and nothing from outside appears inside it.
+
+### PDFs, pictures and event files
+
+```swift
+/// What a file's text is read as, by its extension; nil for every other file (found by its name only).
+public enum FileTextKind: String, Hashable, Sendable {
+    case pdf          // .pdf: PDFKit's text by page, Vision for pages that have none (scans)
+    case picture      // .png .jpg .jpeg .heic .heif .tif .tiff .gif .bmp .webp: Vision text recognition
+    case plainText    // .txt .text .csv .tsv, and .md/.markdown where they aren't notes: read as UTF-8
+    public init?(fileName: String)
+}
+public enum FileTextLimits {
+    public static let maximumPages = 200                    // a PDF's first 200 pages
+    public static let maximumTextBytes = 4 * 1024 * 1024    // of text per file, as NoteLimits reads of a note
+    public static let maximumScannedPages = 20              // pages without text that are recognized
+    public static let maximumPicturePixels = 100_000_000    // larger pictures aren't read
+    public static let decodedSide = 3_000                   // pictures and scans are decoded at most this large
+    public static let timeout: Duration = .seconds(120)     // a reading that takes longer is given up for now
+    public static let maximumAttempts = 3                   // readings started and never finished, then no more
+}
+/// A file's text: one entry per PDF page, one for a picture or a text file.
+public struct ExtractedText: Hashable, Sendable {
+    public var pages: [String]
+    public var isPaged: Bool        // a PDF: chunks and hits carry their page
+}
+/// Reads PDFs and pictures. The real one is `SystemTextExtractor`; tests use a fake. Plain text is read by
+/// the indexer itself, on every platform.
+public protocol TextExtractor: Sendable {
+    /// Nil when the file can't be read as `kind`: not a PDF it can open, locked, broken, too large.
+    func text(of url: URL, kind: FileTextKind) async throws -> ExtractedText?
+}
+// Indexer
+public func setTextExtractor(_ extractor: (any TextExtractor)?)
+@discardableResult public func readFiles(_ container: Container) async throws -> Int   // how many were read
+@discardableResult public func readAllFiles() async -> Int
+```
+
+- **`SystemTextExtractor`** sits behind `#if canImport(PDFKit) && canImport(Vision)`. PDFKit is imported by
+  class only (`import class PDFKit.PDFDocument`), because the module brings AppKit along. A page's text is
+  `PDFPage.string`; a page without any is drawn with Core Graphics at the size `PageRaster.size` works out (its
+  longer side 3,000 pixels, never past `decodedSide`, nothing for a box that isn't a finite size) and recognized
+  with Vision's `RecognizeTextRequest` (accurate, language correction, languages detected), for at most
+  `maximumScannedPages` pages. A picture's header is read with ImageIO first: over `maximumPicturePixels` it
+  isn't decoded; otherwise it is decoded as a thumbnail at most `decodedSide` large, turned upright, and
+  recognized. The work runs on a utility queue, never on the caller's thread.
+- **Files in a container's folder**, attachments included, are rows of `files` (origin "folder"). The
+  walk now goes into each folder's `Attachments` (`FolderListing.attachments`), never into board packages. A
+  document package (a folder Finder shows as one document: a Keynote file, an RTFD; `FileInfo.isPackage`, by
+  the system or by its extension) is one file, in folders and in attachments. A folder that can't be listed
+  (no permission) is skipped, and what the index knew of it stays, while the rest of the space is indexed.
+- **Event files** are rows of their home space's `files` (origin "event"): their path is relative to the
+  calendar folder, their folder is the home's folder, and they keep their occurrence. So the home space's
+  seal applies to them, through `Reach`, like to anything else in it.
+
+  ```swift
+  public struct EventFolderHome: Hashable, Sendable {
+      public var occurrence: EventLink
+      public var folder: ItemPath       // relative to the calendar folder: "2026-11-16/14.00 Physics Lecture"
+      public var space: SpaceID
+      public var homeFolder: ItemPath   // a search narrowed to this folder finds the event's files
+  }
+  // CalendarReach
+  /// Where each event folder's files are indexed: the space of its event's home. Folders of events without a
+  /// home, with a home that can't be used, or that no event claims, are left out: indexed nowhere.
+  public func indexedHomes(of folders: [Occurrence.ID: URL], in document: CalendarDocument,
+                           calendarFolder: URL) -> [EventFolderHome]
+  /// The space each event's files may be found in now, by event: Retrieval asks for it at every query.
+  public func eventHomeSpaces(in document: CalendarDocument) -> [UUID: SpaceID]
+  // Indexer
+  /// Which event folders are indexed, and where. Folders that left a space are removed from it before any
+  /// other is added, and each space's event files are listed again (also at every refresh); without
+  /// `relisting`, a space whose folders are the same as before isn't listed again.
+  public func setEventFolders(_ folders: [EventFolderHome], relisting: Bool = true) async
+  // Retrieval
+  public init(indexDirectory: URL, spaces: @escaping @Sendable () async -> [Space],
+              eventHomes: @escaping @Sendable () async -> [UUID: SpaceID]? = { nil })
+  ```
+
+  The app calls `EventFolders.markedFolders()` (or `knownFolders()`, from the kept day-folder scans, after an
+  edit that moved no file), then `indexedHomes`, then `setEventFolders`, whenever the calendar, a subject's home
+  or an event folder changes. Until it has, a refresh leaves event files as they are. **At every query**,
+  `Retrieval` keeps an event file only in the space that is its event's home at that moment (`eventHomes`, which
+  the app answers from the open calendar): a file whose home moved into a sealed space is found nowhere outside
+  it at once, before the index has moved it, and without a calendar no event file is found anywhere.
+- **Reading, a file at a time** (`Indexer.readFiles(_:)`, `readAllFiles()`), after the walk and before the
+  vectors, the oldest row first. A file's reading is counted in the database before it starts: a file whose
+  reading was started `maximumAttempts` times and never finished (a crash, or the time running out) is not
+  tried again until it changes, so a hostile PDF can't crash Elenath at every launch. A reading that takes
+  longer than `FileTextLimits.timeout` (two minutes) is given up for now and tried again in a later pass; one
+  stopped by cancellation (a quit) gives its attempt back. The wait ends at once when the pass is cancelled
+  (`withDeadline`), and a framework call that doesn't notice finishes unwaited for. A file whose contents are in
+  iCloud only (`FileInfo.isEvicted`, the "dataless" flag) waits, without an attempt, until it is downloaded:
+  reading it would download it, and fail offline. The file must have the size and date its row has, before and
+  after its reading, and its row must not have changed meanwhile, else what was read is thrown away and the next
+  refresh has it read again. Plain text is read without an extractor; PDFs and pictures wait for one. Pauses
+  like every pass, and other passes run between files.
+- **Incremental:** a file's text is read again only when its size or date changed; a file that left keeps
+  nothing behind.
+
+### File text in the index (schema 5)
+
+```sql
+files(id, origin, path, path_key, name_key, folder_key, is_folder, modified, byte_count, event,
+      text_state, attempts)          -- UNIQUE(origin, path_key); text_state: NULL to read, 1 read, 2 none, 3 failed
+file_pages(id, file, page)           -- one row per page of text (page is NULL for a picture or a text file)
+file_text USING fts5(body)           -- rowid = file_pages.id, words
+file_trigram USING fts5(body, tokenize = 'trigram', content = '')   -- substrings, as for notes
+chunks(..., note, file, page, ...)   -- a chunk is a note's or a file's
+```
+
+- **Search** finds a file by the words of one of its pages (FTS5, best page per file), then, when words find
+  little, by substrings, then by its name. A hit for a file says its page (`SearchHit.page`); a hit for an
+  event file is `.eventFile(container, occurrence, path)` and opens the event's folder. The filters apply: a
+  folder to the file's folder (an event file's home folder), dates to its date; a tag or a kind leaves files
+  out.
+- **Meaning search and related** compare file chunks like note chunks, best chunk per file.
+  `related(to:from:limit:)` returns `SearchHit`s, notes and files, leaving out the note, the notes it links to
+  or that link to it, and the files it links to or embeds.
+- **The leak tests** plant each marker in a PDF's pages, in a picture in `Attachments`, and in an event file
+  of an event homed in each space, with the fake extractor; the event of no home has its own word, which no
+  query may ever return.
+
+### In the app (`AppModel+Meaning`)
+
+- **Started with the library:** the indexer gets `SystemTextExtractor` and `MeaningEmbedders.inUse()` (the
+  contextual embedder), retrieval the same embedder. After the first refresh, and after every save, refresh and
+  rebuild, one background pass, at utility priority, reads the files that wait (`readAllFiles`) and makes the
+  missing vectors (`embedAll`); asked again while it runs, it runs once more afterwards. A pass that read files
+  bumps `contentRevision` (lists ask again); one that read files or made vectors bumps `meaningRevision`
+  (Related asks again). While passages wait for a model macOS hasn't delivered yet, it looks again after 30
+  seconds, then twice as long each time, at most every ten minutes.
+- **Event files:** `CalendarModel.eventFilesMayHaveChanged` is called when the events or the homes are set
+  (any path: open, reload, edit, undo) and when `FilesController` sees an event folder change. The app then
+  works out `CalendarReach.indexedHomes` from `EventFolders.markedFolders()` and calls `setEventFolders` at once,
+  one at a time and once more if asked meanwhile, never after a pause: a file whose event moved into a sealed
+  space leaves the open one first.
+- **Search** runs `search` and shows it, then `searchByMeaning` with those keyword hits and shows that if it
+  differs. **Related** (`related(to:from:limit:)` from the note's own container's workplace) loads after the
+  backlinks, and again on `meaningRevision`.
+- **Link completion** (`LinkCompletionList`, in the core) sorts the titles once per link context, off the main
+  thread; each keystroke after "[[" is one pass that stops when it has enough. The link context itself is built
+  again only when notes are added, moved or removed (`SpaceIndex.pathsVersion`), not at every write.
+- **Quitting** waits for edits to reach the disk, never for the index.
+- **Diagnostics** runs `RetrievalBenchmark` with both system embedders and the real extractor on a copy of the
+  demo library in a temporary folder, and reports the models by script and the file counts; errors are named by
+  type, case and code only (`ErrorSummary`), never by a message that could hold a path. The crash check runs it
+  too, and reports the app's memory footprint after reading files and making vectors (failing over 400 MB).
+
 ## Later phases
 
 Their contracts are written before each phase starts.
 
 | Phase | Adds |
 |---|---|
-| 5. Meaning | chunking, `Embedder`, vectors, hybrid ranking, related notes, PDF and image text (event files too) |
 | 6. Nano bot | `BotModel`, the job pipelines, proposals, the activity log, learning, the self-test, the calendar tools |
 | 7. Boards and charts | the board package, canvas geometry, chart blocks |
 | 8. Goals and the Sky | goal pages, the cached layout |

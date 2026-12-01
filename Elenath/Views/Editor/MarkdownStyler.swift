@@ -219,8 +219,9 @@ final class MarkdownStyler {
                 headIndent = (prefix as NSString).size(withAttributes: [.font: theme.body]).width
             }
         case .codeFence:
+            // On the code block's ControlFill: TextTertiary would fall under 4.5:1 there.
             font = theme.code
-            color = theme.tertiary
+            color = theme.secondary
             extra[.elenathCodeBlock] = true
         case .codeBlock:
             font = theme.code

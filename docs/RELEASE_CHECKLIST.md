@@ -121,6 +121,34 @@ with the reason it stays. Cover at least:
       yet; one without events, or homed in an open space, is deleted and its events stay. "red cross: debrief
       sat 9pm" in Quick Capture shows the Red Cross subject, and ⌥↩ makes the event there.
 
+## 5a. Meaning and the text of files (from 0.3)
+
+- [ ] Settings › Files › Run Diagnostics: "Search by meaning and the text of files" names a model for Latin
+      (and for the other scripts you write in), and for both embedders the benchmark's score ("5 of 12 in the
+      top 5" was the runner's for the one in use) and what meaning alone adds for unrelated questions (few
+      from everywhere, none from small spaces). Copy the report and send it: it chooses between the two on
+      your Mac.
+- [ ] Search for a word that is only inside a PDF you have (a lecture's slides): the PDF is found, with the
+      page. Search for a word on a photo of a whiteboard or a screenshot: the picture is found.
+- [ ] Search with words that aren't in a note but mean what it says ("why does a skater spin faster"): the
+      note may come up, a moment after the results by words and below them, and unrelated notes don't flood
+      the list. Click it: the note opens at the passage that matched.
+- [ ] Under a note, Related shows notes and files about the same things, not ones it already links to; typing
+      in the note doesn't make it flicker (it is asked again when meaning has been made, not at every save).
+- [ ] A file you drop on an event of a subject homed in Uni is found by its text when searching from Uni;
+      one dropped on a Red Cross shift is found only inside Red Cross. Move the subject's home into Red Cross:
+      the file isn't found from Uni any more, at once.
+- [ ] Settings › Files shows what the index is doing while it reads your files and finds meaning; Pause
+      Indexing holds that back while search by words keeps finding what you type; Resume lets it go on. In Low
+      Power Mode it says it is paused.
+- [ ] With a large library, typing in search stays smooth and results come quickly, also with a very long note
+      (a pasted transcript) in it; typing after "[[" in a note stays smooth.
+- [ ] Quit right after typing: Elenath closes at once, and the last words are in the note.
+- [ ] With your library in iCloud Drive and "Optimise Mac Storage" on, a PDF that is in iCloud only isn't
+      downloaded by Elenath: it is read once you open it (or download it in Finder).
+- [ ] VoiceOver: on an open note, VO-arrow reaches the title above the text and "Linked from" and Related below
+      it; a search result says its kind ("Idea", "PDF").
+
 ## 6. Only a real Mac can tell
 
 These are open questions from the brief. Version 0.1 has a diagnostics report (Settings → Files) that checks

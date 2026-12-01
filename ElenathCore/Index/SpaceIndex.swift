@@ -64,8 +64,7 @@ struct NoteRecord: Sendable {
         }
         let nsBody = body as NSString
         links = scan.links.compactMap { span in
-            let line = nsBody.substring(with: nsBody.lineRange(for: span.range))
-            let context = String(line.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+            let context = NoteRecord.context(of: span.range, in: nsBody)
             switch span.target {
             case .wiki(let link):
                 guard let title = link.targetComponents.last else { return nil }
@@ -90,6 +89,38 @@ struct NoteRecord: Sendable {
         }
         tasks = scan.tasks.map { TaskRecord(text: $0.text, isDone: $0.isDone, location: $0.boxRange.location) }
         preview = NoteRecord.preview(of: body, scan: scan)
+    }
+
+    /// How much of the line that holds a link "Linked from" shows, in UTF-16 units.
+    static let contextLength = 240
+
+    /// The line that holds a link, as "Linked from" shows it: the whole line when it is short, else the
+    /// `contextLength` units of it around the link. Only that much of the line is looked at, so a line of
+    /// thousands of links is indexed in time that grows with its length, not with its square (review C, 2).
+    static func context(of range: NSRange, in body: NSString) -> String {
+        let reach = contextLength
+        func isBreak(_ unit: unichar) -> Bool { unit == 0x0A || unit == 0x0D }
+        var start = range.location
+        let lowest = max(0, range.location - reach)
+        while start > lowest, !isBreak(body.character(at: start - 1)) {
+            start -= 1
+        }
+        var end = NSMaxRange(range)
+        let highest = min(body.length, NSMaxRange(range) + reach)
+        while end < highest, !isBreak(body.character(at: end)) {
+            end += 1
+        }
+        if end - start > reach {
+            // A long line: the part around the link, from its line's start when that is near.
+            start = max(start, range.location - reach / 2)
+            end = min(end, max(start + reach, NSMaxRange(range)))
+            start = body.rangeOfComposedCharacterSequence(at: start).location
+            if end < body.length {
+                end = body.rangeOfComposedCharacterSequence(at: end).location
+            }
+        }
+        return body.substring(with: NSRange(location: start, length: end - start))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The first lines of a note as one line of plain text, for lists.
@@ -118,12 +149,98 @@ struct NoteRecord: Sendable {
     }
 }
 
+/// Where a file row's file is.
+enum FileOrigin: Int64, Sendable {
+    /// In the container's folder, attachments included; the path is relative to that folder.
+    case folder = 0
+    /// In an event folder, indexed into its event's home space; the path is relative to the calendar folder.
+    case event = 1
+}
+
 /// A file that isn't a note, or a folder.
 struct FileRecord: Hashable, Sendable {
+    var origin: FileOrigin = .folder
     var path: ItemPath
     var isFolder: Bool
     var modified: Date?
     var byteCount: Int64
+    /// Where a search narrowed to a folder finds it: the folder it is in, or an event file's home folder.
+    var folder: ItemPath
+    /// An event file's occurrence.
+    var event: EventLink?
+
+    init(
+        origin: FileOrigin = .folder, path: ItemPath, isFolder: Bool, modified: Date?, byteCount: Int64,
+        folder: ItemPath? = nil, event: EventLink? = nil
+    ) {
+        self.origin = origin
+        self.path = path
+        self.isFolder = isFolder
+        self.modified = modified
+        self.byteCount = byteCount
+        self.folder = folder ?? path.folder
+        self.event = event
+    }
+}
+
+/// What became of a file's text. A row without one is waiting to be read.
+enum FileTextState: Int64, Sendable {
+    case read = 1
+    /// Nothing to read: no text in it, or not a kind of file whose text is read.
+    case none = 2
+    /// Couldn't be read: broken, locked, too slow, or its reading never finished.
+    case failed = 3
+}
+
+/// A file whose text is waiting to be read.
+struct FileToRead: Hashable, Sendable {
+    var id: Int64
+    var origin: FileOrigin
+    var path: ItemPath
+    var kind: FileTextKind
+    var byteCount: Int64
+    var modified: Date?
+}
+
+/// A file as a query returns it.
+struct IndexedFileRow: Hashable, Sendable {
+    var id: Int64
+    var origin: FileOrigin
+    var path: ItemPath
+    var event: EventLink?
+    var modified: Date?
+}
+
+struct IndexedFileSearchRow: Sendable {
+    var file: IndexedFileRow
+    /// The PDF page that matched.
+    var page: Int?
+    /// The start of the page's text (`SpaceIndex.textLength`), for a snippet.
+    var text: String
+    var rank: Double
+}
+
+/// A chunk waiting for its vector, with the text the embedder reads.
+struct PendingChunk: Sendable {
+    var id: Int64
+    var script: String
+    /// What the embedder reads: the headings in front of the text.
+    var text: String
+    /// The chunk's headings and text as stored: its vector is kept only if they are still what they were.
+    var storedHeadings: String
+    var storedText: String
+}
+
+/// A chunk's vector and where the chunk is.
+struct ChunkVector: Sendable {
+    var chunk: Int64
+    /// The note it is from, or nil for a file's chunk.
+    var note: Int64?
+    /// The file it is from, or nil for a note's chunk.
+    var file: Int64?
+    var page: Int?
+    var range: NSRange
+    var vector: [Float]
 }
 
 /// What the indexer needs to tell whether a note file changed, without reading it.
@@ -149,8 +266,8 @@ struct IndexedNoteRow: Sendable {
 
 struct IndexedSearchRow: Sendable {
     var note: IndexedNoteRow
-    /// With U+0002 before and U+0003 after each matched word.
-    var markedSnippet: String
+    /// The start of the note's text (`SpaceIndex.textLength`), for a snippet.
+    var text: String
     var rank: Double
 }
 
@@ -183,7 +300,7 @@ struct IndexFilter: Sendable {
 /// `Reach` which databases a question may read.
 final class SpaceIndex {
     /// A database written with another version is emptied and filled again.
-    static let schemaVersion: Int64 = 3
+    static let schemaVersion: Int64 = 5
 
     let container: Container
     private let database: SQLiteDatabase
@@ -221,15 +338,23 @@ final class SpaceIndex {
         try database.transaction {
             let version = try database.first("PRAGMA user_version") { $0.int(0) } ?? 0
             if version == SpaceIndex.schemaVersion {
+                // Added within schema 5, before it was released.
+                try database.execute(SpaceIndex.waitingChunksIndex)
                 return
             }
-            for table in ["notes", "links", "tags", "tasks", "files", "note_text", "note_trigram"] {
+            for table in SpaceIndex.tables {
                 try database.execute("DROP TABLE IF EXISTS \(table)")
             }
             try database.execute(SpaceIndex.schema)
             try database.execute("PRAGMA user_version = \(SpaceIndex.schemaVersion)")
         }
     }
+
+    /// Every table, for dropping and emptying.
+    private static let tables = [
+        "notes", "links", "tags", "tasks", "files", "file_pages", "note_text", "note_trigram", "file_text",
+        "file_trigram", "chunks", "meta",
+    ]
 
     private static let schema = """
         CREATE TABLE notes (
@@ -283,17 +408,65 @@ final class SpaceIndex {
         );
         CREATE INDEX tasks_note ON tasks(note);
         CREATE TABLE files (
+            id INTEGER PRIMARY KEY,
+            origin INTEGER NOT NULL,
             path TEXT NOT NULL,
-            path_key TEXT NOT NULL PRIMARY KEY,
+            path_key TEXT NOT NULL,
             name_key TEXT NOT NULL,
+            folder_key TEXT NOT NULL,
             is_folder INTEGER NOT NULL,
             modified REAL,
-            byte_count INTEGER NOT NULL
+            byte_count INTEGER NOT NULL,
+            event TEXT,
+            text_state INTEGER,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (origin, path_key)
+        );
+        CREATE INDEX files_folder ON files(folder_key);
+        CREATE INDEX files_waiting ON files(text_state, attempts);
+        CREATE TABLE file_pages (
+            id INTEGER PRIMARY KEY,
+            file INTEGER NOT NULL,
+            page INTEGER
+        );
+        CREATE INDEX file_pages_file ON file_pages(file);
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY,
+            note INTEGER,
+            file INTEGER,
+            page INTEGER,
+            location INTEGER NOT NULL,
+            length INTEGER NOT NULL,
+            headings TEXT NOT NULL,
+            text TEXT NOT NULL,
+            script TEXT,
+            model TEXT,
+            vector BLOB
+        );
+        CREATE INDEX chunks_note ON chunks(note);
+        CREATE INDEX chunks_file ON chunks(file);
+        CREATE INDEX chunks_model ON chunks(model);
+        \(SpaceIndex.waitingChunksIndex);
+        CREATE TABLE meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
         ) WITHOUT ROWID;
         CREATE VIRTUAL TABLE note_text USING fts5(title, body, tags, tokenize = "unicode61 remove_diacritics 2");
         CREATE VIRTUAL TABLE note_trigram USING fts5(
             title, body, tokenize = 'trigram', content = '', contentless_delete = 1);
+        CREATE VIRTUAL TABLE file_text USING fts5(body, tokenize = "unicode61 remove_diacritics 2");
+        CREATE VIRTUAL TABLE file_trigram USING fts5(
+            body, tokenize = 'trigram', content = '', contentless_delete = 1);
         """
+
+    /// The chunks that wait for a vector, which every embedding pass and the backlog ask for: without it each
+    /// asking reads the whole table (review C, finding 5).
+    static let waitingChunksIndex = "CREATE INDEX IF NOT EXISTS chunks_waiting ON chunks(script) WHERE vector IS NULL"
+
+    /// For tests: how SQLite would run a query, one line per step.
+    func queryPlan(_ sql: String, _ values: [SQLiteValue] = []) throws -> [String] {
+        try database.query("EXPLAIN QUERY PLAN " + sql, values) { $0.string(3) }
+    }
 
     // MARK: - Writing (the indexer)
 
@@ -301,11 +474,17 @@ final class SpaceIndex {
         try database.transaction(body)
     }
 
-    /// What is indexed for every note, to compare with the folder.
-    func noteStates() throws -> [IndexedNoteState] {
-        try database.query(
-            "SELECT id, path, byte_count, modified, content_hash, note_id, file_volume, file_number FROM notes"
-        ) { row in
+    /// What is indexed for every note, to compare with the folder; with `paths`, only for the notes at those paths
+    /// (a save asks for the one note it wrote, not for every note).
+    func noteStates(at paths: [ItemPath]? = nil) throws -> [IndexedNoteState] {
+        var sql = "SELECT id, path, byte_count, modified, content_hash, note_id, file_volume, file_number FROM notes"
+        var values: [SQLiteValue] = []
+        if let paths {
+            guard !paths.isEmpty else { return [] }
+            sql += " WHERE path_key IN (" + Array(repeating: "?", count: paths.count).joined(separator: ", ") + ")"
+            values = paths.map { .text(NameSanitizer.key($0.description)) }
+        }
+        return try database.query(sql, values) { row in
             var identity: FileIdentity?
             if let volume = row.optionalInt(6), let file = row.optionalInt(7) {
                 identity = FileIdentity(volume: UInt64(bitPattern: volume), file: UInt64(bitPattern: file))
@@ -338,6 +517,13 @@ final class SpaceIndex {
             .optional(record.event?.string),
         ]
         let rowID: Int64
+        var reusable: [String: (model: String, vector: Data)] = [:]
+        let previousPath = try existing.flatMap { id in
+            try database.first("SELECT path FROM notes WHERE id = ?", [.integer(id)]) { $0.string(0) }
+        }
+        if previousPath != record.path.description {
+            try bumpPathsVersion()
+        }
         if let existing {
             try database.run(
                 """
@@ -346,6 +532,7 @@ final class SpaceIndex {
                     file_number = ?, preview = ?, event = ? WHERE id = ?
                 """, values + [.integer(existing)])
             rowID = existing
+            reusable = try reusableVectors(ofNote: rowID)
             try removeDerived(rowID: rowID)
         } else {
             try database.run(
@@ -397,7 +584,187 @@ final class SpaceIndex {
                 "INSERT INTO tasks (note, text, is_done, location, position) VALUES (?, ?, ?, ?, ?)",
                 [id, .text(task.text), .bool(task.isDone), .integer(Int64(task.location)), .integer(Int64(position))])
         }
+        try storeChunks(Chunker.chunks(ofNote: record.body), note: rowID, reusing: reusable)
         return rowID
+    }
+
+    /// The vectors a note's chunks have, by what the embedder read of each (headings and text): a chunk whose
+    /// text didn't change keeps its vector when the note is stored again, so a save embeds only what changed.
+    /// A chunk the model couldn't read is asked again.
+    private func reusableVectors(ofNote rowID: Int64) throws -> [String: (model: String, vector: Data)] {
+        var reusable: [String: (model: String, vector: Data)] = [:]
+        for (key, model, vector) in try database.query(
+            """
+            SELECT headings, text, model, vector FROM chunks
+            WHERE note = ? AND model IS NOT NULL AND length(vector) > 0
+            """, [.integer(rowID)],
+            { row in (SpaceIndex.reuseKey(headings: row.string(0), text: row.string(1)), row.string(2), row.blob(3)) })
+        {
+            if let vector {
+                reusable[key] = (model, vector)
+            }
+        }
+        return reusable
+    }
+
+    private static func reuseKey(headings: String, text: String) -> String {
+        headings + "\u{1E}" + text
+    }
+
+    // MARK: - Chunks and vectors (meaning)
+
+    /// How headings are joined in the `headings` column.
+    static let headingSeparator: Character = "\u{1F}"
+
+    /// The chunks of a note, without vectors yet: the indexer's embedding pass makes those.
+    private func storeChunks(
+        _ chunks: [Chunk], note rowID: Int64, reusing reusable: [String: (model: String, vector: Data)] = [:]
+    ) throws {
+        for chunk in chunks {
+            let headings = chunk.headings.joined(separator: String(SpaceIndex.headingSeparator))
+            let kept = reusable[SpaceIndex.reuseKey(headings: headings, text: chunk.text)]
+            try database.run(
+                """
+                INSERT INTO chunks (note, file, page, location, length, headings, text, script, model, vector)
+                VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    .integer(rowID), .optional(chunk.page.map(Int64.init)), .integer(Int64(chunk.range.location)),
+                    .integer(Int64(chunk.range.length)), .text(headings), .text(chunk.text),
+                    .optional(Script.dominant(in: chunk.embeddingText)), .optional(kept?.model),
+                    kept.map { .blob($0.vector) } ?? .null,
+                ])
+        }
+        if !chunks.isEmpty {
+            try bumpChunksVersion()
+        }
+    }
+
+    private static func headings(_ stored: String) -> [String] {
+        stored.split(separator: headingSeparator).map(String.init)
+    }
+
+    /// Chunks without a vector in one of `scripts`, oldest first, with the text the embedder reads.
+    func pendingChunks(scripts: Set<String>, limit: Int) throws -> [PendingChunk] {
+        guard !scripts.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: scripts.count).joined(separator: ", ")
+        return try database.query(
+            "SELECT id, script, headings, text FROM chunks WHERE vector IS NULL AND script IN (\(marks)) ORDER BY id LIMIT ?",
+            scripts.sorted().map { .text($0) } + [.integer(Int64(limit))]
+        ) { row in
+            let chunk = Chunk(
+                headings: SpaceIndex.headings(row.string(2)), text: row.string(3),
+                range: NSRange(location: 0, length: 0))
+            return PendingChunk(
+                id: row.int(0), script: row.string(1), text: chunk.embeddingText, storedHeadings: row.string(2),
+                storedText: row.string(3))
+        }
+    }
+
+    /// How many chunks in `scripts` wait for a vector.
+    func chunksWaiting(scripts: Set<String>) throws -> Int {
+        guard !scripts.isEmpty else { return 0 }
+        let marks = Array(repeating: "?", count: scripts.count).joined(separator: ", ")
+        let count = try database.first(
+            "SELECT count(*) FROM chunks WHERE vector IS NULL AND script IN (\(marks))",
+            scripts.sorted().map { .text($0) }
+        ) { $0.int(0) }
+        return Int(count ?? 0)
+    }
+
+    /// How many chunks wait for a vector in a script other than `scripts`: one without a model yet.
+    func chunksWaitingForModel(besides scripts: Set<String>) throws -> Int {
+        var condition = "vector IS NULL AND script IS NOT NULL"
+        if !scripts.isEmpty {
+            condition +=
+                " AND script NOT IN (" + Array(repeating: "?", count: scripts.count).joined(separator: ", ") + ")"
+        }
+        let count = try database.first(
+            "SELECT count(*) FROM chunks WHERE \(condition)", scripts.sorted().map { .text($0) }
+        ) { $0.int(0) }
+        return Int(count ?? 0)
+    }
+
+    /// The scripts of chunks still waiting for a vector, other than `scripts`.
+    func waitingScripts(besides scripts: Set<String>) throws -> Set<String> {
+        let found = try database.query(
+            "SELECT DISTINCT script FROM chunks WHERE vector IS NULL AND script IS NOT NULL"
+        ) { $0.string(0) }
+        return Set(found).subtracting(scripts)
+    }
+
+    /// Stores a chunk's vector, if the chunk still waits for one with the text it was made from: the model reads
+    /// outside the container's turn, and meanwhile the note may have changed and its row number been taken by
+    /// another chunk. False when nothing was stored.
+    @discardableResult
+    func setVector(_ vector: [Float], model: EmbedderStamp, for chunk: PendingChunk) throws -> Bool {
+        try database.run(
+            "UPDATE chunks SET model = ?, vector = ? WHERE id = ? AND vector IS NULL AND headings = ? AND text = ?",
+            [
+                .text(model.key), .blob(VectorMath.encode(vector)), .integer(chunk.id), .text(chunk.storedHeadings),
+                .text(chunk.storedText),
+            ])
+        guard database.changes > 0 else { return false }
+        try bumpChunksVersion()
+        return true
+    }
+
+    /// Marks a chunk the model couldn't read, so it isn't asked again until its note changes; like `setVector`,
+    /// only if the chunk is still what was read.
+    func setUnreadable(_ chunk: PendingChunk, model: EmbedderStamp) throws {
+        try database.run(
+            "UPDATE chunks SET model = ?, vector = X'' WHERE id = ? AND vector IS NULL AND headings = ? AND text = ?",
+            [.text(model.key), .integer(chunk.id), .text(chunk.storedHeadings), .text(chunk.storedText)])
+    }
+
+    /// The model last used for a script's vectors; when it differs from the model now, its vectors are made
+    /// again (`forgetVectors(script:)`).
+    func modelStamp(forScript script: String) throws -> String? {
+        try database.first("SELECT value FROM meta WHERE key = ?", [.text("model." + script)]) { $0.string(0) }
+    }
+
+    func setModelStamp(_ stamp: EmbedderStamp, forScript script: String) throws {
+        try database.run(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [.text("model." + script), .text(stamp.key)])
+    }
+
+    func forgetVectors(script: String) throws {
+        try database.run("UPDATE chunks SET model = NULL, vector = NULL WHERE script = ?", [.text(script)])
+        try bumpChunksVersion()
+    }
+
+    /// Goes up whenever chunks or their vectors change, so a reader knows when what it holds is stale.
+    func chunksVersion() throws -> Int64 {
+        try database.first("SELECT value FROM meta WHERE key = 'chunks_version'") { Int64($0.string(0)) ?? 0 } ?? 0
+    }
+
+    private func bumpChunksVersion() throws {
+        try database.run(
+            """
+            INSERT INTO meta (key, value) VALUES ('chunks_version', '1')
+            ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+            """)
+    }
+
+    /// Every vector a model made, with where its chunk is: what meaning search compares a question with.
+    func chunkVectors(model: EmbedderStamp, dimension: Int) throws -> [ChunkVector] {
+        try database.query(
+            "SELECT id, note, file, page, location, length, vector FROM chunks WHERE model = ? AND length(vector) = ?",
+            [.text(model.key), .integer(Int64(dimension * 4))]
+        ) { row -> ChunkVector? in
+            guard let data = row.blob(6), let vector = VectorMath.decode(data, dimension: dimension) else { return nil }
+            return ChunkVector(
+                chunk: row.int(0), note: row.optionalInt(1), file: row.optionalInt(2),
+                page: row.optionalInt(3).map(Int.init),
+                range: NSRange(location: Int(row.int(4)), length: Int(row.int(5))), vector: vector)
+        }.compactMap { $0 }
+    }
+
+    /// A chunk's headings and text.
+    func chunkText(_ id: Int64) throws -> (headings: [String], text: String)? {
+        try database.first("SELECT headings, text FROM chunks WHERE id = ?", [.integer(id)]) { row in
+            (SpaceIndex.headings(row.string(0)), row.string(1))
+        }
     }
 
     /// Records that a file was touched but holds the same bytes.
@@ -413,10 +780,29 @@ final class SpaceIndex {
     func remove(rowID: Int64) throws {
         try removeDerived(rowID: rowID)
         try database.run("DELETE FROM notes WHERE id = ?", [.integer(rowID)])
+        try bumpPathsVersion()
+    }
+
+    /// Changes whenever a note is added, removed or moved: what links can resolve to. Text changes leave it as it
+    /// is, so the link context (`Retrieval.linkContext`) isn't built again at every save. With the database
+    /// file's number: a database that was replaced starts its count again.
+    func pathsVersion() throws -> String {
+        let count = try database.first("SELECT value FROM meta WHERE key = 'paths_version'") { $0.string(0) } ?? "0"
+        return "\(fileNumber ?? 0):\(count)"
+    }
+
+    private func bumpPathsVersion() throws {
+        try database.run(
+            """
+            INSERT INTO meta (key, value) VALUES ('paths_version', '1')
+            ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+            """)
     }
 
     private func removeDerived(rowID: Int64) throws {
         let id = SQLiteValue.integer(rowID)
+        try database.run("DELETE FROM chunks WHERE note = ?", [id])
+        try bumpChunksVersion()
         try database.run("DELETE FROM note_text WHERE rowid = ?", [id])
         try database.run("DELETE FROM note_trigram WHERE rowid = ?", [id])
         try database.run("DELETE FROM links WHERE source = ?", [id])
@@ -424,35 +810,269 @@ final class SpaceIndex {
         try database.run("DELETE FROM tasks WHERE note = ?", [id])
     }
 
-    /// Replaces what is known about the files that aren't notes, and the folders.
-    func replaceFiles(_ files: [FileRecord]) throws {
-        try database.run("DELETE FROM files")
+    // MARK: - Files
+
+    /// Brings the rows of one origin in step with `files`: what is new is added, to be read; what changed size
+    /// or date has its text thrown away, to be read again; what is gone is removed with its text. A file that
+    /// only moved to another home folder, or whose name changed case, keeps its text. Returns how many rows
+    /// changed.
+    @discardableResult
+    func syncFiles(_ files: [FileRecord], origin: FileOrigin, keepingInside unreadable: [ItemPath] = []) throws -> Int {
+        var known: [String: KnownFile] = [:]
+        for (pathKey, file) in try database.query(
+            "SELECT path_key, id, path, byte_count, modified, folder_key, event FROM files WHERE origin = ?",
+            [.integer(origin.rawValue)],
+            { row in
+                (
+                    row.string(0),
+                    KnownFile(
+                        id: row.int(1), path: row.string(2), byteCount: row.int(3), modified: row.date(4),
+                        folderKey: row.string(5), event: row.text(6))
+                )
+            })
+        {
+            known[pathKey] = file
+        }
+        var changed = 0
+        var seen = Set<String>()
         for file in files {
+            let pathKey = NameSanitizer.key(file.path.description)
+            // Two names that differ only in case are one file to a Mac's disk: the first stays.
+            guard seen.insert(pathKey).inserted else { continue }
+            let folderKey = NameSanitizer.key(file.folder.description)
+            let state = SpaceIndex.initialTextState(of: file)
+            if let existing = known[pathKey] {
+                if existing.byteCount == file.byteCount && SpaceIndex.sameMoment(existing.modified, file.modified) {
+                    guard
+                        existing.path != file.path.description || existing.folderKey != folderKey
+                            || existing.event != file.event?.string
+                    else { continue }
+                    try database.run(
+                        "UPDATE files SET path = ?, name_key = ?, folder_key = ?, event = ? WHERE id = ?",
+                        [
+                            .text(file.path.description), .text(NameSanitizer.key(file.path.name)),
+                            .text(folderKey), .optional(file.event?.string), .integer(existing.id),
+                        ])
+                } else {
+                    try removeText(ofFile: existing.id)
+                    try database.run(
+                        """
+                        UPDATE files SET path = ?, name_key = ?, folder_key = ?, event = ?, modified = ?, byte_count = ?,
+                            text_state = ?, attempts = 0 WHERE id = ?
+                        """,
+                        [
+                            .text(file.path.description), .text(NameSanitizer.key(file.path.name)),
+                            .text(folderKey), .optional(file.event?.string),
+                            .optional(file.modified?.timeIntervalSince1970), .integer(file.byteCount),
+                            .optional(state?.rawValue), .integer(existing.id),
+                        ])
+                }
+            } else {
+                try database.run(
+                    """
+                    INSERT INTO files (origin, path, path_key, name_key, folder_key, is_folder, modified, byte_count,
+                        event, text_state, attempts)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    """,
+                    [
+                        .integer(origin.rawValue), .text(file.path.description), .text(pathKey),
+                        .text(NameSanitizer.key(file.path.name)), .text(folderKey), .bool(file.isFolder),
+                        .optional(file.modified?.timeIntervalSince1970), .integer(file.byteCount),
+                        .optional(file.event?.string), .optional(state?.rawValue),
+                    ])
+            }
+            changed += 1
+        }
+        let kept = unreadable.map { NameSanitizer.key($0.description) + "/" }
+        for (pathKey, existing) in known where !seen.contains(pathKey) {
+            // In a folder that couldn't be listed: kept as it was.
+            guard !kept.contains(where: pathKey.hasPrefix) else { continue }
+            try removeText(ofFile: existing.id)
+            try database.run("DELETE FROM files WHERE id = ?", [.integer(existing.id)])
+            changed += 1
+        }
+        return changed
+    }
+
+    private struct KnownFile {
+        var id: Int64
+        var path: String
+        var byteCount: Int64
+        var modified: Date?
+        var folderKey: String
+        var event: String?
+    }
+
+    /// Removes the event files of every occurrence but those in `kept` (`EventLink.string`), with their text:
+    /// what leaves a space when an event's home changes, before anything is added elsewhere.
+    @discardableResult
+    func removeEventFiles(keeping kept: Set<String>) throws -> Int {
+        let rows = try database.query(
+            "SELECT id, event FROM files WHERE origin = ?", [.integer(FileOrigin.event.rawValue)]
+        ) { ($0.int(0), $0.text(1)) }
+        var removed = 0
+        for (id, event) in rows where !(event.map(kept.contains) ?? false) {
+            try removeText(ofFile: id)
+            try database.run("DELETE FROM files WHERE id = ?", [.integer(id)])
+            removed += 1
+        }
+        return removed
+    }
+
+    /// The occurrences this index holds event files of (`EventLink.string`).
+    func eventFileOccurrences() throws -> Set<String> {
+        Set(
+            try database.query(
+                "SELECT DISTINCT event FROM files WHERE origin = ? AND event IS NOT NULL",
+                [.integer(FileOrigin.event.rawValue)]
+            ) { $0.string(0) })
+    }
+
+    /// The state a new or changed file's text starts in: nil (to be read) for a file whose text is read.
+    private static func initialTextState(of file: FileRecord) -> FileTextState? {
+        file.isFolder || FileTextKind(fileName: file.path.name) == nil ? FileTextState.none : nil
+    }
+
+    private static func sameMoment(_ first: Date?, _ second: Date?) -> Bool {
+        switch (first, second) {
+        case (nil, nil): true
+        case (let first?, let second?): abs(first.timeIntervalSince(second)) < 0.001
+        default: false
+        }
+    }
+
+    /// The next file after `cursor` whose text waits to be read, the oldest row first. A file whose reading was started
+    /// `FileTextLimits.maximumAttempts` times without finishing is marked as failed instead.
+    func nextFileToRead(after cursor: Int64 = 0) throws -> FileToRead? {
+        let attempts = SQLiteValue.integer(Int64(FileTextLimits.maximumAttempts))
+        try database.run(
+            "UPDATE files SET text_state = ? WHERE text_state IS NULL AND attempts >= ?",
+            [.integer(FileTextState.failed.rawValue), attempts])
+        while true {
+            let found = try database.first(
+                """
+                SELECT id, origin, path, byte_count, modified FROM files
+                WHERE text_state IS NULL AND attempts < ? AND is_folder = 0 AND id > ? ORDER BY id LIMIT 1
+                """, [attempts, .integer(cursor)]
+            ) { row in
+                (
+                    id: row.int(0), origin: FileOrigin(rawValue: row.int(1)), path: ItemPath(row.string(2)),
+                    byteCount: row.int(3), modified: row.date(4)
+                )
+            }
+            guard let found else { return nil }
+            if let origin = found.origin, let path = found.path, let kind = FileTextKind(fileName: path.name) {
+                return FileToRead(
+                    id: found.id, origin: origin, path: path, kind: kind, byteCount: found.byteCount,
+                    modified: found.modified)
+            }
             try database.run(
-                "INSERT OR REPLACE INTO files (path, path_key, name_key, is_folder, modified, byte_count) VALUES (?, ?, ?, ?, ?, ?)",
+                "UPDATE files SET text_state = ? WHERE id = ?",
+                [.integer(FileTextState.none.rawValue), .integer(found.id)])
+        }
+    }
+
+    /// Counts a reading as started, before it starts: one that never finishes (a crash) still counts.
+    func startReading(_ file: FileToRead) throws {
+        try database.run("UPDATE files SET attempts = attempts + 1 WHERE id = ?", [.integer(file.id)])
+    }
+
+    /// Takes back the count of a reading that was stopped (a quit, a pause), not stuck.
+    func giveBackAttempt(_ file: FileToRead) throws {
+        try database.run(
+            "UPDATE files SET attempts = max(attempts - 1, 0) WHERE id = ? AND text_state IS NULL",
+            [.integer(file.id)])
+    }
+
+    /// Stores what was read of a file, with its chunks, or, for nil, that it couldn't be read. False when the
+    /// file changed or left since its reading began: what was read is then thrown away.
+    @discardableResult
+    func finishReading(_ file: FileToRead, text: ExtractedText?) throws -> Bool {
+        let current = try database.first(
+            "SELECT byte_count, modified FROM files WHERE id = ? AND text_state IS NULL", [.integer(file.id)]
+        ) { (byteCount: $0.int(0), modified: $0.date(1)) }
+        guard let current, current.byteCount == file.byteCount,
+            SpaceIndex.sameMoment(current.modified, file.modified)
+        else { return false }
+        try removeText(ofFile: file.id)
+        let state: FileTextState
+        if let text, text.hasText {
+            state = .read
+            try storeText(text, ofFile: file.id)
+        } else {
+            state = text == nil ? .failed : .none
+        }
+        try database.run(
+            "UPDATE files SET text_state = ?, attempts = 0 WHERE id = ?",
+            [.integer(state.rawValue), .integer(file.id)])
+        return true
+    }
+
+    private func storeText(_ text: ExtractedText, ofFile id: Int64) throws {
+        let file = SQLiteValue.integer(id)
+        for (index, page) in text.pages.enumerated() where page.contains(where: { !$0.isWhitespace }) {
+            let number: SQLiteValue = text.isPaged ? .integer(Int64(index + 1)) : .null
+            try database.run("INSERT INTO file_pages (file, page) VALUES (?, ?)", [file, number])
+            let pageRow = SQLiteValue.integer(database.lastInsertedRowID)
+            try database.run("INSERT INTO file_text (rowid, body) VALUES (?, ?)", [pageRow, .text(page)])
+            try database.run("INSERT INTO file_trigram (rowid, body) VALUES (?, ?)", [pageRow, .text(page)])
+        }
+        for chunk in Chunker.chunks(ofPages: text.pages) {
+            let page: SQLiteValue = text.isPaged ? .optional(chunk.page.map(Int64.init)) : .null
+            try database.run(
+                """
+                INSERT INTO chunks (note, file, page, location, length, headings, text, script, model, vector)
+                VALUES (NULL, ?, ?, ?, ?, '', ?, ?, NULL, NULL)
+                """,
                 [
-                    .text(file.path.description), .text(NameSanitizer.key(file.path.description)),
-                    .text(NameSanitizer.key(file.path.name)), .bool(file.isFolder),
-                    .optional(file.modified?.timeIntervalSince1970), .integer(file.byteCount),
+                    file, page, .integer(Int64(chunk.range.location)), .integer(Int64(chunk.range.length)),
+                    .text(chunk.text), .optional(Script.dominant(in: chunk.text)),
                 ])
         }
+        try bumpChunksVersion()
+    }
+
+    /// Removes a file's pages and chunks.
+    private func removeText(ofFile id: Int64) throws {
+        let file = SQLiteValue.integer(id)
+        for page in try database.query("SELECT id FROM file_pages WHERE file = ?", [file], { $0.int(0) }) {
+            try database.run("DELETE FROM file_text WHERE rowid = ?", [.integer(page)])
+            try database.run("DELETE FROM file_trigram WHERE rowid = ?", [.integer(page)])
+        }
+        try database.run("DELETE FROM file_pages WHERE file = ?", [file])
+        if try database.first("SELECT count(*) FROM chunks WHERE file = ?", [file], { $0.int(0) }) ?? 0 > 0 {
+            try database.run("DELETE FROM chunks WHERE file = ?", [file])
+            try bumpChunksVersion()
+        }
+    }
+
+    /// How many files' text is in `state`.
+    func fileCount(in state: FileTextState) throws -> Int {
+        let count = try database.first(
+            "SELECT count(*) FROM files WHERE text_state = ?", [.integer(state.rawValue)]
+        ) { $0.int(0) }
+        return Int(count ?? 0)
+    }
+
+    /// How many files wait to be read.
+    func filesWaiting() throws -> Int {
+        let count = try database.first(
+            "SELECT count(*) FROM files WHERE text_state IS NULL AND attempts < ?",
+            [.integer(Int64(FileTextLimits.maximumAttempts))]
+        ) { $0.int(0) }
+        return Int(count ?? 0)
     }
 
     /// Empties the index. It fills again from the folder.
     func clear() throws {
         try database.transaction {
-            for table in ["notes", "links", "tags", "tasks", "files", "note_text", "note_trigram"] {
+            for table in SpaceIndex.tables {
                 try database.run("DELETE FROM \(table)")
             }
         }
     }
 
     // MARK: - Reading (retrieval)
-
-    /// A number that changes whenever another connection changes the database.
-    func dataVersion() throws -> Int64 {
-        try database.first("PRAGMA data_version") { $0.int(0) } ?? 0
-    }
 
     private static let noteColumns = "n.path, n.title, n.kind, n.modified, n.created, n.preview"
 
@@ -500,56 +1120,87 @@ final class SpaceIndex {
     }
 
     /// Full-text search: `match` is an FTS5 query. Titles count most, then tags, then text; newer notes
-    /// first on a tie.
+    /// first on a tie. Ranked first, then the start of each found note's text is read (`textLength`), for a
+    /// snippet: SQLite's `snippet()` takes time that grows with the square of a note's matches, for every note it
+    /// sorts (`KeywordSnippet`).
     func search(match: String, filter: IndexFilter, limit: Int) throws -> [IndexedSearchRow] {
         let (conditions, values) = SpaceIndex.conditions(for: filter)
         let extra = conditions.map { " AND " + $0 }.joined()
         let sql = """
-            SELECT \(SpaceIndex.noteColumns), snippet(note_text, 1, char(2), char(3), '…', 18),
-                bm25(note_text, 10.0, 1.0, 4.0) AS rank
+            SELECT n.id, \(SpaceIndex.noteColumns), bm25(note_text, 10.0, 1.0, 4.0) AS rank
             FROM note_text JOIN notes n ON n.id = note_text.rowid
             WHERE note_text MATCH ?\(extra)
             ORDER BY rank, n.modified DESC LIMIT ?
             """
-        return try database.query(sql, [.text(match)] + values + [.integer(Int64(limit))]) { row in
-            IndexedSearchRow(note: SpaceIndex.noteRow(row), markedSnippet: row.string(6), rank: row.double(7) ?? 0)
+        let ranked = try database.query(sql, [.text(match)] + values + [.integer(Int64(limit))]) { row in
+            (id: row.int(0), note: SpaceIndex.noteRow(row, from: 1), rank: row.double(7) ?? 0)
         }
+        let texts = try textStarts(of: ranked.map(\.id), in: "note_text")
+        return ranked.map { IndexedSearchRow(note: $0.note, text: texts[$0.id] ?? "", rank: $0.rank) }
+    }
+
+    /// How much of a found note's or page's text is read for its snippet, in characters: a little more than
+    /// `KeywordSnippet` looks through, so the snippet around a match near the end of that is whole.
+    static let textLength = KeywordSnippet.scanLength + 512
+
+    /// The start of the text (`textLength`) of each of `rowIDs` in a full-text table (`note_text` or
+    /// `file_text`), by row id.
+    private func textStarts(of rowIDs: [Int64], in table: String) throws -> [Int64: String] {
+        guard !rowIDs.isEmpty else { return [:] }
+        var texts: [Int64: String] = [:]
+        for batch in stride(from: 0, to: rowIDs.count, by: 200).map({ Array(rowIDs[$0..<min($0 + 200, rowIDs.count)]) })
+        {
+            let marks = Array(repeating: "?", count: batch.count).joined(separator: ", ")
+            let rows = try database.query(
+                "SELECT rowid, substr(body, 1, ?) FROM \(table) WHERE rowid IN (\(marks))",
+                [.integer(Int64(SpaceIndex.textLength))] + batch.map { SQLiteValue.integer($0) }
+            ) { row in
+                (row.int(0), row.string(1))
+            }
+            for (id, text) in rows {
+                texts[id] = text
+            }
+        }
+        return texts
     }
 
     /// Notes that contain every one of `terms` anywhere in their title or text, also inside words and in
-    /// text written without spaces. Returns each note with its body, for a snippet.
+    /// text written without spaces. Returns each note with the start of its text (`textLength`), for a snippet.
     func searchSubstrings(_ terms: [String], filter: IndexFilter, limit: Int) throws -> [(IndexedNoteRow, String)] {
         guard !terms.isEmpty else { return [] }
         let (conditions, values) = SpaceIndex.conditions(for: filter)
         let extra = conditions.map { " AND " + $0 }.joined()
         let limitValue = SQLiteValue.integer(Int64(limit))
+        let found: [(id: Int64, note: IndexedNoteRow)]
         if terms.allSatisfy({ $0.unicodeScalars.count >= 3 }) {
             // The trigram index finds substrings of three characters and more.
             let match = terms.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(
                 separator: " ")
             let sql = """
-                SELECT \(SpaceIndex.noteColumns), note_text.body
+                SELECT n.id, \(SpaceIndex.noteColumns)
                 FROM note_trigram JOIN notes n ON n.id = note_trigram.rowid
-                    JOIN note_text ON note_text.rowid = n.id
                 WHERE note_trigram MATCH ?\(extra)
                 ORDER BY n.modified DESC LIMIT ?
                 """
-            return try database.query(sql, [.text(match)] + values + [limitValue]) { row in
-                (SpaceIndex.noteRow(row), row.string(6))
+            found = try database.query(sql, [.text(match)] + values + [limitValue]) { row in
+                (row.int(0), SpaceIndex.noteRow(row, from: 1))
+            }
+        } else {
+            // Shorter than that (two characters of Chinese, say): look through the text itself.
+            let contains = terms.map { _ in "(instr(note_text.body, ?) > 0 OR instr(note_text.title, ?) > 0)" }
+            let sql = """
+                SELECT n.id, \(SpaceIndex.noteColumns)
+                FROM note_text JOIN notes n ON n.id = note_text.rowid
+                WHERE \(contains.joined(separator: " AND "))\(extra)
+                ORDER BY n.modified DESC LIMIT ?
+                """
+            let termValues = terms.flatMap { [SQLiteValue.text($0), SQLiteValue.text($0)] }
+            found = try database.query(sql, termValues + values + [limitValue]) { row in
+                (row.int(0), SpaceIndex.noteRow(row, from: 1))
             }
         }
-        // Shorter than that (two characters of Chinese, say): look through the text itself.
-        let contains = terms.map { _ in "(instr(note_text.body, ?) > 0 OR instr(note_text.title, ?) > 0)" }
-        let sql = """
-            SELECT \(SpaceIndex.noteColumns), note_text.body
-            FROM note_text JOIN notes n ON n.id = note_text.rowid
-            WHERE \(contains.joined(separator: " AND "))\(extra)
-            ORDER BY n.modified DESC LIMIT ?
-            """
-        let termValues = terms.flatMap { [SQLiteValue.text($0), SQLiteValue.text($0)] }
-        return try database.query(sql, termValues + values + [limitValue]) { row in
-            (SpaceIndex.noteRow(row), row.string(6))
-        }
+        let texts = try textStarts(of: found.map(\.id), in: "note_text")
+        return found.map { ($0.note, texts[$0.id] ?? "") }
     }
 
     /// Notes that pass a filter, newest first: a search without words.
@@ -560,6 +1211,53 @@ final class SpaceIndex {
             "SELECT \(SpaceIndex.noteColumns) FROM notes n\(condition) ORDER BY n.modified DESC LIMIT ?",
             values + [.integer(Int64(limit))]
         ) { SpaceIndex.noteRow($0) }
+    }
+
+    /// The notes among `ids` that pass the filter, by row id.
+    func noteRows(ids: [Int64], filter: IndexFilter) throws -> [Int64: IndexedNoteRow] {
+        var result: [Int64: IndexedNoteRow] = [:]
+        let (conditions, values) = SpaceIndex.conditions(for: filter)
+        // In batches, under SQLite's limit on bound values.
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            let batch = ids[start..<min(start + 500, ids.count)]
+            let marks = Array(repeating: "?", count: batch.count).joined(separator: ", ")
+            let condition = (["n.id IN (\(marks))"] + conditions).joined(separator: " AND ")
+            let rows = try database.query(
+                "SELECT n.id, \(SpaceIndex.noteColumns) FROM notes n WHERE \(condition)",
+                batch.map { .integer($0) } + values
+            ) { ($0.int(0), SpaceIndex.noteRow($0, from: 1)) }
+            for (id, row) in rows {
+                result[id] = row
+            }
+        }
+        return result
+    }
+
+    /// A note's row id, by its path.
+    func rowID(of path: ItemPath) throws -> Int64? {
+        try database.first(
+            "SELECT id FROM notes WHERE path_key = ?", [.text(NameSanitizer.key(path.description))]
+        ) { $0.int(0) }
+    }
+
+    /// The links written in a note, as written: what `Retrieval.related` resolves to leave out the notes it links
+    /// to, in whichever space they are.
+    func linkTargets(ofRow rowID: Int64) throws -> [(target: String, heading: String?, isEmbed: Bool, isMarkdown: Bool)]
+    {
+        try database.query(
+            "SELECT DISTINCT target, heading, is_embed, is_markdown FROM links WHERE source = ?", [.integer(rowID)]
+        ) { ($0.string(0), $0.text(1), $0.bool(2), $0.bool(3)) }
+    }
+
+    /// The notes a note links to and those that link to it, in this index, by row id.
+    func linkedRows(around rowID: Int64) throws -> Set<Int64> {
+        let outgoing = try database.query(
+            "SELECT n.id FROM links l JOIN notes n ON n.title_key = l.title_key WHERE l.source = ?", [.integer(rowID)]
+        ) { $0.int(0) }
+        let incoming = try database.query(
+            "SELECT l.source FROM notes n JOIN links l ON l.title_key = n.title_key WHERE n.id = ?", [.integer(rowID)]
+        ) { $0.int(0) }
+        return Set(outgoing + incoming)
     }
 
     /// The notes directly inside a folder, by title.
@@ -692,27 +1390,184 @@ final class SpaceIndex {
 
     /// The folders of the container, by path.
     func folders() throws -> [ItemPath] {
-        try database.query("SELECT path FROM files WHERE is_folder = 1 ORDER BY path_key") { ItemPath($0.string(0)) }
-            .compactMap { $0 }
+        try database.query(
+            "SELECT path FROM files WHERE is_folder = 1 AND origin = ? ORDER BY path_key",
+            [.integer(FileOrigin.folder.rawValue)]
+        ) { ItemPath($0.string(0)) }.compactMap { $0 }
     }
 
-    /// Files that aren't notes whose name contains every one of `termKeys`.
-    func files(named termKeys: [String], limit: Int) throws -> [FileRecord] {
-        guard !termKeys.isEmpty else { return [] }
-        let contains = termKeys.map { _ in "instr(name_key, ?) > 0" }.joined(separator: " AND ")
-        return try database.query(
-            "SELECT path, modified, byte_count FROM files WHERE is_folder = 0 AND \(contains) ORDER BY modified DESC LIMIT ?",
-            termKeys.map { SQLiteValue.text($0) } + [.integer(Int64(limit))]
-        ) { row in
-            FileRecord(
-                path: ItemPath(row.string(0)) ?? .root, isFolder: false, modified: row.date(1), byteCount: row.int(2))
+    // MARK: - Reading files (retrieval)
+
+    private static let fileColumns = "f.id, f.origin, f.path, f.event, f.modified"
+
+    /// A file row from `fileColumns`, starting at `column`.
+    private static func fileRow(_ row: SQLiteRow, from column: Int32 = 0) -> IndexedFileRow? {
+        guard let origin = FileOrigin(rawValue: row.int(column + 1)), let path = ItemPath(row.string(column + 2))
+        else { return nil }
+        return IndexedFileRow(
+            id: row.int(column), origin: origin, path: path,
+            event: row.text(column + 3).flatMap(EventLink.init(string:)), modified: row.date(column + 4))
+    }
+
+    /// The SQL conditions of a filter on the `files` table as `f`, or nil when the filter leaves files out: a
+    /// tag, a kind or an event narrows the search to notes.
+    private static func fileConditions(for filter: IndexFilter) -> (sql: [String], values: [SQLiteValue])? {
+        guard filter.tag == nil, filter.kind == nil, filter.event == nil else { return nil }
+        var sql = ["f.is_folder = 0"]
+        var values: [SQLiteValue] = []
+        if let folder = filter.folder, !folder.isRoot {
+            let key = NameSanitizer.key(folder.description)
+            let prefix = key + "/"
+            sql.append("(f.folder_key = ? OR substr(f.folder_key, 1, ?) = ?)")
+            values += [.text(key), .integer(Int64(prefix.unicodeScalars.count)), .text(prefix)]
         }
+        if let after = filter.modifiedAfter {
+            sql.append("f.modified >= ?")
+            values.append(.real(after.timeIntervalSince1970))
+        }
+        if let before = filter.modifiedBefore {
+            sql.append("f.modified < ?")
+            values.append(.real(before.timeIntervalSince1970))
+        }
+        return (sql, values)
+    }
+
+    /// Files with a page that has every word of `match` (an FTS5 query), the best page of each, best first, with
+    /// the start of the page's text (`textLength`), for a snippet.
+    func searchFiles(match: String, filter: IndexFilter, limit: Int) throws -> [IndexedFileSearchRow] {
+        guard let (conditions, values) = SpaceIndex.fileConditions(for: filter) else { return [] }
+        let sql = """
+            SELECT \(SpaceIndex.fileColumns), p.page, p.id, bm25(file_text) AS rank
+            FROM file_text JOIN file_pages p ON p.id = file_text.rowid JOIN files f ON f.id = p.file
+            WHERE file_text MATCH ? AND \(conditions.joined(separator: " AND "))
+            ORDER BY rank, f.modified DESC LIMIT ?
+            """
+        let rows = try database.query(sql, [.text(match)] + values + [.integer(Int64(limit * 4))]) { row in
+            SpaceIndex.fileRow(row).map {
+                (
+                    page: row.int(6),
+                    row: IndexedFileSearchRow(
+                        file: $0, page: row.optionalInt(5).map(Int.init), text: "", rank: row.double(7) ?? 0)
+                )
+            }
+        }
+        return try withPageTexts(SpaceIndex.bestPerFile(rows.compactMap { $0 }, limit: limit))
+    }
+
+    /// The rows with the start of their page's text.
+    private func withPageTexts(_ rows: [(page: Int64, row: IndexedFileSearchRow)]) throws -> [IndexedFileSearchRow] {
+        let texts = try textStarts(of: rows.map(\.page), in: "file_text")
+        return rows.map { found in
+            var row = found.row
+            row.text = texts[found.page] ?? ""
+            return row
+        }
+    }
+
+    /// Files with a page that contains every one of `terms`, also inside words and in text without spaces, newest
+    /// first, with the start of the page's text (`textLength`), for a snippet.
+    func searchFileSubstrings(_ terms: [String], filter: IndexFilter, limit: Int) throws -> [IndexedFileSearchRow] {
+        guard !terms.isEmpty, let (conditions, values) = SpaceIndex.fileConditions(for: filter) else { return [] }
+        let extra = conditions.map { " AND " + $0 }.joined()
+        let limitValue = SQLiteValue.integer(Int64(limit * 4))
+        let rows: [(page: Int64, row: IndexedFileSearchRow)?]
+        if terms.allSatisfy({ $0.unicodeScalars.count >= 3 }) {
+            let match = terms.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(
+                separator: " ")
+            rows = try database.query(
+                """
+                SELECT \(SpaceIndex.fileColumns), p.page, p.id
+                FROM file_trigram JOIN file_pages p ON p.id = file_trigram.rowid JOIN files f ON f.id = p.file
+                WHERE file_trigram MATCH ?\(extra)
+                ORDER BY f.modified DESC LIMIT ?
+                """, [.text(match)] + values + [limitValue]
+            ) { row in
+                SpaceIndex.fileRow(row).map {
+                    (
+                        page: row.int(6),
+                        row: IndexedFileSearchRow(file: $0, page: row.optionalInt(5).map(Int.init), text: "", rank: 0)
+                    )
+                }
+            }
+        } else {
+            let contains = terms.map { _ in "instr(file_text.body, ?) > 0" }.joined(separator: " AND ")
+            rows = try database.query(
+                """
+                SELECT \(SpaceIndex.fileColumns), p.page, p.id
+                FROM file_text JOIN file_pages p ON p.id = file_text.rowid JOIN files f ON f.id = p.file
+                WHERE \(contains)\(extra)
+                ORDER BY f.modified DESC LIMIT ?
+                """, terms.map { SQLiteValue.text($0) } + values + [limitValue]
+            ) { row in
+                SpaceIndex.fileRow(row).map {
+                    (
+                        page: row.int(6),
+                        row: IndexedFileSearchRow(file: $0, page: row.optionalInt(5).map(Int.init), text: "", rank: 0)
+                    )
+                }
+            }
+        }
+        return try withPageTexts(SpaceIndex.bestPerFile(rows.compactMap { $0 }, limit: limit))
+    }
+
+    /// The first row of each file, in the order given.
+    private static func bestPerFile(
+        _ rows: [(page: Int64, row: IndexedFileSearchRow)], limit: Int
+    ) -> [(page: Int64, row: IndexedFileSearchRow)] {
+        var seen = Set<Int64>()
+        return Array(rows.filter { seen.insert($0.row.file.id).inserted }.prefix(limit))
+    }
+
+    /// Files whose name contains every one of `termKeys`, newest first.
+    func files(named termKeys: [String], filter: IndexFilter, limit: Int) throws -> [IndexedFileRow] {
+        guard !termKeys.isEmpty, let (conditions, values) = SpaceIndex.fileConditions(for: filter) else { return [] }
+        let contains = termKeys.map { _ in "instr(f.name_key, ?) > 0" }
+        return try database.query(
+            """
+            SELECT \(SpaceIndex.fileColumns) FROM files f WHERE \((contains + conditions).joined(separator: " AND "))
+            ORDER BY f.modified DESC LIMIT ?
+            """,
+            termKeys.map { SQLiteValue.text($0) } + values + [.integer(Int64(limit))]
+        ) { SpaceIndex.fileRow($0) }.compactMap { $0 }
+    }
+
+    /// The files among `ids` that pass the filter, by row id.
+    func fileRows(ids: [Int64], filter: IndexFilter) throws -> [Int64: IndexedFileRow] {
+        guard let (conditions, values) = SpaceIndex.fileConditions(for: filter) else { return [:] }
+        var result: [Int64: IndexedFileRow] = [:]
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            let batch = ids[start..<min(start + 500, ids.count)]
+            let marks = Array(repeating: "?", count: batch.count).joined(separator: ", ")
+            let condition = (["f.id IN (\(marks))"] + conditions).joined(separator: " AND ")
+            for row in try database.query(
+                "SELECT \(SpaceIndex.fileColumns) FROM files f WHERE \(condition)", batch.map { .integer($0) } + values,
+                { SpaceIndex.fileRow($0) })
+            {
+                if let row {
+                    result[row.id] = row
+                }
+            }
+        }
+        return result
+    }
+
+    /// The files a note links to or embeds, by row id: matched by name, as links to attachments are.
+    func linkedFileRows(of rowID: Int64) throws -> Set<Int64> {
+        Set(
+            try database.query(
+                "SELECT DISTINCT f.id FROM links l JOIN files f ON f.name_key = l.title_key WHERE l.source = ?",
+                [.integer(rowID)]
+            ) { $0.int(0) })
     }
 
     /// How many items are directly inside the container's folder: notes, files and folders.
     func topLevelItemCount() throws -> Int {
         let notes = try database.first("SELECT count(*) FROM notes WHERE folder_key = ''") { $0.int(0) } ?? 0
-        let files = try database.first("SELECT count(*) FROM files WHERE instr(path_key, '/') = 0") { $0.int(0) } ?? 0
+        let files =
+            try database.first(
+                "SELECT count(*) FROM files WHERE origin = ? AND instr(path_key, '/') = 0",
+                [.integer(FileOrigin.folder.rawValue)]
+            ) { $0.int(0) } ?? 0
         return Int(notes + files)
     }
 }

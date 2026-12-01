@@ -55,8 +55,11 @@ public struct SearchQuery: Hashable, Sendable {
 public struct SearchHit: Hashable, Sendable {
     public enum Item: Hashable, Sendable {
         case note(NoteRef)
-        /// A file that isn't a note, found by its name.
+        /// A file that isn't a note, in a container's folder (attachments included), found by its name or its text.
         case file(Container, ItemPath)
+        /// A file in an event's folder, found in the index of the event's home space: the path is relative to the
+        /// calendar folder, and the hit opens the event's folder.
+        case eventFile(Container, EventLink, ItemPath)
     }
 
     public var item: Item
@@ -65,6 +68,13 @@ public struct SearchHit: Hashable, Sendable {
     /// The words that were looked for, so the note can be opened at the first of them.
     public var matchedTerms: [String]
     public var modified: Date?
+    /// The PDF page the match is on.
+    public var page: Int? = nil
+    /// A note's kind, for its symbol.
+    public var kind: NoteKind? = nil
+    /// Where a match by meaning is: its chunk, in UTF-16 units of the note's body (or of the PDF page's text). A
+    /// note found by meaning opens there.
+    public var range: NSRange? = nil
 }
 
 /// A link to a note, from another note.
@@ -149,18 +159,50 @@ public actor Retrieval {
     private static let log = CoreLog(category: "Retrieval")
     private let indexDirectory: URL
     private let spaces: @Sendable () async -> [Space]
+    /// Where each event's files may be found now (`CalendarReach.eventHomeSpaces`); nil while there is no
+    /// calendar to ask, and then no event file is found at all.
+    private let eventHomes: @Sendable () async -> [UUID: SpaceID]?
     private var indexes: [Container: SpaceIndex] = [:]
     private var contexts: [Set<Container>: CachedContext] = [:]
+    private var embedder: (any Embedder)?
+    /// Each index's vectors of one model, with the index's chunk version they were read at.
+    private var vectors: [VectorKey: CachedVectors] = [:]
+
+    private struct VectorKey: Hashable {
+        var container: Container
+        var model: String
+    }
+
+    private struct CachedVectors {
+        var version: Int64
+        var vectors: [ChunkVector]
+    }
+
+    /// The least closeness that can count (the dot product of normalized vectors), whatever `relevance` says.
+    public static let minimumSimilarity: Float = 0.35
+    /// Fewer chunks than this tell too little to say what stands out (`Relevance.standOut`).
+    static let standOutMinimumCount = 8
+    /// Reciprocal rank fusion's constant: a hit's score is the sum of weight / (k + rank) over the rankings.
+    static let fusionConstant = 60.0
+    /// The meaning list's weight: under the words' for any of `SearchQuery.limit`'s ranks (0.5 / 61 < 1 / 120).
+    static let meaningWeight = 0.5
 
     private struct CachedContext {
-        var versions: [Container: Int64]
+        var versions: [Container: String]
         var context: LinkContext
     }
 
     /// - Parameters:
     ///   - indexDirectory: Where this library's databases are: `Index/<library id>` in Elenath's container.
     ///   - spaces: The library's spaces as they are now, sealed or not.
-    public init(indexDirectory: URL, spaces: @escaping @Sendable () async -> [Space]) {
+    ///   - eventHomes: Where each event's files may be found now, by event: an event file is found only in the
+    ///     space of its event's home as it is at the moment of the query, whatever the index still holds. The
+    ///     default finds no event file anywhere.
+    public init(
+        indexDirectory: URL, spaces: @escaping @Sendable () async -> [Space],
+        eventHomes: @escaping @Sendable () async -> [UUID: SpaceID]? = { nil }
+    ) {
+        self.eventHomes = eventHomes
         self.indexDirectory = indexDirectory
         self.spaces = spaces
     }
@@ -172,69 +214,72 @@ public actor Retrieval {
     /// contains the letters is found too, and files by their names.
     public func search(_ query: SearchQuery, from workplace: Workplace) async throws -> [SearchHit] {
         let terms = SearchTerms(query.text)
+        let homes = await eventHomes()
         var ranked: [(hit: SearchHit, rank: Double)] = []
         var loose: [SearchHit] = []
         var files: [SearchHit] = []
         for index in try await readable(from: workplace) {
-            if let space = query.space, index.container != .space(space) {
-                continue
-            }
-            var filter = IndexFilter(
-                tag: query.tag, kind: query.kind, modifiedAfter: query.modifiedAfter,
-                modifiedBefore: query.modifiedBefore)
-            if let folder = query.folder, !folder.isRoot {
-                // A folder belongs to one space: the one named, or the one the user is in.
-                let owner: Container?
-                if let space = query.space {
-                    owner = .space(space)
-                } else if case .space(let id) = workplace {
-                    owner = .space(id)
-                } else {
-                    owner = workplace == .inbox ? .inbox : nil
-                }
-                guard index.container == owner else { continue }
-                filter.folder = folder
-            }
+            guard let filter = Retrieval.filter(for: query, in: index.container, from: workplace) else { continue }
             guard let match = terms.fullTextQuery else {
                 for row in try index.notes(filter: filter, limit: query.limit) {
-                    let hit = Retrieval.hit(row, in: index.container)
-                    ranked.append(
-                        (
-                            SearchHit(
-                                item: .note(hit.note), title: hit.title, snippet: MarkedText(text: hit.preview),
-                                matchedTerms: [], modified: hit.modified), 0
-                        ))
+                    let note = Retrieval.hit(row, in: index.container)
+                    var hit = SearchHit(
+                        item: .note(note.note), title: note.title, snippet: MarkedText(text: note.preview),
+                        matchedTerms: [], modified: note.modified)
+                    hit.kind = note.kind
+                    ranked.append((hit, 0))
                 }
                 continue
             }
             var found = Set<ItemPath>()
             for row in try index.search(match: match, filter: filter, limit: query.limit) {
                 found.insert(row.note.path)
-                ranked.append(
-                    (
-                        SearchHit(
-                            item: .note(NoteRef(container: index.container, path: row.note.path)),
-                            title: row.note.title, snippet: Retrieval.unmark(row.markedSnippet, terms: terms.words),
-                            matchedTerms: terms.words, modified: row.note.modified), row.rank
-                    ))
+                var hit = SearchHit(
+                    item: .note(NoteRef(container: index.container, path: row.note.path)), title: row.note.title,
+                    snippet: KeywordSnippet.make(of: row.text, words: terms.words), matchedTerms: terms.words,
+                    modified: row.note.modified)
+                hit.kind = row.note.kind
+                ranked.append((hit, row.rank))
             }
-            if found.count < query.limit {
+            // Files by the words of a page, ranked with the notes.
+            var foundFiles = Set<Int64>()
+            for row in try index.searchFiles(match: match, filter: filter, limit: query.limit) {
+                let snippet = KeywordSnippet.make(of: row.text, words: terms.words)
+                guard
+                    let hit = Retrieval.hit(
+                        row.file, in: index.container, snippet: snippet, terms: terms.words, homes: homes)
+                else { continue }
+                foundFiles.insert(row.file.id)
+                ranked.append((Retrieval.onPage(row.page, hit), row.rank))
+            }
+            if found.count + foundFiles.count < query.limit {
                 for (row, body) in try index.searchSubstrings(terms.substringWords, filter: filter, limit: query.limit)
                 where !found.contains(row.path) {
-                    loose.append(
-                        SearchHit(
-                            item: .note(NoteRef(container: index.container, path: row.path)), title: row.title,
-                            snippet: Retrieval.snippet(of: body, around: terms.words), matchedTerms: terms.words,
-                            modified: row.modified))
+                    var hit = SearchHit(
+                        item: .note(NoteRef(container: index.container, path: row.path)), title: row.title,
+                        snippet: Retrieval.snippet(of: body, around: terms.words), matchedTerms: terms.words,
+                        modified: row.modified)
+                    hit.kind = row.kind
+                    loose.append(hit)
+                }
+                for row in try index.searchFileSubstrings(terms.substringWords, filter: filter, limit: query.limit)
+                where !foundFiles.contains(row.file.id) {
+                    let snippet = Retrieval.snippet(of: row.text, around: terms.words)
+                    guard
+                        let hit = Retrieval.hit(
+                            row.file, in: index.container, snippet: snippet, terms: terms.words, homes: homes)
+                    else { continue }
+                    foundFiles.insert(row.file.id)
+                    loose.append(Retrieval.onPage(row.page, hit))
                 }
             }
-            if query.tag == nil && query.kind == nil && filter.folder == nil {
-                for file in try index.files(named: terms.words.map(NameSanitizer.key), limit: query.limit) {
-                    files.append(
-                        SearchHit(
-                            item: .file(index.container, file.path), title: file.path.name,
-                            snippet: MarkedText(text: file.path.folder.description), matchedTerms: terms.words,
-                            modified: file.modified))
+            for file in try index.files(named: terms.words.map(NameSanitizer.key), filter: filter, limit: query.limit)
+            where !foundFiles.contains(file.id) {
+                let snippet = MarkedText(text: file.path.folder.description)
+                if let hit = Retrieval.hit(
+                    file, in: index.container, snippet: snippet, terms: terms.words, homes: homes)
+                {
+                    files.append(hit)
                 }
             }
         }
@@ -247,6 +292,432 @@ public actor Retrieval {
         loose.sort { Retrieval.isNewer($0.modified, than: $1.modified) }
         files.sort { Retrieval.isNewer($0.modified, than: $1.modified) }
         return Array((ranked.map(\.hit) + loose + files).prefix(query.limit))
+    }
+
+    /// The filter `query` puts on one container's notes, or nil when the query leaves the container out: another
+    /// space than the one named, or a folder that belongs to another space.
+    private static func filter(
+        for query: SearchQuery, in container: Container, from workplace: Workplace
+    )
+        -> IndexFilter?
+    {
+        if let space = query.space, container != .space(space) {
+            return nil
+        }
+        var filter = IndexFilter(
+            tag: query.tag, kind: query.kind, modifiedAfter: query.modifiedAfter, modifiedBefore: query.modifiedBefore)
+        if let folder = query.folder, !folder.isRoot {
+            // A folder belongs to one space: the one named, or the one the user is in.
+            let owner: Container?
+            if let space = query.space {
+                owner = .space(space)
+            } else if case .space(let id) = workplace {
+                owner = .space(id)
+            } else {
+                owner = workplace == .inbox ? .inbox : nil
+            }
+            guard container == owner else { return nil }
+            filter.folder = folder
+        }
+        return filter
+    }
+
+    // MARK: - Meaning
+
+    /// The embedder whose vectors meaning search and related notes use; nil leaves them out.
+    public func setEmbedder(_ embedder: (any Embedder)?) {
+        self.embedder = embedder
+        vectors = [:]
+    }
+
+    /// `search(_:from:)`'s keyword ranking fused with a meaning ranking: the question's vector against every
+    /// chunk the workplace may read, best chunk per note or file, only those that pass `relevance` and the
+    /// query's filters, fused by reciprocal rank fusion with half the weight of the words (`fused`). Keyword only
+    /// for a question of fewer than three characters or one no model reads, and without an embedder.
+    ///
+    /// `keyword`: what `search(query, from: workplace)` just returned, when the caller has it (search shows the
+    /// words first), so the words aren't looked up twice. Only its hits the workplace may read are kept.
+    public func searchByMeaning(
+        _ query: SearchQuery, from workplace: Workplace, keyword given: [SearchHit]? = nil
+    ) async throws -> [SearchHit] {
+        let keyword: [SearchHit]
+        if let given {
+            let reach = Reach(workplace: workplace, spaces: await spaces())
+            keyword = given.filter { reach.allows(Retrieval.container(of: $0.item)) }
+        } else {
+            keyword = try await search(query, from: workplace)
+        }
+        let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 3, let embedder else { return keyword }
+        guard let model = embedder.model(for: text, among: await embedder.models()),
+            let vector = try await embedder.vectors(for: [text], with: model).first ?? nil
+        else { return keyword }
+        var searched: [(index: SpaceIndex, filter: IndexFilter)] = []
+        for index in try await readable(from: workplace) {
+            if let filter = Retrieval.filter(for: query, in: index.container, from: workplace) {
+                searched.append((index, filter))
+            }
+        }
+        let comparison = try await comparison(with: vector, model: model)
+        let threshold = try await threshold(for: comparison, model: model)
+        let matches = try bestChunks(
+            in: searched.map(\.index), model: model, comparing: comparison, threshold: threshold, skipping: [:])
+        let homes = await eventHomes()
+        var scored: [(score: Float, hit: SearchHit)] = []
+        for (index, filter) in searched {
+            scored += try Retrieval.hits(
+                for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: filter, limit: query.limit,
+                homes: homes)
+        }
+        scored.sort { $0.score > $1.score }
+        return Retrieval.fused(keyword, scored.prefix(query.limit).map(\.hit), limit: query.limit)
+    }
+
+    /// Notes and files about the same things as `note`, best first: those with chunks close to the note's own (the
+    /// mean of its chunks' vectors) that pass `relevance`, leaving out the note, the notes it links to or that link
+    /// to it in any space the workplace reads, and the files it links to or embeds. Each hit's snippet is its
+    /// closest chunk. Only from containers the workplace may read, and nothing for a note it may not.
+    public func related(to note: NoteRef, from workplace: Workplace, limit: Int) async throws -> [SearchHit] {
+        guard let embedder, limit > 0, await allows(note.container, from: workplace) else { return [] }
+        let readable = try await readable(from: workplace)
+        guard let home = readable.first(where: { $0.container == note.container }),
+            let rowID = try home.rowID(of: note.path)
+        else { return [] }
+        let skipping = try await linkedRows(of: note, rowID: rowID, in: home, readable: readable, from: workplace)
+        let homes = await eventHomes()
+        var best: [SearchHit.Item: (score: Float, hit: SearchHit)] = [:]
+        for model in await embedder.models() {
+            let own = try cachedVectors(home, model: model).filter { $0.note == rowID }.map(\.vector)
+            guard let mean = VectorMath.mean(own).flatMap(VectorMath.normalized) else { continue }
+            let comparison = try await comparison(with: mean, model: model)
+            let threshold = try await threshold(for: comparison, model: model)
+            let matches = try bestChunks(
+                in: readable, model: model, comparing: comparison, threshold: threshold, skipping: skipping)
+            for index in readable {
+                for (score, hit) in try Retrieval.hits(
+                    for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: IndexFilter(), limit: limit,
+                    homes: homes)
+                where score > (best[hit.item]?.score ?? -1) {
+                    best[hit.item] = (score, hit)
+                }
+            }
+        }
+        return best.values.sorted { first, second in
+            first.score != second.score ? first.score > second.score : first.hit.title < second.hit.title
+        }.prefix(limit).map(\.hit)
+    }
+
+    /// What `related` leaves out, by index: the note itself and the files it links to (in its own index), and the
+    /// notes it links to or that link to it, wherever they are among the indexes the workplace reads.
+    private func linkedRows(
+        of note: NoteRef, rowID: Int64, in home: SpaceIndex, readable: [SpaceIndex], from workplace: Workplace
+    ) async throws -> [ObjectIdentifier: (notes: Set<Int64>, files: Set<Int64>)] {
+        var skipping: [ObjectIdentifier: (notes: Set<Int64>, files: Set<Int64>)] = [:]
+        skipping[ObjectIdentifier(home)] = (
+            try home.linkedRows(around: rowID).union([rowID]), try home.linkedFileRows(of: rowID)
+        )
+        var linked = Set(try await backlinks(to: note, from: workplace).map(\.source.note))
+        let resolver = try await linkContext(for: note.container, from: workplace).resolver
+        for link in try home.linkTargets(ofRow: rowID) {
+            let resolution: LinkResolution
+            if link.isMarkdown {
+                resolution = resolver.resolve(markdownDestination: link.target, from: note)
+            } else {
+                resolution = resolver.resolve(
+                    WikiLink(target: link.target, heading: link.heading, isEmbed: link.isEmbed), from: note)
+            }
+            if case .resolved(let target) = resolution {
+                linked.insert(target)
+            }
+        }
+        for index in readable {
+            for other in linked where other.container == index.container {
+                if let row = try index.rowID(of: other.path) {
+                    skipping[ObjectIdentifier(index), default: ([], [])].notes.insert(row)
+                }
+            }
+        }
+        return skipping
+    }
+
+    /// What a chunk belongs to.
+    private enum ChunkOwner: Hashable {
+        case note(Int64)
+        case file(Int64)
+    }
+
+    private typealias ChunkMatch = (owner: ChunkOwner, chunk: ChunkVector, score: Float)
+
+    // MARK: - Relevance
+
+    /// How a match by meaning is told from a closeness that means nothing. Contextual embeddings make most texts
+    /// look fairly close to each other, so `minimumSimilarity` alone lets everything through.
+    public enum Relevance: Hashable, Sendable {
+        /// `minimumSimilarity` alone.
+        case anyAboveMinimum
+        /// At least this many standard deviations above the mean closeness of every chunk the question may read
+        /// (`standOutCut`); grows with the library, so it lets a share of a big one through.
+        case standOut(Float)
+        /// Closer to the question than any of `backgroundSentences` is, by at least this margin: the same bar in a
+        /// library of five notes or of five thousand.
+        case aboveBackground(Float)
+    }
+
+    /// How vectors are compared and which matches count. `RetrievalBenchmark.sweep` measures each on the real
+    /// embedders (CLAUDE.md, "Phase 5 as built").
+    public struct MeaningSettings: Hashable, Sendable, CustomStringConvertible {
+        public var relevance: Relevance
+        /// Whether what every text shares (the mean of `backgroundSentences`' vectors) is taken away before
+        /// comparing: contextual embeddings point mostly the same way, which makes every text look close.
+        public var isCentered: Bool
+        /// The least closeness that can count, whatever `relevance` says.
+        public var minimum: Float
+
+        public init(relevance: Relevance, isCentered: Bool = false, minimum: Float = Retrieval.minimumSimilarity) {
+            self.relevance = relevance
+            self.isCentered = isCentered
+            self.minimum = minimum
+        }
+
+        public var description: String {
+            "\(relevance)\(isCentered ? " centered" : ""), at least \(minimum)"
+        }
+    }
+
+    /// What search by meaning and Related use, chosen with `RetrievalBenchmark.sweep` on the macOS 26 runner's
+    /// contextual embedder (CLAUDE.md, "Phase 5 as built"): centered, standing out by two standard deviations, at
+    /// least 0.35. It found 5 of the 12 questions' notes in the first five, against 1 for the plain closeness above
+    /// the background sentences, with about one stray result per unrelated question.
+    public static let defaultSettings = MeaningSettings(relevance: .standOut(2), isCentered: true, minimum: 0.35)
+    private var settings = Retrieval.defaultSettings
+    /// The background sentences' vectors, by model.
+    private var backgrounds: [String: [[Float]]] = [:]
+
+    /// Bland sentences about nothing in particular: how close an unrelated text can come to a question.
+    static let backgroundSentences = [
+        "The meeting was moved to Tuesday afternoon.", "Please remember to close the window before leaving.",
+        "It rained for most of the day.", "This is a short note with a few words in it.",
+        "The file was saved a little earlier.", "We will talk about it again next week.",
+        "Some of the items on the list are done.", "The shop on the corner opens at nine.",
+        "There is more to say about this later.", "She sent a message to say she would be late.",
+        "The train was ten minutes late this morning.", "Here are a few things to keep in mind.",
+        "I wrote this down so I would not forget it.", "The weather should be better tomorrow.",
+        "Thanks for the help with this yesterday.", "Let me know what you think about it.",
+        "Most of the work is finished now.", "The numbers are in the table below.",
+        "Call back when you have a moment.", "Nothing much happened over the weekend.",
+    ]
+
+    /// For the benchmark and tests: how vectors are compared and matches judged (`defaultSettings`).
+    func setMeaningSettings(_ settings: MeaningSettings) {
+        self.settings = settings
+    }
+
+    /// For tests: `setMeaningSettings` with only the relevance changed.
+    func setRelevance(_ relevance: Relevance) {
+        settings.relevance = relevance
+    }
+
+    /// How close a chunk must be, by `settings`.
+    private func threshold(for comparison: Comparison, model: EmbeddingModel) async throws -> Threshold {
+        switch settings.relevance {
+        case .anyAboveMinimum:
+            return .fixed(settings.minimum)
+        case .standOut(let deviations):
+            return .standOut(deviations)
+        case .aboveBackground(let margin):
+            let background = try await backgroundVectors(for: model)
+            guard let closest = background.map(comparison.similarity).max() else {
+                return .fixed(settings.minimum)
+            }
+            return .fixed(max(settings.minimum, closest + margin))
+        }
+    }
+
+    /// How a question's vector is compared, by `settings`: centered on the background sentences' mean, or not.
+    private func comparison(with vector: [Float], model: EmbeddingModel) async throws -> Comparison {
+        guard settings.isCentered else { return Comparison(query: vector, mean: nil) }
+        return Comparison(query: vector, mean: VectorMath.mean(try await backgroundVectors(for: model)))
+    }
+
+    /// Closeness to a question's vector (normalized vectors): their dot product, or, centered, the cosine of what
+    /// is left of each once `mean` is taken away. The centered one costs one more dot product per chunk:
+    /// (q − m)·(c − m) = q·c − q·m − c·m + m·m, and |c − m|² = 1 − 2 c·m + m·m.
+    struct Comparison {
+        let query: [Float]
+        let mean: [Float]?
+        private let queryMean: Float
+        private let meanSquare: Float
+        private let queryNorm: Float
+
+        init(query: [Float], mean: [Float]?) {
+            self.query = query
+            let mean = mean.flatMap { $0.count == query.count ? $0 : nil }
+            self.mean = mean
+            queryMean = mean.map { VectorMath.dot(query, $0) } ?? 0
+            meanSquare = mean.map { VectorMath.dot($0, $0) } ?? 0
+            queryNorm = max(1 - 2 * queryMean + meanSquare, 0).squareRoot()
+        }
+
+        func similarity(_ vector: [Float]) -> Float {
+            let dot = VectorMath.dot(query, vector)
+            guard let mean else { return dot }
+            let vectorMean = VectorMath.dot(vector, mean)
+            let vectorNorm = max(1 - 2 * vectorMean + meanSquare, 0).squareRoot()
+            guard queryNorm > 1e-6, vectorNorm > 1e-6 else { return 0 }
+            return (dot - queryMean - vectorMean + meanSquare) / (queryNorm * vectorNorm)
+        }
+    }
+
+    private enum Threshold {
+        case fixed(Float)
+        case standOut(Float)
+    }
+
+    private func backgroundVectors(for model: EmbeddingModel) async throws -> [[Float]] {
+        if let cached = backgrounds[model.stamp.key] {
+            return cached
+        }
+        guard let embedder else { return [] }
+        let made = try await embedder.vectors(for: Retrieval.backgroundSentences, with: model).compactMap { $0 }
+            .filter { $0.count == model.dimension }
+        backgrounds[model.stamp.key] = made
+        return made
+    }
+
+    /// The notes and files of each index with a chunk close enough by `comparison`, best chunk each, best first,
+    /// by the index's identity. One threshold for them all; for `standOut`, judged among every chunk of `indexes`
+    /// the question may read, so a small space is judged with the rest. What `skipping` names is left out.
+    private func bestChunks(
+        in indexes: [SpaceIndex], model: EmbeddingModel, comparing comparison: Comparison, threshold: Threshold,
+        skipping: [ObjectIdentifier: (notes: Set<Int64>, files: Set<Int64>)]
+    ) throws -> [ObjectIdentifier: [ChunkMatch]] {
+        var scored: [(index: ObjectIdentifier, owner: ChunkOwner, chunk: ChunkVector, score: Float)] = []
+        for index in indexes {
+            let skips = skipping[ObjectIdentifier(index)]
+            for chunk in try cachedVectors(index, model: model) {
+                let owner: ChunkOwner
+                if let note = chunk.note {
+                    guard !(skips?.notes.contains(note) ?? false) else { continue }
+                    owner = .note(note)
+                } else if let file = chunk.file {
+                    guard !(skips?.files.contains(file) ?? false) else { continue }
+                    owner = .file(file)
+                } else {
+                    continue
+                }
+                scored.append((ObjectIdentifier(index), owner, chunk, comparison.similarity(chunk.vector)))
+            }
+        }
+        let cut: Float
+        switch threshold {
+        case .fixed(let value):
+            cut = value
+        case .standOut(let deviations):
+            cut = max(settings.minimum, Retrieval.standOutCut(scored.map(\.score), by: deviations))
+        }
+        var best: [ObjectIdentifier: [ChunkOwner: (chunk: ChunkVector, score: Float)]] = [:]
+        for match in scored where match.score >= cut {
+            if match.score > (best[match.index]?[match.owner]?.score ?? -1) {
+                best[match.index, default: [:]][match.owner] = (match.chunk, match.score)
+            }
+        }
+        return best.mapValues { chunks in
+            chunks.map { (owner: $0.key, chunk: $0.value.chunk, score: $0.value.score) }.sorted { $0.score > $1.score }
+        }
+    }
+
+    /// The closeness a chunk needs to stand out among `scores`: their mean plus `standOut` standard deviations.
+    /// Nothing (minus infinity) when there are too few to tell, or `standOut` isn't positive.
+    static func standOutCut(_ scores: [Float], by standOut: Float) -> Float {
+        guard scores.count >= standOutMinimumCount, standOut > 0 else { return -.infinity }
+        let count = Float(scores.count)
+        let mean = scores.reduce(0, +) / count
+        let variance = scores.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / count
+        return mean + standOut * variance.squareRoot()
+    }
+
+    /// Search hits for the best `limit` chunk matches that pass the filter, best first: filtered before the
+    /// limit, so a filter never empties what it should narrow. Each hit's snippet is its chunk's start, without
+    /// marks (nothing matched a word), and it carries the chunk's range, where it opens.
+    private static func hits(
+        for matches: [ChunkMatch], in index: SpaceIndex, filter: IndexFilter, limit: Int, homes: [UUID: SpaceID]?
+    ) throws -> [(score: Float, hit: SearchHit)] {
+        var noteIDs: [Int64] = []
+        var fileIDs: [Int64] = []
+        for match in matches {
+            switch match.owner {
+            case .note(let id): noteIDs.append(id)
+            case .file(let id): fileIDs.append(id)
+            }
+        }
+        let notes = try index.noteRows(ids: noteIDs, filter: filter)
+        let files = try index.fileRows(ids: fileIDs, filter: filter)
+        var result: [(score: Float, hit: SearchHit)] = []
+        for match in matches {
+            guard result.count < limit else { break }
+            switch match.owner {
+            case .note(let id):
+                guard let row = notes[id] else { continue }
+                let text = try index.chunkText(match.chunk.chunk)?.text ?? ""
+                var hit = SearchHit(
+                    item: .note(NoteRef(container: index.container, path: row.path)), title: row.title,
+                    snippet: Retrieval.snippet(of: text, around: []), matchedTerms: [], modified: row.modified)
+                hit.kind = row.kind
+                hit.range = match.chunk.range
+                result.append((match.score, hit))
+            case .file(let id):
+                guard let row = files[id] else { continue }
+                let text = try index.chunkText(match.chunk.chunk)?.text ?? ""
+                guard
+                    var hit = Retrieval.hit(
+                        row, in: index.container, snippet: Retrieval.snippet(of: text, around: []), terms: [],
+                        homes: homes)
+                else { continue }
+                hit.page = match.chunk.page
+                hit.range = match.chunk.range
+                result.append((match.score, hit))
+            }
+        }
+        return result
+    }
+
+    /// An index's vectors of one model, read again only when its chunks changed.
+    private func cachedVectors(_ index: SpaceIndex, model: EmbeddingModel) throws -> [ChunkVector] {
+        let key = VectorKey(container: index.container, model: model.stamp.key)
+        let version = try index.chunksVersion()
+        if let cached = vectors[key], cached.version == version {
+            return cached.vectors
+        }
+        let read = try index.chunkVectors(model: model.stamp, dimension: model.dimension)
+        vectors[key] = CachedVectors(version: version, vectors: read)
+        return read
+    }
+
+    /// Reciprocal rank fusion of two rankings: a hit's score is the sum of weight / (k + rank) over the lists it is
+    /// in, the meaning list at `meaningWeight`, so a hit found by meaning alone never comes before one found by
+    /// words, and meaning reorders what words found. Equal scores keep the keyword order, then the meaning order;
+    /// a hit in both keeps its keyword snippet and marks.
+    static func fused(_ keyword: [SearchHit], _ meaning: [SearchHit], limit: Int) -> [SearchHit] {
+        var scores: [SearchHit.Item: Double] = [:]
+        var order: [SearchHit.Item] = []
+        var hits: [SearchHit.Item: SearchHit] = [:]
+        for (list, weight) in [(keyword, 1.0), (meaning, meaningWeight)] {
+            for (rank, hit) in list.enumerated() {
+                if hits[hit.item] == nil {
+                    hits[hit.item] = hit
+                    order.append(hit.item)
+                } else if hits[hit.item]?.range == nil, let range = hit.range {
+                    hits[hit.item]?.range = range
+                }
+                scores[hit.item, default: 0] += weight / (fusionConstant + Double(rank + 1))
+            }
+        }
+        let position = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+        return order.sorted { first, second in
+            let a = scores[first] ?? 0
+            let b = scores[second] ?? 0
+            return a != b ? a > b : (position[first] ?? 0) < (position[second] ?? 0)
+        }.prefix(limit).compactMap { hits[$0] }
     }
 
     /// Notes whose title contains `text`, those that start with it first: for "[[" and for jumping to a
@@ -368,9 +839,9 @@ public actor Retrieval {
             return LinkContext(catalog: TitleCatalog(), spaceNames: [:])
         }
         let readable = try self.readable(from: workplace, spaces: allSpaces)
-        var versions: [Container: Int64] = [:]
+        var versions: [Container: String] = [:]
         for index in readable {
-            versions[index.container] = try index.dataVersion()
+            versions[index.container] = try index.pathsVersion()
         }
         var names: [SpaceID: String] = [:]
         for space in allSpaces where versions[.space(space.id)] != nil {
@@ -389,6 +860,11 @@ public actor Retrieval {
         let context = LinkContext(catalog: catalog, spaceNames: names)
         contexts[key] = CachedContext(versions: versions, context: context)
         return context
+    }
+
+    /// For tests: the version the link context of a container is kept under (`SpaceIndex.pathsVersion`).
+    func linkContextVersion(for container: Container) async throws -> String? {
+        try await readable(from: .everywhere).first { $0.container == container }?.pathsVersion()
     }
 
     /// The note a link written in `source` points at.
@@ -588,6 +1064,8 @@ public actor Retrieval {
             return index
         }
         indexes[container] = nil
+        // A new file starts its chunk versions over: what was read from the old one must not pass for current.
+        vectors = vectors.filter { $0.key.container != container }
         try FileManager.default.createDirectory(at: indexDirectory, withIntermediateDirectories: true, attributes: nil)
         let index = try SpaceIndex(url: url, container: container)
         indexes[container] = index
@@ -595,6 +1073,42 @@ public actor Retrieval {
     }
 
     // MARK: - Private: results
+
+    /// A file's search hit: in the container's folder, or in an event's folder. Nil for an event file whose
+    /// occurrence can't be read, or whose event isn't homed in this space now (`homes`, the one place every event
+    /// file passes): its row may still be here while the index moves it, after its home moved into a seal.
+    private static func hit(
+        _ file: IndexedFileRow, in container: Container, snippet: MarkedText, terms: [String],
+        homes: [UUID: SpaceID]?
+    ) -> SearchHit? {
+        let item: SearchHit.Item
+        switch file.origin {
+        case .folder:
+            item = .file(container, file.path)
+        case .event:
+            guard let event = file.event, case .space(let space) = container, homes?[event.eventID] == space
+            else { return nil }
+            item = .eventFile(container, event, file.path)
+        }
+        return SearchHit(
+            item: item, title: file.path.name, snippet: snippet, matchedTerms: terms, modified: file.modified)
+    }
+
+    /// The container a hit is in.
+    public static func container(of item: SearchHit.Item) -> Container {
+        switch item {
+        case .note(let note): note.container
+        case .file(let container, _): container
+        case .eventFile(let container, _, _): container
+        }
+    }
+
+    /// The hit with the PDF page its match is on.
+    private static func onPage(_ page: Int?, _ hit: SearchHit) -> SearchHit {
+        var hit = hit
+        hit.page = page
+        return hit
+    }
 
     private static func hit(_ row: IndexedNoteRow, in container: Container) -> NoteHit {
         NoteHit(
@@ -604,48 +1118,6 @@ public actor Retrieval {
 
     private static func isNewer(_ first: Date?, than second: Date?) -> Bool {
         (first ?? .distantPast) > (second ?? .distantPast)
-    }
-
-    /// Turns the control characters SQLite puts around matches into ranges, and line breaks into spaces.
-    ///
-    /// SQLite marks whole words. In text written without spaces a "word" can be a whole sentence, so a
-    /// mark is narrowed to the term itself when the term is in such a script.
-    private static func unmark(_ marked: String, terms: [String]) -> MarkedText {
-        var text = String.UnicodeScalarView()
-        var marks: [NSRange] = []
-        var length = 0
-        var markStart: Int?
-        for scalar in marked.unicodeScalars {
-            switch scalar {
-            case "\u{2}":
-                markStart = length
-            case "\u{3}":
-                if let start = markStart, length > start {
-                    marks.append(NSRange(location: start, length: length - start))
-                }
-                markStart = nil
-            case "\n", "\r", "\t":
-                text.append(" ")
-                length += 1
-            default:
-                text.append(scalar)
-                length += scalar.utf16.count
-            }
-        }
-        let result = String(text)
-        let unspaced = terms.filter { $0.unicodeScalars.contains { $0.value >= 0x2E80 } }
-        guard !unspaced.isEmpty else { return MarkedText(text: result, marks: marks) }
-        let whole = result as NSString
-        let narrowed = marks.map { mark -> NSRange in
-            for term in unspaced {
-                let found = whole.range(of: term, options: [.caseInsensitive], range: mark)
-                if found.location != NSNotFound {
-                    return found
-                }
-            }
-            return mark
-        }
-        return MarkedText(text: result, marks: narrowed)
     }
 
     /// A stretch of `body` around the first of `terms`, with every term in it marked.

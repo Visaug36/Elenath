@@ -69,10 +69,17 @@ public struct FileInfo: Hashable, Sendable {
     public var modified: Date?
     public var created: Date?
     public var identity: FileIdentity?
+    /// Its contents are in iCloud only (a "dataless" file, evicted to save space): reading it would download it,
+    /// which can take long or fail while the Mac is offline.
+    public var isEvicted: Bool
+    /// A folder that Finder shows as one document (a Keynote file, an RTFD, an app): what is inside it is never a
+    /// note or a file of its own.
+    public var isPackage: Bool
 
     public init(
         isDirectory: Bool, isSymbolicLink: Bool = false, isSpecial: Bool = false, byteCount: Int64 = 0,
-        modified: Date? = nil, created: Date? = nil, identity: FileIdentity? = nil
+        modified: Date? = nil, created: Date? = nil, identity: FileIdentity? = nil, isEvicted: Bool = false,
+        isPackage: Bool = false
     ) {
         self.isDirectory = isDirectory
         self.isSymbolicLink = isSymbolicLink
@@ -81,7 +88,17 @@ public struct FileInfo: Hashable, Sendable {
         self.modified = modified
         self.created = created
         self.identity = identity
+        self.isEvicted = isEvicted
+        self.isPackage = isPackage
     }
+
+    /// Document packages known by their extension, for when the system can't say (it knows a type only while an
+    /// app that declares it is installed, and not at all on Linux).
+    public static let packageExtensions: Set<String> = [
+        "app", "bundle", "framework", "plugin", "rtfd", "pages", "numbers", "key", "band", "logicx", "garageband",
+        "photoslibrary", "musiclibrary", "sparsebundle", "pkg", "mpkg", "playground", "xcodeproj", "xcworkspace",
+        "scptd", "fcpbundle", "imovielibrary", "dmgpart", "lpdf", "pdfd",
+    ]
 }
 
 extension FileSystem {
@@ -193,6 +210,31 @@ public struct LocalFileSystem: FileSystem {
             byteCount: (attributes[.size] as? NSNumber)?.int64Value ?? 0,
             modified: attributes[.modificationDate] as? Date,
             created: attributes[.creationDate] as? Date,
-            identity: identity)
+            identity: identity,
+            isEvicted: type == .typeRegular && LocalFileSystem.isDataless(url),
+            isPackage: type == .typeDirectory && LocalFileSystem.isPackage(url))
+    }
+
+    /// Whether a folder is a document package: as the system says, or by its extension.
+    private static func isPackage(_ url: URL) -> Bool {
+        if FileInfo.packageExtensions.contains(url.pathExtension.lowercased()) {
+            return true
+        }
+        #if canImport(Darwin)
+            return (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false
+        #else
+            return false
+        #endif
+    }
+
+    /// Whether the file's contents are in iCloud only: the "dataless" flag, read without downloading anything.
+    private static func isDataless(_ url: URL) -> Bool {
+        #if canImport(Darwin)
+            var status = stat()
+            // SF_DATALESS
+            return lstat(url.path, &status) == 0 && status.st_flags & 0x4000_0000 != 0
+        #else
+            return false
+        #endif
     }
 }

@@ -57,6 +57,11 @@ AA (4.5:1):
 
 `TextOnAccent` on `AccentColor`: 9.7 (Night), 7.1 (Dawn).
 
+Text on `ControlFill` (capsules, code blocks) is `TextSecondary` or stronger: `TextTertiary` falls under 4.5:1
+there (4.3 on the window and 3.7 on raised in Night, 4.1 on the sidebar in Dawn). `TextSecondary` on
+`ControlFill`: 6.3 / 6.8 / 5.4 (Night: window, sidebar, raised), 5.0 / 4.5 / 5.3 (Dawn). Symbols there may
+be `TextTertiary` (3:1 is enough for a non-text shape). A code block's fence lines use `TextSecondary`.
+
 ### Increase Contrast
 
 With **Increase Contrast** on (System Settings → Accessibility → Display), the tokens that carry text or lines
@@ -124,6 +129,8 @@ Defined in `Elenath/Theme/Metrics.swift`.
 | `tray.and.arrow.down` | Quick Capture |
 | `folder` | a folder; the default symbol of a space |
 | `doc.text`, `lightbulb`, `star` | a note, an idea, a goal |
+| `doc.richtext`, `photo`, `doc.plaintext`, `doc` | a PDF, a picture, a text file, any other file (from 0.3) |
+| `calendar` | a file in an event's folder, in search results (from 0.3) |
 | `number` | a tag |
 | `lock.fill` | a sealed space; read-only |
 | `magnifyingglass` | search |
@@ -274,6 +281,13 @@ One pane of Markdown, styled as it is typed. There is no preview.
 - **Linked from**, under the text: a section label, then one row per note that links here: its title (13 pt
   semibold), the line that holds the link (12.5 pt `TextSecondary`) and the space dot. The section is absent
   when nothing links here.
+- **Related** (from 0.3), under Linked from: the same section label style, then up to five rows of notes and
+  files about the same things, best first. A row is the kind's or the file type's symbol and the title (13 pt
+  semibold), the passage that is closest (12.5 pt `TextSecondary`, at most two lines, no marks: nothing
+  matched a word), and the space dot with the place. A file's row adds its page ("Page 12", tabular) when it
+  is a PDF's. Clicking a note opens it; a file opens in its app. The section is filled in the background
+  after the note opens, only from what the note's own space may read, and is absent when nothing is related
+  or meaning search isn't available on the Mac. Never a spinner: it appears when it is ready.
 - Text follows each paragraph's own direction, so right-to-left and mixed text read correctly.
 
 **Banners** sit above the title as a slim strip (`BackgroundSidebar`, 12.5 pt, a symbol, one sentence, buttons
@@ -334,9 +348,22 @@ token color.
 - In a sealed space the space is fixed and reads `lock.fill` "Red Cross only"; the folder filter offers its
   folders. Started from the Inbox, it reads `tray` "Inbox only".
 - The results sit in the reading column (720 pt), like every other page.
-- Each result: the title (13 pt semibold) with the kind's symbol, a snippet (12.5 pt `TextSecondary`, the
-  matched words in `TextPrimary` on `AccentSoft`), then the space dot, folder and date (tabular).
-- ↑ and ↓ move, ↩ opens. A result opens at its first match, selected.
+- Each result: the title (13 pt semibold) with the kind's symbol (`doc.text`, `lightbulb` for an idea, `star`
+  for a goal), a snippet (12.5 pt `TextSecondary`, the matched words in `TextPrimary` on `AccentSoft`), then the
+  space dot, folder and date (tabular). The selected result is an `AccentSoft` row (radius 7), as in the sidebar
+  and Jump; the system's selection would put the row's text on amber. VoiceOver reads the kind ("Idea", "PDF",
+  "Picture in an event's folder") with the title, and a hint says what opening does.
+- **Two passes** (from 0.3): the results by words show at once, as before; a moment later the results by
+  meaning are merged in (reciprocal rank fusion), without a spinner. The selected row stays selected when it
+  moves. A result found only by meaning has its passage as the snippet, without marks.
+- **Files** (from 0.3) are results like notes: a PDF, a picture or a text file found by the text in it shows
+  the file type's symbol, its name as the title and the matching passage. A PDF's result adds "Page 12"
+  (tabular) after the date. ↩ opens it in its app (Preview cannot be told the page; the row says it).
+- **A file in an event's folder** shows `calendar`, its name, the passage, and in the place line the event's
+  title and day ("Physics Lecture · Mon 16 Nov") instead of a folder. ↩ shows the file in its event's folder
+  in Finder. It is found only where its event's home space may be read, like the event's notes.
+- ↑ and ↓ move, ↩ or a click opens. A result opens at its first match, selected; one found by meaning alone
+  opens at its passage, with the passage's first line selected and shown. Related rows open the same way.
 - Empty: `EmptySearch`, "Nothing by that name.", "No notes match “chemistry”."
 
 **Jump to a note** (⌘O): a panel in the middle of the window, 520 pt wide, radius 14, `BackgroundRaised`, with
@@ -382,6 +409,18 @@ Sealing or unsealing takes effect at once and can be undone.
 - **Files** (`folder`): the library folder with Show in Finder and Change… (which offers to move everything).
   The index: its state ("Up to date · 1,204 notes") and Rebuild Index. Diagnostics: Run Diagnostics, then the
   report in a monospaced box with Copy Report.
+  - From 0.3 the index's state names what it is doing, one line, 12.5 pt `TextSecondary`: "Up to date",
+    "Updating…", "Reading files · 12 files waiting", "Finding meaning · 340 passages waiting", "Waiting for
+    macOS to download a language model · 40 passages", "Paused" or "Paused in Low Power Mode". Beside Rebuild Index, **Pause Indexing** / **Resume Indexing**. Keyword search always
+    works from what is indexed; pausing only holds back reading files and finding meaning.
+  - **Search by meaning**: "Ready" with the scripts it reads ("Latin"), or "Not on this Mac yet: macOS
+    downloads it; until then search finds words only" when no model is there. A footnote: "Elenath reads PDFs
+    and pictures on this Mac to find the text in them. Nothing leaves your Mac: when a language's model isn't
+    here yet, macOS downloads it from Apple, and the request names only the script."
+  - The diagnostics report adds, for each system embedder (the one in use first), its models by script with
+    their revisions and the retrieval benchmark: the demo library's questions asked on this Mac's model ("5 of
+    12 in the top 5") and what meaning alone adds for unrelated questions; and how many files were read, are
+    waiting or couldn't be read. Errors are named by kind and code, never by a message that could hold a path.
 
 - **Calendar** (`calendar`, from 0.2): **Default alert**, **First day of the week**, **Notifications**
   (status and the button that fits), **Show in menu bar**, and **Bring In Ithil Calendar…** (screen 13).

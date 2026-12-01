@@ -42,6 +42,7 @@ final class DemoSelfCheck {
             try await step("change folders, then undo") { try await self.changeFolders() }
             try await step("change spaces, then undo") { try await self.changeSpaces() }
             try await step("search") { try await self.search() }
+            try await step("read files and find meaning") { try await self.readFilesAndFindMeaning() }
             try await step("capture") { try await self.capture() }
             try await step("import hostile files") { try await self.importHostileFiles() }
             try await step("rename a note behind Elenath's back") { try await self.renameInFinder() }
@@ -113,6 +114,14 @@ final class DemoSelfCheck {
         model.open(note)
         try await settle(seconds: 1)
         let textView = try await editorTextView()
+        // The title above the text and "Linked from" below it are in VoiceOver's reach.
+        let children = textView.accessibilityChildren() ?? []
+        try check(
+            textView.header.map { header in children.contains { ($0 as AnyObject) === header } } ?? false,
+            "the note's header isn't in the accessibility tree")
+        try check(
+            textView.footer.map { footer in children.contains { ($0 as AnyObject) === footer } } ?? true,
+            "the note's footer isn't in the accessibility tree")
         let hostile = [
             "\n\n```swift\nlet unclosed = [[[[",
             "\n[[" + String(repeating: "a", count: 5_000),

@@ -287,6 +287,13 @@ public actor EventFolders {
         return index
     }
 
+    /// `markedFolders()` from the kept scans: a day folder is read again only when it changed since. What the
+    /// index of event files asks after an edit that moved no file.
+    public func knownFolders() -> [Occurrence.ID: URL] {
+        refreshIndex(rescanningEverything: false)
+        return index
+    }
+
     // MARK: - Containment
 
     /// Whether `url` is the root or inside it, after resolving `.`, `..` and symbolic links (in the

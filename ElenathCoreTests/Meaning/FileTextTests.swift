@@ -489,3 +489,71 @@ struct PageRasterTests {
         #expect(PageRaster.size(width: 595, height: 842, rotation: .min) != nil)
     }
 }
+
+@Suite("Event folders given to the index again")
+struct EventFolderRelistingTests {
+    /// A real file system that counts the folders it lists.
+    final class Counter: @unchecked Sendable {
+        let lock = NSLock()
+        var listed: [String] = []
+    }
+
+    struct CountingFileSystem: FileSystem {
+        let base: any FileSystem
+        let counter = Counter()
+
+        func contentsOfDirectory(at url: URL) throws -> [URL] {
+            counter.lock.withLock { counter.listed.append(url.lastPathComponent) }
+            return try base.contentsOfDirectory(at: url)
+        }
+        func fileExists(at url: URL) -> Bool { base.fileExists(at: url) }
+        func isDirectory(at url: URL) -> Bool { base.isDirectory(at: url) }
+        func createDirectory(at url: URL) throws { try base.createDirectory(at: url) }
+        func readData(at url: URL) throws -> Data { try base.readData(at: url) }
+        func readData(at url: URL, upTo maximumByteCount: Int) throws -> Data {
+            try base.readData(at: url, upTo: maximumByteCount)
+        }
+        func writeAtomically(_ data: Data, to url: URL) throws { try base.writeAtomically(data, to: url) }
+        func copyItem(at source: URL, to destination: URL) throws { try base.copyItem(at: source, to: destination) }
+        func moveItem(at source: URL, to destination: URL) throws { try base.moveItem(at: source, to: destination) }
+        func removeItem(at url: URL) throws { try base.removeItem(at: url) }
+        func trashItem(at url: URL) throws { try base.trashItem(at: url) }
+        func modificationDate(at url: URL) -> Date? { base.modificationDate(at: url) }
+        func info(at url: URL) -> FileInfo? { base.info(at: url) }
+    }
+
+    @Test("The same folders with nothing new in them aren't listed again; new contents or a new home are")
+    func relisting() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let uni = try await fixture.space("Uni")
+        let ideas = try await fixture.space("Ideas")
+        let calendarFolder = LibraryLayout.calendarFolder(in: fixture.root)
+        let eventFolder = calendarFolder.appending(path: "2026-11-16/14.00 Physics", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: eventFolder, withIntermediateDirectories: true)
+        try Data("slides".utf8).write(to: eventFolder.appending(component: "Slides.txt"))
+        let link = EventLink(eventID: UUID(), day: "2026-11-16")
+        let folder = ItemPath("2026-11-16/14.00 Physics")!
+        let inUni = [EventFolderHome(occurrence: link, folder: folder, space: uni.id, homeFolder: .root)]
+        let counting = CountingFileSystem(base: fixture.fileSystem)
+        let indexer = fixture.indexer(fileSystem: counting)
+        await indexer.refreshAll()
+        func listings() -> Int {
+            counting.counter.lock.withLock { counting.counter.listed.filter { $0 == "14.00 Physics" }.count }
+        }
+        await indexer.setEventFolders(inUni)
+        let first = listings()
+        #expect(first > 0)
+        // An event was dragged: the same folders, nothing came or went.
+        await indexer.setEventFolders(inUni, relisting: false)
+        #expect(listings() == first)
+        // A file was dropped in: listed again.
+        await indexer.setEventFolders(inUni, relisting: true)
+        #expect(listings() > first)
+        // The home moved to Ideas: listed into Ideas even without new contents.
+        let afterDrop = listings()
+        let inIdeas = [EventFolderHome(occurrence: link, folder: folder, space: ideas.id, homeFolder: .root)]
+        await indexer.setEventFolders(inIdeas, relisting: false)
+        #expect(listings() > afterDrop)
+    }
+}

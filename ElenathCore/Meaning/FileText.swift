@@ -43,8 +43,9 @@ public enum FileTextLimits {
     public static let maximumScannedPages = 20
     /// Larger pictures aren't decoded at all.
     public static let maximumPicturePixels = 100_000_000
-    /// Pictures and scanned pages are decoded at most this many pixels on their longer side.
-    public static let decodedSide = 4096
+    /// Pictures and scanned pages are decoded at most this many pixels on their longer side: enough for print of
+    /// 8 points on a page, and a picture takes at most 36 MB while it is read (review C, finding 9).
+    public static let decodedSide = 3_000
     /// A reading that takes longer is given up, and tried again in a later pass (`maximumAttempts`). Time the
     /// Mac spends asleep doesn't count.
     public static let timeout: Duration = .seconds(120)

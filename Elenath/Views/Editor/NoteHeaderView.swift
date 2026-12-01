@@ -226,7 +226,14 @@ struct BacklinksView: View {
         .task(id: Key(note: note, revision: revision)) {
             guard let services = model.services else { return }
             let workplace = Reach.workplace(of: note.container)
-            backlinks = (try? await services.retrieval.backlinks(to: note, from: workplace)) ?? []
+            let found = (try? await services.retrieval.backlinks(to: note, from: workplace)) ?? []
+            guard !Task.isCancelled else { return }
+            backlinks = found
+        }
+        // Asked again when vectors were made, not at every save (`AppModel.meaningRevision`).
+        .task(id: Key(note: note, revision: model.meaningRevision)) {
+            guard let services = model.services else { return }
+            let workplace = Reach.workplace(of: note.container)
             // Only what the note's own space may read; nothing while meaning search isn't on this Mac.
             let found =
                 (try? await services.retrieval.related(to: note, from: workplace, limit: Self.relatedCount)) ?? []

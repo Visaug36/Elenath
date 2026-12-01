@@ -123,6 +123,9 @@ final class AppModel {
     private(set) var tags: [TagCount] = []
     /// Goes up whenever notes may have changed. Views that list notes ask again.
     private(set) var contentRevision = 0
+    /// Goes up when the background pass made vectors: what Related asks again on. Not at every save, since a
+    /// save keeps the vectors of what it didn't change and Related would read every vector of the space again.
+    var meaningRevision = 0
     private(set) var isIndexing = false
 
     // MARK: - Meaning (AppModel+Meaning)
@@ -141,6 +144,8 @@ final class AppModel {
     @ObservationIgnored var backgroundIndexingAgain = false
     @ObservationIgnored var eventFolderTask: Task<Void, Never>?
     @ObservationIgnored var eventFoldersAgain = false
+    /// Whether an event folder's files may have changed since the event folders were last given to the index.
+    @ObservationIgnored var eventFolderContentsChanged = true
     @ObservationIgnored var powerObserver: (any NSObjectProtocol)?
     /// Looks again for an embedding model while passages wait for one, at growing intervals.
     @ObservationIgnored var modelRetry: Task<Void, Never>?

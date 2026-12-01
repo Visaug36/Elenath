@@ -18,8 +18,8 @@ extension AppModel {
         calendar.workplaceChanged = { [weak self] in
             self?.workplaceMayHaveChanged()
         }
-        calendar.eventFilesMayHaveChanged = { [weak self] in
-            self?.eventFoldersMayHaveChanged()
+        calendar.eventFilesMayHaveChanged = { [weak self] contentsChanged in
+            self?.eventFoldersMayHaveChanged(contentsChanged: contentsChanged)
         }
     }
 

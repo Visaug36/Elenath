@@ -6,7 +6,8 @@
 #   3. The entitlements are exactly the App Sandbox, app-scope bookmarks and user-selected read-write
 #      files. No network entitlement and no Private Cloud Compute, so macOS itself keeps notes on the Mac.
 #   4. Every public query of Retrieval, the one type that reads the index, is called in SealingLeakTests,
-#      so a new query can't be added without proving that it respects sealed spaces.
+#      so a new query can't be added without proving that it respects sealed spaces; those of CalendarReach
+#      too. Queries written in extensions of either count.
 #   5. No log line makes readable what may hold a note's title or text, a file name or a path: an
 #      error's description, a URL, a path, a title, a name or a body is never logged with
 #      `privacy: .public`.
@@ -17,9 +18,12 @@
 # build for that: Xcode adds a debugging entitlement to Debug builds.
 #
 #   scripts/check-rules.sh [path/to/Elenath.app]
+#
+# It checks the project it is in; `CHECK_RULES_ROOT` names another one (scripts/check-rules-test.sh plants a
+# violation of each kind in a made-up project, to prove the rules catch them).
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "${CHECK_RULES_ROOT:-$(dirname "$0")/..}"
 app="${1:-}"
 status=0
 
@@ -68,18 +72,25 @@ leak_tests=ElenathCoreTests/Index/SealingLeakTests.swift
 leak_tests_flat=$(tr '\n' ' ' < "$leak_tests" 2> /dev/null || true)
 
 # Prints "name label" for each public func of the type that starts at $2 in file $1 ("_" for an unlabeled
-# first argument, nothing when there are no arguments).
+# first argument, nothing when there are no arguments), and of every extension of type $3 in ElenathCore.
 queries_of() {
-    awk -v start="$2" '$0 ~ start { inside = 1 } inside' "$1" | tr '\n' ' ' \
+    local extensions
+    extensions=$(grep -rlE --include='*.swift' "^(public )?extension $3([[:space:]:{]|$)" ElenathCore 2> /dev/null || true)
+    {
+        awk -v start="$2" '$0 ~ start { inside = 1 } inside' "$1"
+        for extension in $extensions; do
+            awk -v start="^(public )?extension $3([[:space:]:{]|$)" '$0 ~ start { inside = 1 } inside' "$extension"
+        done
+    } | tr '\n' ' ' \
         | (grep -oE 'public func [A-Za-z]+\([^:)]*' || true) \
         | sed -E 's/public func ([A-Za-z]+)\([[:space:]]*([A-Za-z_]*).*/\1 \2/' | sort -u
 }
 
-# Fails unless every query of $2 (found by queries_of in $1 from $3) is called as `$4.query(label:` in the
-# leak tests.
+# Fails unless every query of $2 (found by queries_of in $1 from $3, and in its extensions) is called as
+# `$4.query(label:` in the leak tests.
 check_queries_asked() {
     local file=$1 type=$2 start=$3 receiver=$4 queries name label pattern
-    queries=$(queries_of "$file" "$start")
+    queries=$(queries_of "$file" "$start" "$type")
     if [[ -z "$queries" ]]; then
         fail "Found no queries in $file. Has $type moved?"
         return
@@ -109,9 +120,14 @@ if [[ -f ElenathCore/Calendar/Library/CalendarReach.swift ]]; then
         calendarReach
 fi
 
-# 5. Privacy in logs: what may name the user's notes or files is never public.
+# 5. Privacy in logs: what may name the user's notes or files is never public. The second list holds what
+# search by meaning added (passages, snippets, questions); its names are whole words, since "script" is in
+# "description".
 leaks=$(grep -rnE --include='*.swift' \
     '(localizedDescription|describing|\.path|[Uu][Rr][Ll]|[Tt]itle|[Nn]ame|[Bb]ody|[Tt]ext|[Pp]rompt|[Ll]ocation|[Nn]otes|[Kk]eywords)[A-Za-z]*(\)[A-Za-z.]*)*, privacy: \.public' \
+    Elenath ElenathCore || true)
+leaks+=$(grep -rnE --include='*.swift' \
+    '(^|[^A-Za-z])([Ss]nippet|[Pp]assage|[Cc]hunk|[Qq]uery|[Qq]uestion|[Hh]eading|[Cc]ontext|[Ff]older)[A-Za-z]*(\)[A-Za-z.]*)*, privacy: \.public' \
     Elenath ElenathCore || true)
 if [[ -n "$leaks" ]]; then
     fail "These log lines make a title, a text, a file name or a path readable:

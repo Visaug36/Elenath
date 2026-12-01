@@ -45,7 +45,7 @@ final class CalendarModel {
 
     private(set) var state: CalendarState = .closed
     private(set) var library = CalendarDocument() {
-        didSet { eventFilesMayHaveChanged?() }
+        didSet { eventFilesMayHaveChanged?(false) }
     }
     /// The calendar is shown, never changed: events.json is from a newer version, or the library is
     /// read-only.
@@ -69,7 +69,7 @@ final class CalendarModel {
     private(set) var spaces: [Space] = []
     /// Elenath's calendar settings from library.json: each subject's home.
     private(set) var calendarSettings = CalendarSettings() {
-        didSet { eventFilesMayHaveChanged?() }
+        didSet { eventFilesMayHaveChanged?(false) }
     }
     /// Where the calendar is working: everywhere, or inside one space.
     private(set) var workplace: Workplace = .everywhere {
@@ -83,8 +83,9 @@ final class CalendarModel {
     /// workplace (its sidebar's tags and folders) follows.
     @ObservationIgnored var workplaceChanged: (@MainActor () -> Void)? = nil
     /// Called when the events, a subject's home or an event folder's files may have changed: the index works out
-    /// again which event files it holds, and in which space (`CalendarReach.indexedHomes`). Set by `AppModel`.
-    @ObservationIgnored var eventFilesMayHaveChanged: (@MainActor () -> Void)? = nil
+    /// again which event files it holds, and in which space (`CalendarReach.indexedHomes`), and lists the folders'
+    /// files again when `contentsChanged`. Set by `AppModel`.
+    @ObservationIgnored var eventFilesMayHaveChanged: (@MainActor (_ contentsChanged: Bool) -> Void)? = nil
     /// What of each event's content may be read from `workplace`.
     var reach: CalendarReach {
         CalendarReach(workplace: workplace, spaces: spaces, settings: calendarSettings)

@@ -57,6 +57,11 @@ AA (4.5:1):
 
 `TextOnAccent` on `AccentColor`: 9.7 (Night), 7.1 (Dawn).
 
+Text on `ControlFill` (capsules, code blocks) is `TextSecondary` or stronger: `TextTertiary` falls under 4.5:1
+there (4.3 on the window and 3.7 on raised in Night, 4.1 on the sidebar in Dawn). `TextSecondary` on
+`ControlFill`: 6.3 / 6.8 / 5.4 (Night: window, sidebar, raised), 5.0 / 4.5 / 5.3 (Dawn). Symbols there may
+be `TextTertiary` (3:1 is enough for a non-text shape). A code block's fence lines use `TextSecondary`.
+
 ### Increase Contrast
 
 With **Increase Contrast** on (System Settings → Accessibility → Display), the tokens that carry text or lines

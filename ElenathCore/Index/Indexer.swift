@@ -412,11 +412,14 @@ public actor Indexer {
     /// Which event folders have their files indexed, and into which space (`CalendarReach.indexedHomes`). First
     /// every space loses the event files that are no longer its own, so a file whose event moved to another home
     /// is never found in the old one once the new one has it; then each space's event files are listed again.
-    public func setEventFolders(_ folders: [EventFolderHome]) async {
+    /// Without `relisting` (nothing came or went in the folders: an event was dragged, say), a space whose folders
+    /// are the same as before isn't listed again (review C, finding 10).
+    public func setEventFolders(_ folders: [EventFolderHome], relisting: Bool = true) async {
         var assigned: [Container: [EventFolderHome]] = [:]
         for home in folders {
             assigned[.space(home.space), default: []].append(home)
         }
+        let previous = eventFolders
         eventFolders = assigned
         let containers = (await catalog.spaces()).map { Container.space($0.id) }
         for container in containers {
@@ -433,6 +436,10 @@ public actor Indexer {
         }
         for container in containers {
             guard let homes = assigned[container] else { continue }
+            // The same folders as before, and nothing came or went in them: no need to list them again.
+            if !relisting, let before = previous?[container], Set(before) == Set(homes) {
+                continue
+            }
             do {
                 try await serialized(container) {
                     try await self.replacingDamaged(container, otherwise: ()) {

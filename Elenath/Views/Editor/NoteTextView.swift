@@ -53,6 +53,19 @@ final class NoteTextView: NSTextView {
         }
     }
 
+    /// The header and the footer are subviews of the text view, which VoiceOver wouldn't find among a text
+    /// area's children: they are listed with the text's own, the header first (review C, finding 11).
+    override func accessibilityChildren() -> [Any]? {
+        var children = super.accessibilityChildren() ?? []
+        if let header, !children.contains(where: { ($0 as AnyObject) === header }) {
+            children.insert(header, at: 0)
+        }
+        if let footer, !children.contains(where: { ($0 as AnyObject) === footer }) {
+            children.append(footer)
+        }
+        return children
+    }
+
     var headerHeight: CGFloat = 0 {
         didSet {
             guard headerHeight != oldValue else { return }

@@ -81,6 +81,13 @@ extension DemoSelfCheck {
         model.setIndexingPaused(false)
         try await waitForIndexer("resume") { !$0.isPaused }
 
+        // The app's own memory after reading the files and making the vectors: the quality bar is 400 MB.
+        if let footprint = DemoSelfCheck.memoryFootprint() {
+            let megabytes = footprint / 1_048_576
+            say("SELF-CHECK note: memory after reading files and finding meaning: \(megabytes) MB")
+            try check(megabytes < 400, "Elenath uses \(megabytes) MB, more than the quality bar's 400 MB")
+        }
+
         // The diagnostics report, the retrieval benchmark included, runs on the demo and names no note.
         let report = await Diagnostics.run(model: model)
         for line in report.split(separator: "\n")
@@ -122,6 +129,20 @@ extension DemoSelfCheck {
                 )
             }
         }
+    }
+
+    /// The app's own memory, as Activity Monitor's Memory column shows it (the physical footprint); nil if it
+    /// can't be read.
+    static func memoryFootprint() -> UInt64? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let task = task_self_trap()
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(task, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return status == KERN_SUCCESS ? info.phys_footprint : nil
     }
 
     private static func container(of item: SearchHit.Item) -> Container {

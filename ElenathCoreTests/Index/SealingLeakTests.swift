@@ -788,6 +788,30 @@ struct SealingLeakTests {
         }
     }
 
+    @Test("Where each event's files may be found: its home's space, and nowhere for an event without a usable home")
+    func eventHomeSpaces() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let spaces = await library.fixture.catalog.spaces()
+        let settings = await library.fixture.catalog.calendarSettings()
+        // The same from every workplace: the map is what Retrieval checks event files against.
+        for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.redCross.id), .inbox] {
+            let calendarReach = CalendarReach(workplace: workplace, spaces: spaces, settings: settings)
+            let homes = calendarReach.eventHomeSpaces(in: library.calendar)
+            let byTitle = Dictionary(
+                uniqueKeysWithValues: library.calendar.events.map { ($0.title, homes[$0.id]) })
+            #expect(byTitle["Night shift"] == library.redCross.id, "\(workplace)")
+            #expect(byTitle["Physics"] == library.uni.id, "\(workplace)")
+            #expect(byTitle["Dentist"] == .some(nil), "\(workplace)")
+        }
+        // A home whose space is gone: nowhere, not the open spaces.
+        let withoutRedCross = CalendarReach(
+            workplace: .everywhere, spaces: spaces.filter { $0.id != library.redCross.id }, settings: settings)
+        let calendarReach = withoutRedCross
+        #expect(!calendarReach.eventHomeSpaces(in: library.calendar).values.contains(library.redCross.id))
+        #expect(calendarReach.eventHomeSpaces(in: library.calendar).count == 1)
+    }
+
     @Test("Keyword hits handed to meaning search from another workplace are dropped")
     func handedHitsKeepTheSeal() async throws {
         let library = try await Library()

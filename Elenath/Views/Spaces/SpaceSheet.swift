@@ -95,7 +95,7 @@ struct SpaceSheet: View {
                 swatch(Color(SpaceStyle.resource(for: palette)), isSelected: draft.color == .palette(palette)) {
                     draft.color = .palette(palette)
                 }
-                .accessibilityLabel(Text(verbatim: palette.rawValue.capitalized))
+                .accessibilityLabel(SpaceNames.name(of: palette))
             }
             ColorPicker(selection: $customColor, supportsOpacity: false) {
                 EmptyView()
@@ -145,7 +145,7 @@ struct SpaceSheet: View {
                         }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: symbol))
+                .accessibilityLabel(SpaceNames.name(ofSymbol: symbol))
                 .accessibilityAddTraits(draft.symbol == symbol ? .isSelected : [])
             }
         }

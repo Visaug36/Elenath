@@ -39,8 +39,13 @@ extension AppModel {
                 let made = await services.indexer.embedAll()
                 guard session == librarySession, !Task.isCancelled else { return }
                 await refreshBacklog()
-                if read > 0 || made > 0 {
+                // Files read: their text is found now. Vectors made: Related may have more to say. The note
+                // saved before this pass has already told the lists.
+                if read > 0 {
                     contentChanged()
+                }
+                if read > 0 || made > 0 {
+                    meaningRevision += 1
                 }
             } while backgroundIndexingAgain && session == librarySession && !Task.isCancelled
             if session == librarySession {
@@ -122,9 +127,11 @@ extension AppModel {
 
     /// Works out again which event files the index holds, and in which space, whenever the events, a subject's
     /// home or an event folder may have changed. At once, never after a pause: a file whose event moved into a
-    /// sealed space leaves the open one first.
-    func eventFoldersMayHaveChanged() {
+    /// sealed space leaves the open one first. The folders' files are listed again only when `contentsChanged`
+    /// (a file came or went) or a folder's space changed: a drag in the week moves no file.
+    func eventFoldersMayHaveChanged(contentsChanged: Bool = true) {
         guard services != nil, state == .ready else { return }
+        eventFolderContentsChanged = eventFolderContentsChanged || contentsChanged
         guard eventFolderTask == nil else {
             eventFoldersAgain = true
             return
@@ -133,7 +140,9 @@ extension AppModel {
         eventFolderTask = Task(priority: .utility) {
             repeat {
                 eventFoldersAgain = false
-                await updateEventFolders()
+                let relisting = eventFolderContentsChanged
+                eventFolderContentsChanged = false
+                await updateEventFolders(relisting: relisting)
             } while eventFoldersAgain && session == librarySession && !Task.isCancelled
             guard session == librarySession else { return }
             eventFolderTask = nil
@@ -149,15 +158,16 @@ extension AppModel {
         return reach.eventHomeSpaces(in: calendar.library)
     }
 
-    private func updateEventFolders() async {
+    private func updateEventFolders(relisting: Bool) async {
         guard let services, calendar.state == .ready, let calendarFolder = calendar.rootURL,
             let folders = eventFolders?()
         else { return }
         let reach = CalendarReach(workplace: .everywhere, spaces: spaces, settings: calendar.calendarSettings)
         let document = calendar.library
-        let marked = await folders.markedFolders()
+        // The day folders' scans are kept and read again only where a day folder changed.
+        let marked = relisting ? await folders.markedFolders() : await folders.knownFolders()
         await services.indexer.setEventFolders(
-            reach.indexedHomes(of: marked, in: document, calendarFolder: calendarFolder))
+            reach.indexedHomes(of: marked, in: document, calendarFolder: calendarFolder), relisting: relisting)
     }
 
     // MARK: - Opening what was found

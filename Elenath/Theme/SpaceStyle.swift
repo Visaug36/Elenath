@@ -66,6 +66,51 @@ struct SpaceDot: View {
     }
 }
 
+/// What VoiceOver says for the palette's colors and the spaces' symbols (review C, finding 14: it read the
+/// English raw values, "graduationcap").
+enum SpaceNames {
+    static func name(of palette: PaletteColor) -> Text {
+        switch palette {
+        case .clay: Text("Clay")
+        case .teal: Text("Teal")
+        case .iris: Text("Iris")
+        case .fern: Text("Fern")
+        case .rose: Text("Rose")
+        }
+    }
+
+    /// The name of a space symbol `SpaceSheet` offers; the symbol's own name for any other.
+    static func name(ofSymbol symbol: String) -> Text {
+        switch symbol {
+        case "folder": Text("Folder", comment: "A space's symbol")
+        case "graduationcap": Text("Graduation cap", comment: "A space's symbol")
+        case "cross.case": Text("First aid case", comment: "A space's symbol")
+        case "lightbulb": Text("Light bulb", comment: "A space's symbol")
+        case "person": Text("Person", comment: "A space's symbol")
+        case "house": Text("House", comment: "A space's symbol")
+        case "book": Text("Book", comment: "A space's symbol")
+        case "briefcase": Text("Briefcase", comment: "A space's symbol")
+        case "heart": Text("Heart", comment: "A space's symbol")
+        case "star": Text("Star", comment: "A space's symbol")
+        case "leaf": Text("Leaf", comment: "A space's symbol")
+        case "paintbrush": Text("Paintbrush", comment: "A space's symbol")
+        case "music.note": Text("Musical note", comment: "A space's symbol")
+        case "camera": Text("Camera", comment: "A space's symbol")
+        case "airplane": Text("Aeroplane", comment: "A space's symbol")
+        case "cart": Text("Shopping cart", comment: "A space's symbol")
+        case "dumbbell": Text("Dumbbell", comment: "A space's symbol")
+        case "brain": Text("Brain", comment: "A space's symbol")
+        case "atom": Text("Atom", comment: "A space's symbol")
+        case "globe": Text("Globe", comment: "A space's symbol")
+        case "flag": Text("Flag", comment: "A space's symbol")
+        case "hammer": Text("Hammer", comment: "A space's symbol")
+        case "gamecontroller": Text("Game controller", comment: "A space's symbol")
+        case "pawprint": Text("Paw print", comment: "A space's symbol")
+        default: Text(verbatim: symbol)
+        }
+    }
+}
+
 /// The symbol of a kind of note.
 enum KindStyle {
     static func symbol(for kind: NoteKind) -> String {

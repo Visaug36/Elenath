@@ -38,7 +38,10 @@ jobs:
           /usr/bin/sqlite3 -version
 
       - name: Check the project's rules
-        run: scripts/check-rules.sh
+        run: |
+          scripts/check-rules.sh
+          # And that the rules catch what they are for.
+          scripts/check-rules-test.sh
 
       - name: Lint (swift-format)
         run: |

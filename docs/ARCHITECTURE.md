@@ -1280,35 +1280,69 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
 ### Hybrid search
 
 - `Retrieval.search(_:from:)` stays the keyword ranking (FTS5 words in notes and in files' pages, then trigrams,
-  then file names).
-  `Retrieval.searchByMeaning(_:from:)` adds a meaning ranking: the question's vector against every chunk the
-  workplace may read (through `Reach`, with the same space, folder, tag, kind and date filters), best chunk
-  per note, at least `Retrieval.minimumSimilarity` and **standing out**: at least `Retrieval.defaultStandOut`
-  standard deviations above the mean closeness of every chunk the question may read, over all the containers it
-  reads at once (contextual embeddings make most texts look fairly close; with fewer than 8 chunks only the
-  minimum applies). Related notes use the same cut. The two lists are fused by **reciprocal rank fusion**
-  (score = Σ 1 / (60 + rank)); a meaning hit's snippet is its chunk's text. `Retrieval.setEmbedder(_:)` and
-  `Indexer.setEmbedder(_:)` take the same embedder.
+  then file names). It ranks with `bm25` alone and makes each shown result's snippet itself (`KeywordSnippet`):
+  from the first 32 K characters of the text, around the first place the words match as the tokenizer matches
+  them (whole words, the last one as a word's start, without case or diacritics), with each match marked.
+  SQLite's `snippet()` took time that grew with the square of a row's matches, for every row it sorted (a 1 MB
+  note made two typed letters take seconds); substring searches read the same bounded start, never whole bodies.
+- `Retrieval.searchByMeaning(_:from:keyword:)` adds a meaning ranking: the question's vector against every chunk
+  the workplace may read (through `Reach`; the space, folder, tag, kind and date filters apply before the
+  limit), best chunk per note or file, judged by `Retrieval.MeaningSettings`:
+
+  ```swift
+  public struct MeaningSettings: Hashable, Sendable {
+      public var relevance: Relevance   // .anyAboveMinimum, .standOut(z), .aboveBackground(margin)
+      public var isCentered: Bool       // compare what is left once the background sentences' mean is taken away
+      public var minimum: Float         // the least closeness that counts
+  }
+  public static let defaultSettings = MeaningSettings(relevance: .standOut(2), isCentered: true, minimum: 0.35)
+  ```
+
+  Contextual embeddings point mostly the same way, so every text looks close to every other (on the runner
+  every unrelated note passed a plain 0.35). **Centered** closeness takes away what all texts share (the mean
+  of 20 bland background sentences' vectors, public text, so no space's content tilts another's results), and
+  **standing out** keeps a chunk at least `z` standard deviations above the mean closeness of every chunk the
+  question may read, over all its containers at once (with fewer than 8 chunks, the minimum alone). The keyword
+  list and the meaning list are fused by **reciprocal rank fusion**, the meaning list at half weight, so a
+  result found by meaning alone comes after every result found by words, and meaning reorders what words found.
+  A meaning hit's snippet is its chunk's start without marks, its `range` is the chunk's (the editor opens the
+  note there), and its `kind` is the note's. Given `keyword` (what `search` just returned, as the app has it),
+  the words aren't looked up twice; only its hits the workplace may read are kept. `Retrieval.setEmbedder(_:)`
+  and `Indexer.setEmbedder(_:)` take the same embedder.
 - **Keyword first:** questions of one or two characters, and questions no model can read, are keyword only,
   and keyword results never wait for vectors. The app shows keyword results at once and fuses the meaning
   results in when they arrive.
-- **Measured, not assumed:** `RetrievalBenchmark` holds demo questions with the notes they should find
-  (from `DemoLibrary`) and questions the demo has nothing about; its score (how many questions find their
-  note in the top 5, and what meaning alone adds for both kinds) is in the diagnostics report on the real
-  embedder, and `sweep` compares cuts on one indexed copy (the crash check prints it): it decides between
-  embedder options and chose the stand-out cut.
+- **Measured, not assumed:** `RetrievalBenchmark` holds 12 demo questions phrased away from the words of the
+  notes they should find (two asked inside the sealed space), 5 questions about things no note touches, and 240
+  filler notes about everyday things, so "in the first five" means something. Its score (questions whose note
+  is in the first five; results meaning alone adds for them; noise: what it adds for the unrelated questions,
+  from everywhere and from small workplaces) is in the diagnostics report for both system embedders, and
+  `sweep(settings:embedder:extractor:in:)` compares settings on one indexed copy. On the macOS 26 runner:
+
+  | Contextual embedder | Found (of 12) | Noise, everywhere | Noise, small spaces |
+  |---|---|---|---|
+  | plain, above the background sentences by 0.05 (the default before) | 1 | 16 | 0 |
+  | centered, stand-out 1.5, at least 0.15 | 8 | 83 | 17 |
+  | **centered, stand-out 2, at least 0.35 (default)** | 5 | 6 | 3 |
+  | centered, stand-out 2.5, at least 0.25 | 5 | 1 | 8 |
+
+  The sentence embedder found at most 6, with more noise, so the contextual one is used
+  (`MeaningEmbedders.inUse()`). The crash check fails if the default finds fewer than 3 or adds more than 15
+  results to the unrelated questions, and prints the neighbours, so a new model's shift is seen.
 
 ### Related notes
 
 ```swift
 // Retrieval
-/// Notes and files about the same things as `note`, best first: chunk vectors close to the note's own,
-/// ignoring notes it already links to or that link to it, and files it links to. Only from containers the
-/// workplace may read.
+/// Notes and files about the same things as `note`, best first: chunk vectors close to the note's own (the
+/// mean of its chunks), judged by the same settings, leaving out the notes it links to or that link to it in
+/// any space the workplace reads, and the files it links to. Only from containers the workplace may read.
 public func related(to note: NoteRef, from workplace: Workplace, limit: Int) async throws -> [SearchHit]
 ```
 
-- Shown under the note, after the backlinks ("Related"), and later used by Nano bot's Link job.
+- Shown under the note, after the backlinks ("Related"), and later used by Nano bot's Link job. The app asks
+  again when the background pass made vectors (`AppModel.meaningRevision`), not at every save: each would read
+  every vector of the space again.
 - The leak tests ask `related(to:from:limit:)` from every workplace: a sealed space's marker never appears from
   outside, and nothing from outside appears inside it.
 
@@ -1327,9 +1361,9 @@ public enum FileTextLimits {
     public static let maximumTextBytes = 4 * 1024 * 1024    // of text per file, as NoteLimits reads of a note
     public static let maximumScannedPages = 20              // pages without text that are recognized
     public static let maximumPicturePixels = 100_000_000    // larger pictures aren't read
-    public static let decodedSide = 4096                    // pictures and scans are decoded at most this large
-    public static let timeout: Duration = .seconds(120)     // a reading that takes longer is given up
-    public static let maximumAttempts = 2                   // readings started and never finished, then no more
+    public static let decodedSide = 3_000                   // pictures and scans are decoded at most this large
+    public static let timeout: Duration = .seconds(120)     // a reading that takes longer is given up for now
+    public static let maximumAttempts = 3                   // readings started and never finished, then no more
 }
 /// A file's text: one entry per PDF page, one for a picture or a text file.
 public struct ExtractedText: Hashable, Sendable {
@@ -1350,13 +1384,17 @@ public func setTextExtractor(_ extractor: (any TextExtractor)?)
 
 - **`SystemTextExtractor`** sits behind `#if canImport(PDFKit) && canImport(Vision)`. PDFKit is imported by
   class only (`import class PDFKit.PDFDocument`), because the module brings AppKit along. A page's text is
-  `PDFPage.string`; a page without any is drawn with Core Graphics at most `decodedSide` large and recognized
+  `PDFPage.string`; a page without any is drawn with Core Graphics at the size `PageRaster.size` works out (its
+  longer side 3,000 pixels, never past `decodedSide`, nothing for a box that isn't a finite size) and recognized
   with Vision's `RecognizeTextRequest` (accurate, language correction, languages detected), for at most
   `maximumScannedPages` pages. A picture's header is read with ImageIO first: over `maximumPicturePixels` it
   isn't decoded; otherwise it is decoded as a thumbnail at most `decodedSide` large, turned upright, and
   recognized. The work runs on a utility queue, never on the caller's thread.
 - **Files in a container's folder**, attachments included, are rows of `files` (origin "folder"). The
-  walk now goes into each folder's `Attachments` (`FolderListing.attachments`), never into board packages.
+  walk now goes into each folder's `Attachments` (`FolderListing.attachments`), never into board packages. A
+  document package (a folder Finder shows as one document: a Keynote file, an RTFD; `FileInfo.isPackage`, by
+  the system or by its extension) is one file, in folders and in attachments. A folder that can't be listed
+  (no permission) is skipped, and what the index knew of it stays, while the rest of the space is indexed.
 - **Event files** are rows of their home space's `files` (origin "event"): their path is relative to the
   calendar folder, their folder is the home's folder, and they keep their occurrence. So the home space's
   seal applies to them, through `Reach`, like to anything else in it.
@@ -1373,25 +1411,36 @@ public func setTextExtractor(_ extractor: (any TextExtractor)?)
   /// home, with a home that can't be used, or that no event claims, are left out: indexed nowhere.
   public func indexedHomes(of folders: [Occurrence.ID: URL], in document: CalendarDocument,
                            calendarFolder: URL) -> [EventFolderHome]
+  /// The space each event's files may be found in now, by event: Retrieval asks for it at every query.
+  public func eventHomeSpaces(in document: CalendarDocument) -> [UUID: SpaceID]
   // Indexer
   /// Which event folders are indexed, and where. Folders that left a space are removed from it before any
-  /// other is added, and each space's event files are listed again (also at every refresh).
-  public func setEventFolders(_ folders: [EventFolderHome]) async
+  /// other is added, and each space's event files are listed again (also at every refresh); without
+  /// `relisting`, a space whose folders are the same as before isn't listed again.
+  public func setEventFolders(_ folders: [EventFolderHome], relisting: Bool = true) async
+  // Retrieval
+  public init(indexDirectory: URL, spaces: @escaping @Sendable () async -> [Space],
+              eventHomes: @escaping @Sendable () async -> [UUID: SpaceID]? = { nil })
   ```
 
-  The app calls `EventFolders.markedFolders()`, then `indexedHomes`, then `setEventFolders`, whenever the
-  calendar, a subject's home or an event folder changes. Until it has, a refresh leaves event files as they
-  are.
+  The app calls `EventFolders.markedFolders()` (or `knownFolders()`, from the kept day-folder scans, after an
+  edit that moved no file), then `indexedHomes`, then `setEventFolders`, whenever the calendar, a subject's home
+  or an event folder changes. Until it has, a refresh leaves event files as they are. **At every query**,
+  `Retrieval` keeps an event file only in the space that is its event's home at that moment (`eventHomes`, which
+  the app answers from the open calendar): a file whose home moved into a sealed space is found nowhere outside
+  it at once, before the index has moved it, and without a calendar no event file is found anywhere.
 - **Reading, a file at a time** (`Indexer.readFiles(_:)`, `readAllFiles()`), after the walk and before the
   vectors, the oldest row first. A file's reading is counted in the database before it starts: a file whose
-  reading was started `maximumAttempts` times and never finished (a crash, a quit) is not tried again until it
-  changes, so a hostile PDF can't crash Elenath at every launch. A reading that takes longer than
-  `FileTextLimits.timeout` (two minutes) is given up and the file marked unreadable; the wait ends at once
-  when the pass is cancelled (`withDeadline`), and a framework call that doesn't notice finishes unwaited
-  for. The file must have the size and date its row has, before and after its reading, and its row must not
-  have changed meanwhile, else what was read is thrown away and the next refresh has it read again. Plain
-  text is read without an extractor; PDFs and pictures wait for one. Pauses like every pass, and other passes
-  run between files.
+  reading was started `maximumAttempts` times and never finished (a crash, or the time running out) is not
+  tried again until it changes, so a hostile PDF can't crash Elenath at every launch. A reading that takes
+  longer than `FileTextLimits.timeout` (two minutes) is given up for now and tried again in a later pass; one
+  stopped by cancellation (a quit) gives its attempt back. The wait ends at once when the pass is cancelled
+  (`withDeadline`), and a framework call that doesn't notice finishes unwaited for. A file whose contents are in
+  iCloud only (`FileInfo.isEvicted`, the "dataless" flag) waits, without an attempt, until it is downloaded:
+  reading it would download it, and fail offline. The file must have the size and date its row has, before and
+  after its reading, and its row must not have changed meanwhile, else what was read is thrown away and the next
+  refresh has it read again. Plain text is read without an extractor; PDFs and pictures wait for one. Pauses
+  like every pass, and other passes run between files.
 - **Incremental:** a file's text is read again only when its size or date changed; a file that left keeps
   nothing behind.
 
@@ -1420,19 +1469,29 @@ chunks(..., note, file, page, ...)   -- a chunk is a note's or a file's
 
 ### In the app (`AppModel+Meaning`)
 
-- **Started with the library:** the indexer gets `SystemTextExtractor` and a `ContextualEmbedder`, retrieval the
-  same embedder. After the first refresh, and after every save, refresh and rebuild, one background pass reads
-  the files that wait (`readAllFiles`) and makes the missing vectors (`embedAll`); asked again while it runs,
-  it runs once more afterwards. A pass that read or made something bumps `contentRevision`, so lists ask again.
+- **Started with the library:** the indexer gets `SystemTextExtractor` and `MeaningEmbedders.inUse()` (the
+  contextual embedder), retrieval the same embedder. After the first refresh, and after every save, refresh and
+  rebuild, one background pass, at utility priority, reads the files that wait (`readAllFiles`) and makes the
+  missing vectors (`embedAll`); asked again while it runs, it runs once more afterwards. A pass that read files
+  bumps `contentRevision` (lists ask again); one that read files or made vectors bumps `meaningRevision`
+  (Related asks again). While passages wait for a model macOS hasn't delivered yet, it looks again after 30
+  seconds, then twice as long each time, at most every ten minutes.
 - **Event files:** `CalendarModel.eventFilesMayHaveChanged` is called when the events or the homes are set
   (any path: open, reload, edit, undo) and when `FilesController` sees an event folder change. The app then
   works out `CalendarReach.indexedHomes` from `EventFolders.markedFolders()` and calls `setEventFolders` at once,
   one at a time and once more if asked meanwhile, never after a pause: a file whose event moved into a sealed
   space leaves the open one first.
-- **Search** runs `search` and shows it, then `searchByMeaning` and shows that if it differs. **Related**
-  (`related(to:from:limit:)` from the note's own container's workplace) loads with the backlinks.
-- **Diagnostics** runs `RetrievalBenchmark` with the real embedder and extractor on a copy of the demo library
-  in a temporary folder, and reports the models by script and the file counts; the crash check runs it too.
+- **Search** runs `search` and shows it, then `searchByMeaning` with those keyword hits and shows that if it
+  differs. **Related** (`related(to:from:limit:)` from the note's own container's workplace) loads after the
+  backlinks, and again on `meaningRevision`.
+- **Link completion** (`LinkCompletionList`, in the core) sorts the titles once per link context, off the main
+  thread; each keystroke after "[[" is one pass that stops when it has enough. The link context itself is built
+  again only when notes are added, moved or removed (`SpaceIndex.pathsVersion`), not at every write.
+- **Quitting** waits for edits to reach the disk, never for the index.
+- **Diagnostics** runs `RetrievalBenchmark` with both system embedders and the real extractor on a copy of the
+  demo library in a temporary folder, and reports the models by script and the file counts; errors are named by
+  type, case and code only (`ErrorSummary`), never by a message that could hold a path. The crash check runs it
+  too, and reports the app's memory footprint after reading files and making vectors (failing over 400 MB).
 
 ## Later phases
 

@@ -65,7 +65,7 @@ struct FilesSettingsView: View {
                 }
                 HStack {
                     Text(
-                        "The index is rebuilt from your notes whenever it is missing. It never holds anything that isn't in the folder. Elenath reads PDFs and pictures on this Mac to find the text in them. Nothing leaves your Mac."
+                        "The index is rebuilt from your notes whenever it is missing. It never holds anything that isn't in the folder. Elenath reads PDFs and pictures on this Mac to find the text in them. Nothing leaves your Mac: when a language's model isn't here yet, macOS downloads it from Apple, and the request names only the script."
                     )
                     .font(Typography.footnote)
                     .foregroundStyle(Color.textTertiary)
@@ -252,13 +252,20 @@ struct FilesSettingsView: View {
         if backlog.passagesWaiting > 0 {
             return Text("Finding meaning · ^[\(backlog.passagesWaiting) passage](inflect: true) waiting")
         }
+        if backlog.passagesWithoutModel > 0 {
+            return Text(
+                "Waiting for macOS to download a language model · ^[\(backlog.passagesWithoutModel) passage](inflect: true)"
+            )
+        }
         return Text("Up to date")
     }
 
     /// Whether this Mac has an embedding model, and for which scripts.
     private var meaningState: Text {
         guard let scripts = model.meaningScripts else { return Text("Checking…") }
-        guard !scripts.isEmpty else { return Text("Not on this Mac yet: search finds words only") }
+        guard !scripts.isEmpty else {
+            return Text("Not on this Mac yet: macOS downloads it; until then search finds words only")
+        }
         let names = scripts.map { Locale.current.localizedString(forScriptCode: $0) ?? $0 }
         return Text("Ready for \(names.formatted(.list(type: .and)))")
     }

@@ -410,15 +410,17 @@ Sealing or unsealing takes effect at once and can be undone.
   The index: its state ("Up to date · 1,204 notes") and Rebuild Index. Diagnostics: Run Diagnostics, then the
   report in a monospaced box with Copy Report.
   - From 0.3 the index's state names what it is doing, one line, 12.5 pt `TextSecondary`: "Up to date",
-    "Updating…", "Reading files · 12 files waiting", "Finding meaning · 340 passages waiting", "Paused" or "Paused in
-    Low Power Mode". Beside Rebuild Index, **Pause Indexing** / **Resume Indexing**. Keyword search always
+    "Updating…", "Reading files · 12 files waiting", "Finding meaning · 340 passages waiting", "Waiting for
+    macOS to download a language model · 40 passages", "Paused" or "Paused in Low Power Mode". Beside Rebuild Index, **Pause Indexing** / **Resume Indexing**. Keyword search always
     works from what is indexed; pausing only holds back reading files and finding meaning.
-  - **Search by meaning**: "Ready" with the scripts it reads ("Latin"), or "Not on this Mac yet: search finds
-    words only" when no model is there. A footnote: "Elenath reads PDFs and pictures on this Mac to find the
-    text in them. Nothing leaves your Mac."
-  - The diagnostics report adds the embedding models by script with their revisions, how many files were
-    read, are waiting or couldn't be read, and the retrieval benchmark: the demo library's questions asked
-    on this Mac's model, "9 of 10 found in the top 5".
+  - **Search by meaning**: "Ready" with the scripts it reads ("Latin"), or "Not on this Mac yet: macOS
+    downloads it; until then search finds words only" when no model is there. A footnote: "Elenath reads PDFs
+    and pictures on this Mac to find the text in them. Nothing leaves your Mac: when a language's model isn't
+    here yet, macOS downloads it from Apple, and the request names only the script."
+  - The diagnostics report adds, for each system embedder (the one in use first), its models by script with
+    their revisions and the retrieval benchmark: the demo library's questions asked on this Mac's model ("5 of
+    12 in the top 5") and what meaning alone adds for unrelated questions; and how many files were read, are
+    waiting or couldn't be read. Errors are named by kind and code, never by a message that could hold a path.
 
 - **Calendar** (`calendar`, from 0.2): **Default alert**, **First day of the week**, **Notifications**
   (status and the button that fits), **Show in menu bar**, and **Bring In Ithil Calendar…** (screen 13).

@@ -7,12 +7,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+Search by meaning, and the text inside PDFs and pictures. Before this release, three independent reviewers
+checked everything again (security and sealing, every feature against the plan, performance, accessibility).
+Of their 39 findings, 37 are fixed, nearly all with a test that fails without the fix; two are planned for a
+later version (reading PDFs and pictures in a process of their own, and keeping meaning's vectors in one block
+of memory).
+
 ### Added
 
 - **Search by meaning**: search finds notes about what you asked, also without its words ("why does a
-  skater spin faster" finds the lecture on angular momentum). Results by words show at once; those by
-  meaning join them a moment later. It uses the language model built into macOS, on this Mac. Where macOS
-  has no model for a language yet, search finds words, as before.
+  skater spin faster" can find the lecture on angular momentum). Results by words show at once and always come
+  first; those found by meaning alone join them a moment later, and open at the passage that matched. It uses
+  the language model built into macOS, on this Mac. It finds a share of what is phrased differently, not
+  everything: on the questions Elenath measures itself with, the right note is among the first five for 5 of
+  12. Where macOS has no model for a language yet, macOS downloads it, and until then search finds words.
 - **The text inside files**: PDFs (page by page, and scanned pages too), pictures (photos of a whiteboard,
   screenshots) and text files are read on your Mac, and search finds them by what they say. A PDF's result
   says which page matched.
@@ -21,18 +31,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Event files are searched** in the space their subject's home is in, so a sealed space's event files are
   found only inside it. Events without a home keep their files out of search; give their subject a home.
 - **Related**, under a note: up to five notes and files about the same things, from what the note's space
-  may read.
-- **Settings › Files** says what the index is doing (reading files, finding meaning) and whether search by
-  meaning is ready on this Mac, with Pause Indexing. Low Power Mode pauses it too. Search by words never
-  waits: notes are indexed as you save them.
+  may read, leaving out the notes it already links to.
+- **Settings › Files** says what the index is doing (reading files, finding meaning, waiting for macOS to
+  download a language model) and whether search by meaning is ready on this Mac, with Pause Indexing. Low
+  Power Mode pauses it too. Search by words never waits: notes are indexed as you save them.
 - **The diagnostics report** names the language models for meaning, counts the files read and those that
-  couldn't be, and measures how well search by meaning works on this Mac (questions about the demo library,
-  asked on a copy of it).
+  couldn't be, and measures how well search by meaning works on this Mac with both of the system's models
+  (questions about the demo library, asked on a copy of it).
 
 ### Changed
 
 - **The index is rebuilt once** when 0.3 first opens your library, to read your files' text. Search by words
-  works from the first moment; reading files and finding meaning carry on in the background.
+  works from the first moment; reading files and finding meaning carry on in the background, below what you
+  are doing.
+- **Search results** show each note's kind (note, idea, goal) and the selected result in the app's own soft
+  amber, which keeps its text readable; VoiceOver names the kind and what opening a result does.
+- **A document package** (a Keynote file, an RTFD) is one file, also inside a folder or Attachments.
+
+### Fixed
+
+- **Search stays fast over big notes and files.** Typing two letters over a 1 MB note, or a few-MB text file,
+  took seconds per keystroke; now it takes the same time as over small ones.
+- **Indexing a line with thousands of links** took minutes; now it takes moments.
+- **Typing after "[["** no longer stutters in a big library.
+- **Saving a long note** makes new meaning only for the passages that changed, and never waits for it.
+- **Quitting** waits only for your words to reach the disk, never for the index.
+- **An event file whose subject's home moves into a sealed space** is found nowhere outside it from that
+  moment, not only once the index has caught up.
+- **A file that takes too long to read** is tried again later, up to three times, instead of being given up
+  for good; quitting while a file is read doesn't count against it; a file whose contents are in iCloud only
+  waits until it is downloaded.
+- **A folder Elenath can't read** no longer stops the rest of its space from being indexed.
+- **A heading as long as a pasted page** no longer makes oversized passages.
+- **VoiceOver** reaches a note's title and "Linked from", and names the colors and symbols in the space sheet;
+  code block fences meet contrast guidelines in both looks.
+- **The diagnostics report** names an error by its kind and code only, never by a message that could hold the
+  name of a folder.
 
 ## [0.2.0] - 2026-11-21
 
@@ -187,7 +221,8 @@ The foundation. This version is only the window: there are no notes yet.
   version 0.1 (docs/ARCHITECTURE.md).
 - A `-demo` launch argument with throwaway settings, for screenshots.
 
-[Unreleased]: https://github.com/Visaug36/Elenath/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Visaug36/Elenath/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Visaug36/Elenath/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Visaug36/Elenath/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Visaug36/Elenath/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Visaug36/Elenath/releases/tag/v0.1.0

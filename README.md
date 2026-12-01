@@ -68,9 +68,10 @@ inside PDFs and pictures: everything below under "What it does" works. Nano bot,
 - **Today**: what's up next, what waits in the Inbox, open tasks and the notes you edited lately. The menu bar
   shows today and the next event, with Open Files and Quick Capture.
 - **Search** across titles, text, tags, attachments and event files as you type, with filters for space,
-  folder, tag and kind. It finds what you mean, too: "why does a skater spin faster" finds the lecture on
-  angular momentum, with the language model built into macOS, on your Mac. <kbd>⌘</kbd><kbd>O</kbd> jumps to a
-  note by its title.
+  folder, tag and kind. It looks for what you mean, too, with the language model built into macOS, on your Mac:
+  "why does a skater spin faster" can find the lecture on angular momentum. That model is small, so it finds a
+  share of what is phrased differently, below what matches your words. <kbd>⌘</kbd><kbd>O</kbd> jumps to a note
+  by its title.
 - **The text inside files**: PDFs (page by page, scans too), pictures such as a photo of the whiteboard, and
   text files are read on your Mac, so search finds them by what they say, and a PDF's result names its page.
 - **Related**, under each note: the notes and files about the same things, also those it doesn't link to.
@@ -211,8 +212,10 @@ assistant: you file the Inbox by hand.
 - **Everything stays in your folder**, plus a search index and safety copies in Elenath's own container in
   `~/Library/Containers/io.github.visaug36.Elenath/`.
 - **Reading files and finding meaning happen on your Mac**, with the frameworks built into macOS (PDFKit,
-  Vision and Natural Language). Nothing is uploaded; macOS may download its own language models, as it does
-  for every app.
+  Vision and Natural Language). Nothing is uploaded. The first time your notes hold text in a script that
+  has no meaning model on the Mac yet (Cyrillic, say), Elenath asks macOS for that script's model, and macOS
+  downloads it from Apple, as it does dictionaries; the request names the script, never anything you wrote.
+  Until it arrives, that text is found by its words, and Settings › Files shows what is waiting.
 - **Sealed spaces stay sealed.** Elenath checks it with tests that plant a word in a sealed space and make sure
   it never shows up in another space's search, search by meaning, related notes, links, tags, tasks or Today, not
   even from the text of its files. The calendar shows a sealed
@@ -259,6 +262,12 @@ No. Settings › Calendar › Bring In Ithil Calendar… copies your events, sub
 and leaves your Ithil folder as it is; running it again brings in nothing twice. Then stop Ithil's own alerts
 so they don't arrive twice: System Settings › Notifications › Ithil, turn off Allow Notifications, quit Ithil
 and turn off its Open at Login.
+
+**Search by meaning missed a note I expected.**
+Search by meaning uses the small models built into macOS, so it finds a share of what is phrased differently,
+not everything: on the questions Elenath measures itself with (phrased away from the words of the notes they
+should find, among 300 notes), it puts the right note in the first five for 5 of 12. Search by words always
+works and always comes first. Settings › Files › Run Diagnostics measures it on your Mac.
 
 **Does Elenath sync between Macs?**
 Not by itself. It's a folder of plain files, so a folder sync you already trust works. Use it on one Mac at a

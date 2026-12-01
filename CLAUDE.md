@@ -199,6 +199,48 @@ A Windows or phone version, sync between devices, a different local model (if Ap
 Keep this section current. Newest first.
 
 ### Decisions
+- **The review for 0.3.0 (2026-12-01)**, wider than section R as the user asked: three independent reviewers
+  (A: security, sealing and untrusted input; B: every feature against this brief; C: performance against the
+  quality bar, accessibility and localization). The usage limit stopped C once; it was resumed. Of 39
+  findings, 37 are fixed, each with a test that fails without the fix (checked by undoing each fix in a
+  scratch copy) or, in the app layer, a crash-check step; two are open items. The rules that came out of it:
+  - **Search by meaning, measured.** The first defaults let everything through: contextual embeddings make
+    every text look close (on the runner, every unrelated note passed a plain 0.35). A `RetrievalBenchmark`
+    with 240 filler notes, 12 questions (2 asked inside the sealed space) and 5 questions about things no note
+    touches, swept on the runner for both system embedders, chose `Retrieval.defaultSettings`: the contextual
+    embedder, vectors **centered** on the mean of 20 bland background sentences (public text, so no space's
+    content tilts another's results), **standing out** by 2 standard deviations, **at least 0.35**: 5 of 12
+    found (1 before), about one stray result per unrelated question. The sentence embedder
+    (`NLEmbedding.sentenceEmbedding`) did worse at every setting. The crash check fails if the default finds
+    fewer than 3 or strays past 15, and prints the neighbours. Apple's models are small: the README says
+    plainly that meaning finds a share of what is phrased differently.
+  - **A result found by meaning alone** comes after every result found by words (half weight in the fusion),
+    has no marks, carries its passage's range and opens there; filters apply before the limit; Related leaves
+    out notes linked across every space the workplace reads.
+  - **Bounded work for any size of note:** keyword snippets come from the first 32 K characters
+    (`KeywordSnippet`), never from SQLite's `snippet()` (quadratic per row: a 1 MB note made two letters take
+    seconds); a link's "Linked from" line is cut around it; headings in a chunk's path are capped (200 and 300
+    characters); `[[` completion sorts once, off the main thread (`LinkCompletionList`).
+  - **Saves cost only what changed:** a chunk with the same headings and text keeps its vector; the model
+    reads outside the container's turn and a vector is stored only on a chunk still waiting with that text;
+    the link context is rebuilt only when paths change (`SpaceIndex.pathsVersion`); waiting chunks have a
+    partial index; Related refreshes on `meaningRevision`, not at every save; quitting waits for the disk only.
+  - **The seal at query time:** `Retrieval` keeps an event file only in the space that is its event's home at
+    the moment of the query (`eventHomes`, from the open calendar; none without one), so a home moved into a
+    seal hides the file at once. Keyword hits handed to `searchByMeaning` from another workplace are dropped.
+  - **Reading files:** a timeout counts as an attempt and is retried in a later pass (3 at most); a reading
+    stopped by a quit gives its attempt back; a file in iCloud only waits, without an attempt; a document
+    package is one file; a folder that can't be listed is skipped and what was known of it kept; a scanned
+    page's size comes from a pure, tested function that refuses non-finite boxes. The deadline stays on the
+    continuous clock: on the macOS 27 runner a suspending-clock sleep overslept by seconds.
+  - **check-rules** reads queries in extensions too, and its log rule covers passages, snippets, questions,
+    headings and folders; `scripts/check-rules-test.sh` plants a violation of each kind and CI runs it. The
+    diagnostics name errors by type, case and code only (`ErrorSummary`).
+  - **Accessibility:** search results draw their own `AccentSoft` selection (the system's put the text on
+    amber, 1.5:1); the editor's header and footer are in the accessibility tree; text on `ControlFill` is
+    `TextSecondary` or stronger; the space sheet's colors and symbols have localized names.
+  - **The test embedder** gives every meaningful word its own slot: hashing put unrelated words into one slot
+    by chance, and the benchmark's tests failed on collisions.
 - **Phase 5 as built: meaning and the text of files (2026-11-27).** The rules that came out of it:
   - **Index schema 5.** Notes are chunked by Markdown structure (about 1,000 characters, at most 1,600), files
     by page; chunks carry their vector (Float32, normalized) and the stamp of the model that made it. Files are
@@ -208,24 +250,24 @@ Keep this section current. Newest first.
     folders (before, attachments weren't indexed at all, not even by name).
   - **Reading files**: PDFs with PDFKit, imported by class only (the module brings AppKit along), and pages
     without text with Vision; pictures with Vision after an ImageIO header check (100 megapixels at most,
-    decoded at most 4,096 pixels); plain text by the indexer itself. A reading is counted before it starts, so
-    a file that crashes or hangs twice isn't tried again until it changes; a reading has a two-minute deadline
-    that cancelling the pass cuts short; what was read of a file that changed meanwhile is thrown away. When
+    decoded at most 3,000 pixels since the review); plain text by the indexer itself. A reading is counted before
+    it starts, so a file that crashes three times isn't tried again until it changes; a reading has a two-minute
+    deadline that cancelling the pass cuts short; what was read of a file that changed meanwhile is thrown away. When
     Vision fails, simpler settings are tried (on the macOS 27 runner the first request failed with an unknown
     error; on macOS 26 it works).
   - **Event files** are indexed into their subject's home space only (`CalendarReach.indexedHomes`), removed
     from every other space before anything is added, and indexed nowhere without a usable home, so a sealed
     space's event files are found only inside it. The app works the homes out at once, never after a pause,
     whenever the events, a home or an event folder change.
-  - **Search** shows results by words at once and fuses those by meaning in (reciprocal rank fusion, k = 60);
-    a similarity under 0.35 is not shown. **Related** comes from the note's own space's workplace and leaves
-    out what the note links to or embeds. `related` returns `SearchHit`s, notes and files.
+  - **Search** shows results by words at once and fuses those by meaning in (reciprocal rank fusion, k = 60;
+    the settings are in "The review for 0.3.0"). **Related** comes from the note's own space's workplace and
+    leaves out what the note links to or embeds. `related` returns `SearchHit`s, notes and files.
   - **Pausing changed:** `Indexer.pause()` now holds back only reading files and making vectors, never the
     indexing of notes (phase 2's pause also held back refreshes; the app never used it). Low Power Mode and
     Settings › Files pause; search by words never falls behind.
-  - **Measured:** `RetrievalBenchmark` asks ten demo questions phrased away from the notes' words, on a copy of
+  - **Measured:** `RetrievalBenchmark` asks demo questions phrased away from the notes' words, on a copy of
     the demo library, and reports how many find their note or file in the top five; the diagnostics report and
-    the crash check run it with the real embedder.
+    the crash check run it with the real embedders.
   - **Timing tests** measure the thread's CPU time: on the macOS 26 runner the Vision tests running at the same
     moment slowed a wall-clock measurement past its bound.
 - **Check everything after phase 5 (user, 2026-11-25):** "once you finish this phase check for everythinggg,
@@ -393,8 +435,17 @@ Keep this section current. Newest first.
 - Whether the embedder and the model cover the other languages, once they are known.
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the embedding assets arrive without a network entitlement? Do the folder bookmarks survive an update to a new ad-hoc-signed build? Version 0.1.0's diagnostics report (Settings › Files › Run Diagnostics) answers the first two; ask the user for it at the stop point.
 - Not covered yet: a space folder renamed in Finder breaks links written as `[[Space/Title]]` in other spaces (renaming the space in Elenath rewrites them). The banner only offers notes that moved inside one space.
+- From the review for 0.3.0, planned for later: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch); keeping each index's vectors in one block of memory and scoring them with one matrix product, and refreshing the vector cache by note instead of reloading a space's vectors when they change (review C, 9 and 5).
+- On the macOS 27 runner, Vision recognizes no text on a scanned page drawn from a PDF (pictures work); on macOS 26 it does. Check again when the user moves to macOS 27.
+- Search by meaning is limited by Apple's small models: on the benchmark it finds 5 of 12 questions' notes. The user's diagnostics report measures both embedders on their Mac; tune `Retrieval.defaultSettings` from it if it differs. A stronger model would mean the route in "Not now" (an MLX-backed model), which needs the user's OK.
 
 ### Status
+- 2026-12-01: **Phase 5 built and reviewed; 0.3.0 dated.** The app layer is done (fused search opening at the
+  passage, Related, the index's state and pause, diagnostics for both embedders) and the review for 0.3.0 is
+  through (see its decision). 652 core tests pass locally, with the String Catalog, lint and the rules and
+  their self-test. Next: CI green on macOS 26 (the macOS 27 job may fail on the scanned page), the PR, merge,
+  the Release workflow publishing 0.3.0, then tell the user what to try (docs/RELEASE_CHECKLIST.md, 5a) and
+  ask for the diagnostics report, which measures meaning on their Mac.
 - 2026-11-27: **Phase 5: the text of files is in (task 35).** PDFs by page (PDFKit, and Vision for pages
   without text), pictures (Vision), and plain text files are read a file at a time into index schema 5, with
   their pages in their own full-text tables and their chunks beside the notes'. Attachments are indexed now

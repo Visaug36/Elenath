@@ -67,7 +67,7 @@ enum Diagnostics {
             let answer = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
             lines.append("  Test answer: \"\(answer.prefix(40))\" in \(format(clock.now - start))")
         } catch {
-            lines.append("  Test answer: failed after \(format(clock.now - start)): \(String(describing: error))")
+            lines.append("  Test answer: failed after \(format(clock.now - start)): \(describe(error))")
         }
         return lines
     }
@@ -102,7 +102,7 @@ enum Diagnostics {
                 @unknown default: lines.append("  Requesting assets: \(result.rawValue)")
                 }
             } catch {
-                lines.append("  Requesting assets failed: \(String(describing: error))")
+                lines.append("  Requesting assets failed: \(describe(error))")
             }
         }
         let clock = ContinuousClock()
@@ -114,36 +114,47 @@ enum Diagnostics {
             lines.append("  Test sentence: \(result.sequenceLength) tokens embedded in \(format(clock.now - start))")
             embedding.unload()
         } catch {
-            lines.append("  Test sentence failed: \(String(describing: error))")
+            lines.append("  Test sentence failed: \(describe(error))")
         }
         return lines
     }
 
     // MARK: - Meaning and files' text
 
-    /// The models search by meaning uses here, what reading files still has to do, and the retrieval benchmark:
-    /// the demo library's questions asked on this Mac's model, in a copy made in a temporary folder for it.
-    /// Names no note or file of the library.
+    /// The models search by meaning can use here, what reading files still has to do, and the retrieval
+    /// benchmark for each embedder: the demo library's questions asked on this Mac's models, in a copy made in a
+    /// temporary folder for it. Which embedder finds more is what chooses between them. Names no note or file of
+    /// the library, and no path.
     @MainActor
     private static func meaningReport(model: AppModel) async -> [String] {
         var lines = ["Search by meaning and the text of files"]
-        let embedder = ContextualEmbedder()
-        let models = await embedder.models().sorted { $0.script < $1.script }
-        if models.isEmpty {
-            lines.append("  Embedding models: none on this Mac yet")
-        }
-        for embedding in models {
-            lines.append("  \(embedding.script): \(embedding.stamp.key), \(embedding.dimension) dimensions")
-        }
         if let services = model.services {
             let backlog = await services.indexer.backlog()
             lines.append(
                 "  Files: \(backlog.filesRead) read, \(backlog.filesWaiting) waiting, \(backlog.filesUnreadable) unreadable"
             )
-            lines.append("  Passages waiting for meaning: \(backlog.passagesWaiting)")
+            lines.append(
+                "  Passages waiting for meaning: \(backlog.passagesWaiting), for a model not on this Mac yet: \(backlog.passagesWithoutModel)"
+            )
             lines.append("  Indexing paused: \(model.isIndexingPaused ? "yes" : "no")")
         }
-        guard !models.isEmpty else { return lines }
+        for candidate in MeaningEmbedders.candidates() {
+            lines.append("  Embedder \(candidate.name)\(candidate.isInUse ? " (in use)" : ""):")
+            let models = await candidate.embedder.models().sorted { $0.script < $1.script }
+            if models.isEmpty {
+                lines.append("    Models: none on this Mac yet")
+                continue
+            }
+            for embedding in models {
+                lines.append("    \(embedding.script): \(embedding.stamp.key), \(embedding.dimension) dimensions")
+            }
+            lines += await benchmark(candidate.embedder)
+        }
+        return lines
+    }
+
+    /// The retrieval benchmark's lines for one embedder.
+    private static func benchmark(_ embedder: any Embedder) async -> [String] {
         let folder = FileManager.default.temporaryDirectory.appending(
             component: "Elenath-benchmark-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -152,33 +163,21 @@ enum Diagnostics {
         do {
             let score = try await RetrievalBenchmark.run(
                 embedder: embedder, extractor: SystemTextExtractor(), in: folder)
-            lines.append(
-                "  Retrieval benchmark: \(score.found) of \(score.asked) in the top \(RetrievalBenchmark.topCount), in \(format(clock.now - start))"
-            )
-            lines.append(
-                "  Found by meaning alone: \(score.shown) for the questions, \(score.noise) for unrelated ones (should be few)"
-            )
+            var lines = [
+                "    Retrieval benchmark: \(score.found) of \(score.asked) in the top \(RetrievalBenchmark.topCount), in \(format(clock.now - start))",
+                "    Found by meaning alone: \(score.shown) for the questions; for unrelated ones \(score.noise) from everywhere and \(score.smallNoise) from small spaces (should be none)",
+            ]
             for question in score.missed {
-                lines.append("    Missed: \(question)")
+                lines.append("      Missed: \(question)")
             }
+            return lines
         } catch {
-            lines.append("  Retrieval benchmark failed: \(String(describing: error))")
+            return ["    Retrieval benchmark failed: \(describe(error))"]
         }
-        return lines
     }
 
-    // MARK: - Helpers
-
-    /// The state without the folder's path, which would name the Mac's user.
-    private static func stateName(_ state: LibraryState) -> String {
-        switch state {
-        case .needsFolder: "no folder chosen"
-        case .loading: "opening"
-        case .ready: "open"
-        case .folderMissing: "the folder is missing"
-        case .noLibrary: "the folder holds no library"
-        case .unreadable: "the library's settings couldn't be read"
-        }
+    private static func describe(_ error: any Error) -> String {
+        ErrorSummary.describe(error)
     }
 
     private static func format(_ duration: Duration) -> String {

@@ -1,6 +1,7 @@
-import ElenathCore
 import Foundation
 import Testing
+
+@testable import ElenathCore
 
 @Suite("The retrieval benchmark")
 struct RetrievalBenchmarkTests {
@@ -13,34 +14,60 @@ struct RetrievalBenchmarkTests {
             now: Date(timeIntervalSince1970: 1_794_321_000))
         #expect(score.asked == RetrievalBenchmark.questions.count)
         #expect(score.found + score.missed.count == score.asked)
-        // Words in common are enough for the hashing embedder on some of them; the real one is measured on a Mac.
-        #expect(score.found > 0)
+        #expect(Set(score.missed).isSubset(of: RetrievalBenchmark.questions.map(\.text)))
+        // The questions avoid the words of what they should find, so the hashing embedder finds few or none; the
+        // real embedders are measured by the crash check on a Mac, and on the user's Mac by the diagnostics.
 
-        // Each expected title names a note or file the demo has, in a space that mixes.
+        // Each expected title names a note or file the demo has: in the sealed space for the questions asked
+        // there, in a space that mixes for the others.
         let root = folder.child("Benchmark/Library")
-        var names: Set<String> = []
+        var mixed: Set<String> = []
+        var sealed: Set<String> = []
         let enumerator = FileManager.default.enumerator(atPath: root.path)
         while let path = enumerator?.nextObject() as? String {
-            guard !path.hasPrefix("Red Cross"), !path.hasPrefix("Inbox"), !path.hasPrefix("Calendar") else { continue }
+            guard !path.hasPrefix("Inbox"), !path.hasPrefix("Calendar") else { continue }
             let name = (path as NSString).lastPathComponent
-            names.insert(name.hasSuffix(".md") ? String(name.dropLast(3)) : name)
+            let title = name.hasSuffix(".md") ? String(name.dropLast(3)) : name
+            if path.hasPrefix("Red Cross") {
+                sealed.insert(title)
+            } else {
+                mixed.insert(title)
+            }
         }
         for question in RetrievalBenchmark.questions {
-            #expect(names.contains(question.expected), "\(question.expected)")
+            #expect((question.insideSealed ? sealed : mixed).contains(question.expected), "\(question.expected)")
         }
+        #expect(RetrievalBenchmark.questions.contains { $0.insideSealed })
     }
 
-    @Test("A sweep scores each cut on one indexed copy, and a cut of zero lets more through")
+    @Test("A sweep scores each rule on one indexed copy; the minimum alone lets noise through, the default doesn't")
     func sweep() async throws {
         let folder = try TempFolder()
         defer { folder.remove() }
+        let rules: [Retrieval.Relevance] = [.anyAboveMinimum, Retrieval.defaultRelevance]
         let scores = try await RetrievalBenchmark.sweep(
-            standOuts: [0, 1.5], embedder: HashingEmbedder(bias: 1.5), extractor: nil, in: folder.child("Sweep"),
+            relevances: rules, embedder: HashingEmbedder(bias: 1.5), extractor: nil, in: folder.child("Sweep"),
             now: Date(timeIntervalSince1970: 1_794_321_000))
-        #expect(scores.map(\.standOut) == [0, 1.5])
+        #expect(scores.map(\.relevance) == rules)
         let (open, cut) = (scores[0].score, scores[1].score)
-        #expect(open.noise > cut.noise)
-        #expect(open.shown > cut.shown)
+        #expect(open.noise > 0)
+        #expect(open.smallNoise > 0)
+        #expect(cut.noise == 0)
+        #expect(cut.smallNoise == 0)
+    }
+
+    @Test("The filler notes are many, made the same way every time, and about none of the questions")
+    func fillers() {
+        let fillers = RetrievalBenchmark.fillerNotes()
+        #expect(fillers.count == RetrievalBenchmark.fillerCount)
+        #expect(Set(fillers.map(\.title)).count == fillers.count)
+        #expect(RetrievalBenchmark.fillerNotes().map(\.text) == fillers.map(\.text))
+        let words = ["bread", "soup", "tyre", "puppy", "lisbon", "spin", "inertia", "matrix", "star"]
+        let unrelated = Set(RetrievalBenchmark.unrelatedQuestions.flatMap(HashingEmbedder.words(in:)))
+        for (_, text) in fillers {
+            #expect(!words.contains { text.lowercased().contains($0) }, "\(text)")
+            #expect(Set(HashingEmbedder.words(in: text)).isDisjoint(with: unrelated), "\(text)")
+        }
     }
 
     @Test("A model that arrives after the first pass is used by the next one; until then its passages wait for it")

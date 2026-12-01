@@ -121,6 +121,23 @@ with the reason it stays. Cover at least:
       yet; one without events, or homed in an open space, is deleted and its events stay. "red cross: debrief
       sat 9pm" in Quick Capture shows the Red Cross subject, and ⌥↩ makes the event there.
 
+## 5a. Meaning and the text of files (from 0.3)
+
+- [ ] Settings › Files › Run Diagnostics: "Search by meaning and the text of files" names a model for Latin
+      (and for the other scripts you write in), the benchmark finds most questions ("9 of 10 in the top 5" is
+      good), and meaning alone adds little for unrelated questions. Copy the report and send it.
+- [ ] Search for a word that is only inside a PDF you have (a lecture's slides): the PDF is found, with the
+      page. Search for a word on a photo of a whiteboard or a screenshot: the picture is found.
+- [ ] Search with words that aren't in a note but mean what it says ("why does a skater spin faster"): the
+      note comes up, a moment after the results by words, and unrelated notes don't flood the list.
+- [ ] Under a note, Related shows notes and files about the same things, not ones it already links to.
+- [ ] A file you drop on an event of a subject homed in Uni is found by its text when searching from Uni;
+      one dropped on a Red Cross shift is found only inside Red Cross.
+- [ ] Settings › Files shows what the index is doing while it reads your files and finds meaning; Pause
+      Indexing holds that back while search by words keeps finding what you type; Resume lets it go on. In Low
+      Power Mode it says it is paused.
+- [ ] With a large library, typing in search stays smooth and results come quickly.
+
 ## 6. Only a real Mac can tell
 
 These are open questions from the brief. Version 0.1 has a diagnostics report (Settings → Files) that checks

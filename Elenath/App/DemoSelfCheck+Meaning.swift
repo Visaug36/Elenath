@@ -87,23 +87,35 @@ extension DemoSelfCheck {
         where line.contains("benchmark") || line.contains("Files:") || line.contains("meaning alone") {
             say("SELF-CHECK note: \(line.trimmingCharacters(in: .whitespaces))")
         }
-        try await sweepStandOut()
+        try await sweepRelevance()
     }
 
-    /// How each cut does with this runner's embedder: the questions found, and what meaning alone adds for them and
-    /// for unrelated questions. What chooses `Retrieval.defaultStandOut`.
-    private func sweepStandOut() async throws {
-        guard await !(model.services?.indexer.embeddingScripts().isEmpty ?? true) else { return }
-        let folder = FileManager.default.temporaryDirectory.appending(
-            component: "Elenath-sweep-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let scores = try await RetrievalBenchmark.sweep(
-            standOuts: [0, 1, 1.5, 2, 2.5, 3], embedder: ContextualEmbedder(), extractor: SystemTextExtractor(),
-            in: folder)
-        for (standOut, score) in scores {
-            say(
-                "SELF-CHECK note: stand out \(standOut): \(score.found) of \(score.asked) found, \(score.shown) by meaning alone, noise \(score.noise), missed \(score.missed)"
-            )
+    /// How each embedder does with each relevance rule on this runner: the questions found, and what meaning alone
+    /// adds for them and for unrelated questions, from everywhere and from small workplaces. What chose the
+    /// embedder `startMeaning` uses and `Retrieval.defaultRelevance`.
+    private func sweepRelevance() async throws {
+        let rules: [Retrieval.Relevance] = [
+            .anyAboveMinimum, .standOut(1), .standOut(1.5), .aboveBackground(0), .aboveBackground(0.02),
+            .aboveBackground(0.05), .aboveBackground(0.1),
+        ]
+        let embedders: [(name: String, embedder: any Embedder)] = [
+            ("contextual", ContextualEmbedder()), ("sentence", SentenceEmbedder()),
+        ]
+        for (name, embedder) in embedders {
+            guard await !embedder.models().isEmpty else {
+                say("SELF-CHECK note: \(name): no model on this Mac")
+                continue
+            }
+            let folder = FileManager.default.temporaryDirectory.appending(
+                component: "Elenath-sweep-\(UUID().uuidString)", directoryHint: .isDirectory)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let scores = try await RetrievalBenchmark.sweep(
+                relevances: rules, embedder: embedder, extractor: SystemTextExtractor(), in: folder)
+            for (relevance, score) in scores {
+                say(
+                    "SELF-CHECK note: \(name) \(relevance): \(score.found) of \(score.asked) found, \(score.shown) by meaning alone, noise \(score.noise), small noise \(score.smallNoise), missed \(score.missed)"
+                )
+            }
         }
     }
 

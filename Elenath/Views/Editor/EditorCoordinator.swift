@@ -224,7 +224,11 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         styler.restyleAll(storage)
         textUndoManager.removeAllActions()
         let length = storage.length
-        if !model.pendingHighlight.isEmpty {
+        if let passage = model.pendingPassage {
+            showPassage(passage)
+            model.pendingPassage = nil
+            model.pendingHighlight = []
+        } else if !model.pendingHighlight.isEmpty {
             highlight(model.pendingHighlight)
             model.pendingHighlight = []
         } else if hadText {
@@ -248,6 +252,26 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         textView.scrollRangeToVisible(first)
         DispatchQueue.main.async { [weak textView] in
             textView?.showFindIndicator(for: first)
+        }
+    }
+
+    /// Selects the first line of a passage and shows the passage. A range past the text (the note changed
+    /// since it was indexed) is cut to it; nothing is selected when nothing of it is left.
+    private func showPassage(_ range: NSRange) {
+        guard let textView else { return }
+        let text = textView.string as NSString
+        let start = min(max(range.location, 0), text.length)
+        let end = min(start + max(range.length, 0), text.length)
+        guard end > start else { return }
+        let passage = NSRange(location: start, length: end - start)
+        let lineEnd = text.rangeOfCharacter(from: .newlines, options: [], range: passage)
+        let firstLine = NSRange(
+            location: start, length: (lineEnd.location == NSNotFound ? end : lineEnd.location) - start)
+        textView.setSelectedRange(firstLine)
+        textView.scrollRangeToVisible(passage)
+        textView.scrollRangeToVisible(firstLine)
+        DispatchQueue.main.async { [weak textView] in
+            textView?.showFindIndicator(for: firstLine)
         }
     }
 

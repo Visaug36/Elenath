@@ -248,10 +248,10 @@ private struct RelatedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Image(systemName: HitDisplay.symbol(for: hit.item))
+                Image(systemName: HitDisplay.symbol(for: hit))
                     .font(.system(size: 11))
                     .foregroundStyle(Color.textSecondary)
-                    .accessibilityHidden(true)
+                    .accessibilityLabel(Text(verbatim: HitDisplay.kindName(for: hit)))
                 Text(verbatim: hit.title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.textPrimary)
@@ -270,6 +270,7 @@ private struct RelatedRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityHint(Text(verbatim: HitDisplay.openingHint(for: hit)))
     }
 }
 

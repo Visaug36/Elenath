@@ -13,7 +13,7 @@ extension AppModel {
     /// Gives the index this Mac's text extractor and embedder, and follows Low Power Mode.
     func startMeaning(_ services: LibraryServices) async {
         await services.indexer.setTextExtractor(SystemTextExtractor())
-        let embedder = ContextualEmbedder()
+        let embedder = MeaningEmbedders.inUse()
         await services.indexer.setEmbedder(embedder)
         await services.retrieval.setEmbedder(embedder)
         meaningScripts = (await embedder.models()).map(\.script).sorted()
@@ -153,12 +153,16 @@ extension AppModel {
 
     // MARK: - Opening what was found
 
-    /// Opens a search or related hit: a note in the editor (at its first match), a file in its app, a file of an
-    /// event's folder in Finder.
+    /// Opens a search or related hit: a note in the editor (at its first match, or at its passage when it was
+    /// found by meaning alone), a file in its app, a file of an event's folder in Finder.
     func open(_ hit: SearchHit) {
         switch hit.item {
         case .note(let note):
-            open(note, highlighting: hit.matchedTerms)
+            if hit.matchedTerms.isEmpty, let range = hit.range {
+                open(note, atPassage: range)
+            } else {
+                open(note, highlighting: hit.matchedTerms)
+            }
         case .file(let container, let path):
             openFile(path, in: container)
         case .eventFile(_, _, let path):
@@ -174,5 +178,18 @@ extension AppModel {
         let day = id.date.start(in: calendar.timeZone).formatted(
             .dateTime.weekday(.abbreviated).day().month(.abbreviated))
         return (event.title, day)
+    }
+}
+
+/// The embedders search by meaning can use on this Mac (docs/ARCHITECTURE.md, "Meaning › Embedders").
+enum MeaningEmbedders {
+    /// What the index and search use.
+    static func inUse() -> any Embedder {
+        ContextualEmbedder()
+    }
+
+    /// Each embedder, for the diagnostics report: the one in use first.
+    static func candidates() -> [(name: String, isInUse: Bool, embedder: any Embedder)] {
+        [("contextual", true, ContextualEmbedder()), ("sentence", false, SentenceEmbedder())]
     }
 }

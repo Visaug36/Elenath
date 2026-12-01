@@ -343,8 +343,11 @@ token color.
 - In a sealed space the space is fixed and reads `lock.fill` "Red Cross only"; the folder filter offers its
   folders. Started from the Inbox, it reads `tray` "Inbox only".
 - The results sit in the reading column (720 pt), like every other page.
-- Each result: the title (13 pt semibold) with the kind's symbol, a snippet (12.5 pt `TextSecondary`, the
-  matched words in `TextPrimary` on `AccentSoft`), then the space dot, folder and date (tabular).
+- Each result: the title (13 pt semibold) with the kind's symbol (`doc.text`, `lightbulb` for an idea, `star`
+  for a goal), a snippet (12.5 pt `TextSecondary`, the matched words in `TextPrimary` on `AccentSoft`), then the
+  space dot, folder and date (tabular). The selected result is an `AccentSoft` row (radius 7), as in the sidebar
+  and Jump; the system's selection would put the row's text on amber. VoiceOver reads the kind ("Idea", "PDF",
+  "Picture in an event's folder") with the title, and a hint says what opening does.
 - **Two passes** (from 0.3): the results by words show at once, as before; a moment later the results by
   meaning are merged in (reciprocal rank fusion), without a spinner. The selected row stays selected when it
   moves. A result found only by meaning has its passage as the snippet, without marks.
@@ -354,7 +357,8 @@ token color.
 - **A file in an event's folder** shows `calendar`, its name, the passage, and in the place line the event's
   title and day ("Physics Lecture · Mon 16 Nov") instead of a folder. ↩ shows the file in its event's folder
   in Finder. It is found only where its event's home space may be read, like the event's notes.
-- ↑ and ↓ move, ↩ opens. A result opens at its first match, selected.
+- ↑ and ↓ move, ↩ or a click opens. A result opens at its first match, selected; one found by meaning alone
+  opens at its passage, with the passage's first line selected and shown. Related rows open the same way.
 - Empty: `EmptySearch`, "Nothing by that name.", "No notes match “chemistry”."
 
 **Jump to a note** (⌘O): a panel in the middle of the window, 520 pt wide, radius 14, `BackgroundRaised`, with
@@ -401,7 +405,7 @@ Sealing or unsealing takes effect at once and can be undone.
   The index: its state ("Up to date · 1,204 notes") and Rebuild Index. Diagnostics: Run Diagnostics, then the
   report in a monospaced box with Copy Report.
   - From 0.3 the index's state names what it is doing, one line, 12.5 pt `TextSecondary`: "Up to date",
-    "Updating…", "Reading files · 12 waiting", "Finding meaning · 340 passages waiting", "Paused" or "Paused in
+    "Updating…", "Reading files · 12 files waiting", "Finding meaning · 340 passages waiting", "Paused" or "Paused in
     Low Power Mode". Beside Rebuild Index, **Pause Indexing** / **Resume Indexing**. Keyword search always
     works from what is indexed; pausing only holds back reading files and finding meaning.
   - **Search by meaning**: "Ready" with the scripts it reads ("Latin"), or "Not on this Mac yet: search finds

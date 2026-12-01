@@ -73,12 +73,102 @@ struct MeaningSearchTests {
         await retrieval.setEmbedder(embedder)
         await indexer.embedAll()
         let query = SearchQuery(text: "spinning wheel conserved", limit: 20)
-        let found = try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title)
-        #expect(found == ["Momentum"])
-        // Without the cut, the fixed similarity lets every unrelated note through: what this test guards.
-        await retrieval.setStandOut(0)
+        // The default rule: closer than any bland background sentence, by a margin.
+        #expect(try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title) == ["Momentum"])
+        // The stand-out rule finds the same here.
+        await retrieval.setRelevance(.standOut(1.5))
+        #expect(try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title) == ["Momentum"])
+        // With the minimum alone every unrelated note comes through: what this test guards.
+        await retrieval.setRelevance(.anyAboveMinimum)
         let everything = try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title)
         #expect(everything.count == others.count + 1)
+    }
+
+    @Test("In a small workplace too, nothing unrelated comes out by meaning, and Related stays empty")
+    func smallWorkplaces() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let shifts = try await fixture.space("Red Cross", sealed: true)
+        try fixture.write("Bandages and gloves for the first aid kit.\n", to: "Red Cross/Kit.md")
+        try fixture.write("The rota for the night shifts in March.\n", to: "Red Cross/Rota.md")
+        try fixture.write("Radio channels for the harbour post.\n", to: "Red Cross/Radio.md")
+        try fixture.write("Lentils and carrots for the soup.\n", to: "Inbox/Soup.md")
+        try fixture.write("Call the bank about the card.\n", to: "Inbox/Bank.md")
+        let indexer = fixture.indexer()
+        let retrieval = fixture.retrieval()
+        let embedder = HashingEmbedder(bias: 1.5)
+        await indexer.refreshAll()
+        await indexer.setEmbedder(embedder)
+        await retrieval.setEmbedder(embedder)
+        await indexer.embedAll()
+        let query = SearchQuery(text: "spinning wheel conserved", limit: 20)
+        for workplace: Workplace in [.space(shifts.id), .inbox] {
+            #expect(try await retrieval.searchByMeaning(query, from: workplace).isEmpty, "\(workplace)")
+        }
+        let kit = NoteRef(container: .space(shifts.id), path: ItemPath("Kit.md")!)
+        #expect(try await retrieval.related(to: kit, from: .space(shifts.id), limit: 5).isEmpty)
+        // Under the old stand-out rule a workplace this small had no cut at all.
+        await retrieval.setRelevance(.standOut(1.5))
+        #expect(try await retrieval.searchByMeaning(query, from: .space(shifts.id)).count == 3)
+    }
+
+    @Test("A note found by meaning alone comes after every note found by words, and opens at its passage")
+    func meaningHits() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let query = SearchQuery(text: "spinning wheel toy", limit: 20)
+        let hits = try await library.retrieval.searchByMeaning(query, from: .everywhere)
+        let byWords = try await library.retrieval.search(query, from: .everywhere)
+        #expect(!byWords.isEmpty)
+        // The ones found by words come first, in their order.
+        #expect(Array(hits.prefix(byWords.count)).map(\.item) == byWords.map(\.item))
+        let byMeaning = hits.dropFirst(byWords.count)
+        #expect(!byMeaning.isEmpty)
+        for hit in byMeaning {
+            // Nothing matched a word: no marks, no terms to select, and the passage it opens at.
+            #expect(hit.snippet.marks.isEmpty)
+            #expect(hit.matchedTerms.isEmpty)
+            #expect(hit.range != nil)
+            #expect(hit.kind != nil)
+        }
+        #expect(byWords.allSatisfy { $0.kind != nil })
+        #expect(byWords.first { $0.title == "Toy" }?.kind == .idea)
+    }
+
+    @Test("A filter narrows meaning search before its limit, so the one note it allows is found")
+    func filterBeforeLimit() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.space("Uni")
+        for number in 1...30 {
+            try fixture.write("Momentum of a spinning wheel, take \(number).\n", to: "Uni/Untagged \(number).md")
+        }
+        try fixture.write("---\ntags: [exam]\n---\nMomentum of a spinning wheel.\n", to: "Uni/Tagged.md")
+        let indexer = fixture.indexer()
+        let retrieval = fixture.retrieval()
+        await indexer.refreshAll()
+        await indexer.setEmbedder(HashingEmbedder())
+        await retrieval.setEmbedder(HashingEmbedder())
+        await indexer.embedAll()
+        let query = SearchQuery(text: "spinning wheel momentum conserved", tag: "exam", limit: 5)
+        #expect(try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title) == ["Tagged"])
+    }
+
+    @Test("Related leaves out the notes linked to or from the note in any space the workplace reads")
+    func relatedSkipsLinksAcrossSpaces() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let angular = NoteRef(container: .space(library.uni.id), path: ItemPath("Physics/Angular.md")!)
+        let before = try await library.retrieval.related(to: angular, from: .everywhere, limit: 10).map(\.title)
+        #expect(before.contains("Toy"))
+        try library.fixture.write(
+            "# Angular momentum\n\nAngular momentum and torque of a spinning wheel. See [[Momentum]] and [[Ideas/Toy]].\n",
+            to: "Uni/Physics/Angular.md")
+        await library.indexer.refreshAll()
+        await library.indexer.embedAll()
+        let after = try await library.retrieval.related(to: angular, from: .everywhere, limit: 10).map(\.title)
+        #expect(!after.contains("Toy"))
+        #expect(!after.contains("Momentum"))
     }
 
     @Test("The stand-out cut: mean plus that many standard deviations, and nothing for too few scores")

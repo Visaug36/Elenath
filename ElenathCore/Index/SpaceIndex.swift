@@ -1085,6 +1085,15 @@ final class SpaceIndex {
         ) { $0.int(0) }
     }
 
+    /// The links written in a note, as written: what `Retrieval.related` resolves to leave out the notes it links
+    /// to, in whichever space they are.
+    func linkTargets(ofRow rowID: Int64) throws -> [(target: String, heading: String?, isEmbed: Bool, isMarkdown: Bool)]
+    {
+        try database.query(
+            "SELECT DISTINCT target, heading, is_embed, is_markdown FROM links WHERE source = ?", [.integer(rowID)]
+        ) { ($0.string(0), $0.text(1), $0.bool(2), $0.bool(3)) }
+    }
+
     /// The notes a note links to and those that link to it, in this index, by row id.
     func linkedRows(around rowID: Int64) throws -> Set<Int64> {
         let outgoing = try database.query(

@@ -247,7 +247,7 @@ struct FilesSettingsView: View {
             return Text("Updating…")
         }
         if backlog.filesWaiting > 0 {
-            return Text("Reading files · \(backlog.filesWaiting) waiting")
+            return Text("Reading files · ^[\(backlog.filesWaiting) file](inflect: true) waiting")
         }
         if backlog.passagesWaiting > 0 {
             return Text("Finding meaning · ^[\(backlog.passagesWaiting) passage](inflect: true) waiting")

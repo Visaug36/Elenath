@@ -47,28 +47,7 @@ struct SearchResultsView: View {
             if hits.isEmpty && hasSearched {
                 emptyState
             } else {
-                List(selection: $selection) {
-                    ForEach(hits, id: \.item) { hit in
-                        SearchResultRow(hit: hit)
-                            .tag(hit.item)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .contextMenu(forSelectionType: SearchHit.Item.self) { _ in
-                    EmptyView()
-                } primaryAction: { items in
-                    if let item = items.first {
-                        open(item)
-                    }
-                }
-                .onKeyPress(.return) {
-                    guard let selection else { return .ignored }
-                    open(selection)
-                    return .handled
-                }
+                results
             }
         }
         // The column notes are read in; the list's rows have insets of their own.
@@ -82,6 +61,68 @@ struct SearchResultsView: View {
         ) {
             await search()
         }
+    }
+
+    /// The results, the selected one on an `AccentSoft` row as in the sidebar and Jump (the system's selection
+    /// would put the row's text on amber). A click opens a result; ↑ and ↓ move, ↩ opens.
+    private var results: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 1) {
+                    ForEach(hits, id: \.item) { hit in
+                        Button {
+                            selection = hit.item
+                            open(hit.item)
+                        } label: {
+                            SearchResultRow(hit: hit)
+                                .padding(.horizontal, 10)
+                                .background {
+                                    if selection == hit.item {
+                                        RoundedRectangle(cornerRadius: Metrics.Radius.listRow, style: .continuous)
+                                            .fill(Color.accentSoft)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(hit.item)
+                        .accessibilityAddTraits(selection == hit.item ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+            }
+            .scrollContentBackground(.hidden)
+            .focusable()
+            .focusEffectDisabled()
+            .onKeyPress(.downArrow) {
+                moveSelection(by: 1)
+                return .handled
+            }
+            .onKeyPress(.upArrow) {
+                moveSelection(by: -1)
+                return .handled
+            }
+            .onKeyPress(.return) {
+                guard let selection else { return .ignored }
+                open(selection)
+                return .handled
+            }
+            .onChange(of: selection) { _, item in
+                if let item {
+                    proxy.scrollTo(item)
+                }
+            }
+        }
+    }
+
+    private func moveSelection(by step: Int) {
+        guard !hits.isEmpty else { return }
+        guard let current = hits.firstIndex(where: { $0.item == selection }) else {
+            selection = hits[step > 0 ? 0 : hits.count - 1].item
+            return
+        }
+        selection = hits[min(max(current + step, 0), hits.count - 1)].item
     }
 
     private struct Query: Hashable {
@@ -294,11 +335,11 @@ private struct SearchResultRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbol)
+            Image(systemName: HitDisplay.symbol(for: hit))
                 .font(.system(size: 13))
                 .foregroundStyle(Color.textSecondary)
                 .frame(width: 18)
-                .accessibilityHidden(true)
+                .accessibilityLabel(Text(verbatim: HitDisplay.kindName(for: hit)))
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: hit.title)
                     .font(.system(size: 13, weight: .semibold))
@@ -320,10 +361,7 @@ private struct SearchResultRow: View {
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
-    }
-
-    private var symbol: String {
-        HitDisplay.symbol(for: hit.item)
+        .accessibilityHint(Text(verbatim: HitDisplay.openingHint(for: hit)))
     }
 
     /// The snippet with what matched in the primary text color on an amber wash.

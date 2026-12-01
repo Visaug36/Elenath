@@ -103,6 +103,8 @@ final class AppModel {
     }
     /// The words to select in the note that opens next: a search result opens at its first match.
     var pendingHighlight: [String] = []
+    /// The passage the next note shown opens at (`open(_:atPassage:)`).
+    var pendingPassage: NSRange?
     /// ⌘O.
     var isJumpPanelShown = false
     /// The sheet for a new space or for editing one.
@@ -305,6 +307,15 @@ final class AppModel {
     /// Opens a note. `highlighting` selects the first of those words in it.
     func open(_ note: NoteRef, highlighting terms: [String] = []) {
         pendingHighlight = terms
+        pendingPassage = nil
+        go(to: .note(note))
+    }
+
+    /// Opens a note at a passage (a range of its body, as the index chunked it): its first line is selected and
+    /// the passage shown. What a result found by meaning alone opens at, since no word of it matched.
+    func open(_ note: NoteRef, atPassage range: NSRange) {
+        pendingHighlight = []
+        pendingPassage = range
         go(to: .note(note))
     }
 

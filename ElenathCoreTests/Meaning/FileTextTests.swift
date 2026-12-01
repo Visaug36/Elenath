@@ -370,7 +370,7 @@ struct FileTextTests {
         #expect(home.folder.components.count == 2)
 
         let indexer = fixture.indexer()
-        let retrieval = fixture.retrieval()
+        let retrieval = fixture.retrieval(calendar: { calendar })
         await indexer.setTextExtractor(FakeTextExtractor())
         await indexer.setEventFolders(found)
         await indexer.refreshAll()
@@ -390,9 +390,12 @@ struct FileTextTests {
         #expect(try await items("walrus").isEmpty)
         #expect(try await items("form").isEmpty)
 
-        // The subject's home moves to Ideas: the files leave Uni and arrive there.
+        // The subject's home moves to Ideas: at once the files aren't found in Uni, though its index still holds
+        // them; then they leave Uni and arrive in Ideas.
         settings.setHome(SubjectHome(space: ideas.id), forSubject: lectures.id)
         try await fixture.catalog.saveCalendarSettings(settings)
+        #expect(try await items("angular").isEmpty)
+        #expect(try await items("slides").isEmpty)
         await indexer.setEventFolders(await homes())
         // Uni no longer has the text; Ideas has the file by its name until its text is read there.
         #expect(try await items("angular").isEmpty)

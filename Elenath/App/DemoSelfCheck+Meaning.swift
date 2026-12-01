@@ -94,16 +94,14 @@ extension DemoSelfCheck {
     /// alone adds for them and for unrelated questions, from everywhere and from small workplaces. What chose the
     /// embedder `startMeaning` uses and `Retrieval.defaultSettings`.
     private func sweepRelevance() async throws {
-        // As they are, and centered on what every text shares, where closeness has another scale.
-        let plain: [Retrieval.Relevance] = [.anyAboveMinimum, .standOut(1.5), .aboveBackground(0.05)]
-        let centered: [Retrieval.Relevance] = [
-            .standOut(1.5), .standOut(2), .aboveBackground(0), .aboveBackground(0.05), .aboveBackground(0.1),
-            .aboveBackground(0.15),
-        ]
+        // The plain default as the baseline; then centered on what every text shares (where closeness has
+        // another scale), standing out by more or less, above a floor of more or less.
         let rules =
-            plain.map { Retrieval.MeaningSettings(relevance: $0) }
-            + [0.0 as Float, 0.15].flatMap { minimum in
-                centered.map { Retrieval.MeaningSettings(relevance: $0, isCentered: true, minimum: minimum) }
+            [Retrieval.MeaningSettings(relevance: .aboveBackground(0.05))]
+            + [0.15 as Float, 0.25, 0.35].flatMap { minimum in
+                [1.5 as Float, 2, 2.5].map {
+                    Retrieval.MeaningSettings(relevance: .standOut($0), isCentered: true, minimum: minimum)
+                }
             }
         let embedders: [(name: String, embedder: any Embedder)] = [
             ("contextual", ContextualEmbedder()), ("sentence", SentenceEmbedder()),

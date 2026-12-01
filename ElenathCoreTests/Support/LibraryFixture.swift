@@ -61,10 +61,19 @@ struct LibraryFixture {
             timeZone: { LibraryFixture.timeZone })
     }
 
-    /// A retrieval over this library's index. It asks the catalog for the spaces at every query.
-    func retrieval() -> Retrieval {
+    /// A retrieval over this library's index. It asks the catalog for the spaces at every query, and, given a
+    /// `calendar`, for where each of its events' files may be found now, as the app does; without one, no event
+    /// file is found.
+    func retrieval(calendar: (@Sendable () async -> CalendarDocument)? = nil) -> Retrieval {
         let catalog = catalog
-        return Retrieval(indexDirectory: indexDirectory, spaces: { await catalog.spaces() })
+        return Retrieval(
+            indexDirectory: indexDirectory, spaces: { await catalog.spaces() },
+            eventHomes: {
+                guard let document = await calendar?() else { return nil }
+                let reach = CalendarReach(
+                    workplace: .everywhere, spaces: await catalog.spaces(), settings: await catalog.calendarSettings())
+                return reach.eventHomeSpaces(in: document)
+            })
     }
 
     /// Sets a file's modification date, so tests don't depend on how fast they run.

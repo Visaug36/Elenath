@@ -40,4 +40,18 @@ extension CalendarReach {
         }
         return homes.sorted { $0.folder.description < $1.folder.description }
     }
+
+    /// The space each event's files may be found in now: its home's (`home(of:)`), by event. An event without a
+    /// usable home is left out, so its files are found nowhere. `Retrieval` asks for this at every query, so an
+    /// event whose home moved into a sealed space has its files found nowhere outside it at once, before the
+    /// index has moved them (`Indexer.setEventFolders`).
+    public func eventHomeSpaces(in document: CalendarDocument) -> [UUID: SpaceID] {
+        var spaces: [UUID: SpaceID] = [:]
+        for event in document.events {
+            if let home = home(of: event) {
+                spaces[event.id] = home.space
+            }
+        }
+        return spaces
+    }
 }

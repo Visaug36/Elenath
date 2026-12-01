@@ -78,6 +78,8 @@ public actor Indexer {
     /// The last pass started for each container: the next one waits for it.
     private var tails: [Container: Task<Void, Never>] = [:]
     private var isPaused = false
+    /// Passes waiting for `resume()`.
+    private var pauseWaiters: [CheckedContinuation<Void, Never>] = []
     private var running = 0
     private var embedder: (any Embedder)?
     /// The containers whose models were compared with the index's stamps in this embedding pass.
@@ -163,11 +165,26 @@ public actor Indexer {
         var made = 0
         while true {
             try await waitWhilePaused()
+            // What waits is read in the container's turn, and the model reads it outside that turn: a save to the
+            // container is never held up behind a batch of passages.
+            let work = try await serialized(container) {
+                try await self.replacingDamaged(container, otherwise: EmbeddingWork?.none) {
+                    try await self.performNextEmbeddingWork(container)
+                }
+            }
+            guard let work, let embedder else { break }
+            var read: [[[Float]?]] = []
+            for group in work.groups {
+                read.append(try await embedder.vectors(for: group.chunks.map(\.text), with: group.model))
+            }
+            let vectors = read
             let report = try await serialized(container) {
-                try await self.replacingDamaged(container) { try await self.performEmbeddingBatch(container) }
+                try await self.replacingDamaged(container) {
+                    try await self.performStoreVectors(work, vectors, in: container)
+                }
             }
             made += report.vectorsMade
-            guard report.vectorsPending, report.vectorsMade > 0 || report.changedAnything else { break }
+            guard work.isFull, report.vectorsMade > 0 || report.changedAnything else { break }
         }
         return made
     }
@@ -192,9 +209,16 @@ public actor Indexer {
         return made
     }
 
-    private func performEmbeddingBatch(_ container: Container) async throws -> IndexReport {
-        var report = IndexReport()
-        guard let embedder else { return report }
+    /// A batch of passages that wait for a vector, with the model of each script.
+    private struct EmbeddingWork: Sendable {
+        var groups: [(model: EmbeddingModel, chunks: [PendingChunk])]
+        /// A whole batch: more may wait.
+        var isFull: Bool
+    }
+
+    /// The next batch, after a new model's vectors are forgotten; nil when nothing waits for a model on this Mac.
+    private func performNextEmbeddingWork(_ container: Container) async throws -> EmbeddingWork? {
+        guard let embedder else { return nil }
         let index = try index(for: container)
         let models = await embedder.models()
         var byScript: [String: EmbeddingModel] = [:]
@@ -214,22 +238,35 @@ public actor Indexer {
             }
         }
         let batch = try index.pendingChunks(scripts: Set(byScript.keys), limit: Indexer.embeddingBatch)
-        for (script, chunks) in Dictionary(grouping: batch, by: \.script) {
-            guard let model = byScript[script] else { continue }
-            let vectors = try await embedder.vectors(for: chunks.map(\.text), with: model)
-            try index.transaction {
-                for (offset, chunk) in chunks.enumerated() {
-                    if offset < vectors.count, let vector = vectors[offset], vector.count == model.dimension {
-                        try index.setVector(vector, model: model.stamp, forChunk: chunk.id)
-                        report.vectorsMade += 1
+        guard !batch.isEmpty else { return nil }
+        let groups = Dictionary(grouping: batch, by: \.script).sorted { $0.key < $1.key }.compactMap {
+            script, chunks -> (model: EmbeddingModel, chunks: [PendingChunk])? in
+            byScript[script].map { ($0, chunks) }
+        }
+        return EmbeddingWork(groups: groups, isFull: batch.count == Indexer.embeddingBatch)
+    }
+
+    /// Stores what the model made of a batch: each vector only where its passage is still what was read.
+    private func performStoreVectors(
+        _ work: EmbeddingWork, _ vectors: [[[Float]?]], in container: Container
+    ) throws -> IndexReport {
+        var report = IndexReport()
+        let index = try index(for: container)
+        try index.transaction {
+            for (group, made) in zip(work.groups, vectors) {
+                for (offset, chunk) in group.chunks.enumerated() {
+                    if offset < made.count, let vector = made[offset], vector.count == group.model.dimension {
+                        if try index.setVector(vector, model: group.model.stamp, for: chunk) {
+                            report.vectorsMade += 1
+                        }
                     } else {
-                        try index.setUnreadable(chunk: chunk.id, model: model.stamp)
+                        try index.setUnreadable(chunk, model: group.model.stamp)
                         report.updated += 1
                     }
                 }
             }
         }
-        report.vectorsPending = batch.count == Indexer.embeddingBatch
+        report.vectorsPending = work.isFull
         return report
     }
 
@@ -484,6 +521,16 @@ public actor Indexer {
 
     public func resume() {
         isPaused = false
+        wakePausedPasses()
+    }
+
+    /// Lets every pass waiting in `waitWhilePaused` look again.
+    private func wakePausedPasses() {
+        let waiting = pauseWaiters
+        pauseWaiters = []
+        for continuation in waiting {
+            continuation.resume()
+        }
     }
 
     public func status() -> IndexStatus {
@@ -574,9 +621,15 @@ public actor Indexer {
         return data.count < NoteLimits.maximumIndexedBytes ? data : NoteLimits.droppingSplitCharacter(data)
     }
 
+    /// Waits while paused, without waking up until `resume()` or the pass is cancelled.
     private func waitWhilePaused() async throws {
         while isPaused {
-            try await Task.sleep(for: .milliseconds(200))
+            try Task.checkCancellation()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { pauseWaiters.append($0) }
+            } onCancel: {
+                Task { await self.wakePausedPasses() }
+            }
         }
         try Task.checkCancellation()
     }
@@ -720,7 +773,7 @@ public actor Indexer {
         let index = try index(for: container)
         var report = IndexReport()
         var known: [String: IndexedNoteState] = [:]
-        for state in try index.noteStates() {
+        for state in try index.noteStates(at: urls.map(\.path)) {
             known[NameSanitizer.key(state.path.description)] = state
         }
         try index.transaction {

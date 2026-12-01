@@ -282,7 +282,8 @@ struct SearchResultsView: View {
         let found = (try? await services.retrieval.search(query, from: model.searchOrigin)) ?? []
         guard !Task.isCancelled else { return }
         show(found)
-        let fused = (try? await services.retrieval.searchByMeaning(query, from: model.searchOrigin)) ?? found
+        let fused =
+            (try? await services.retrieval.searchByMeaning(query, from: model.searchOrigin, keyword: found)) ?? found
         guard !Task.isCancelled, fused != found else { return }
         show(fused)
     }

@@ -397,9 +397,10 @@ final class AppModel {
         replaceInNavigation(.note(old), with: .note(new))
     }
 
-    /// Whether an edit hasn't reached the disk yet.
+    /// Whether an edit hasn't reached the disk yet: the open note's, or one of a note being closed. A closed
+    /// note whose edits are on disk doesn't count while it is indexed, so quitting never waits for the index.
     var hasPendingSaves: Bool {
-        (session?.hasUnsavedChanges ?? false) || !closingSessions.isEmpty
+        (session?.hasUnsavedChanges ?? false) || closingSessions.contains { $0.hasUnsavedChanges }
     }
 
     /// Saves what is open and waits until every edit is on disk, or until `timeout` passes. Indexing
@@ -823,7 +824,10 @@ final class AppModel {
             component: snapshot.id.rawValue.uuidString, directoryHint: .isDirectory)
         let notes = NoteStore(catalog: catalog, fileSystem: fileSystem, timeSource: timeSource)
         let indexer = Indexer(catalog: catalog, indexDirectory: indexDirectory, fileSystem: fileSystem)
-        let retrieval = Retrieval(indexDirectory: indexDirectory, spaces: { await catalog.spaces() })
+        // Event files are found only where their event's home is at the moment of the query.
+        let retrieval = Retrieval(
+            indexDirectory: indexDirectory, spaces: { await catalog.spaces() },
+            eventHomes: { [weak self] in await self?.eventHomeSpaces() })
         let importer = Importer(
             noteStore: notes, converter: DocumentConverter(), fileSystem: fileSystem, timeSource: timeSource)
         services = LibraryServices(

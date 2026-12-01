@@ -62,7 +62,7 @@ struct RetrievalBenchmarkTests {
         #expect(fillers.count == RetrievalBenchmark.fillerCount)
         #expect(Set(fillers.map(\.title)).count == fillers.count)
         #expect(RetrievalBenchmark.fillerNotes().map(\.text) == fillers.map(\.text))
-        let words = ["bread", "soup", "tyre", "puppy", "lisbon", "spin", "inertia", "matrix", "star"]
+        let words = ["volcano", "rome", "roman", "chess", "glacier", "pyramid", "spin", "inertia", "matrix", "star"]
         let unrelated = Set(RetrievalBenchmark.unrelatedQuestions.flatMap(HashingEmbedder.words(in:)))
         for (_, text) in fillers {
             #expect(!words.contains { text.lowercased().contains($0) }, "\(text)")

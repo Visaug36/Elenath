@@ -159,6 +159,9 @@ public actor Retrieval {
     private static let log = CoreLog(category: "Retrieval")
     private let indexDirectory: URL
     private let spaces: @Sendable () async -> [Space]
+    /// Where each event's files may be found now (`CalendarReach.eventHomeSpaces`); nil while there is no
+    /// calendar to ask, and then no event file is found at all.
+    private let eventHomes: @Sendable () async -> [UUID: SpaceID]?
     private var indexes: [Container: SpaceIndex] = [:]
     private var contexts: [Set<Container>: CachedContext] = [:]
     private var embedder: (any Embedder)?
@@ -185,14 +188,21 @@ public actor Retrieval {
     static let meaningWeight = 0.5
 
     private struct CachedContext {
-        var versions: [Container: Int64]
+        var versions: [Container: String]
         var context: LinkContext
     }
 
     /// - Parameters:
     ///   - indexDirectory: Where this library's databases are: `Index/<library id>` in Elenath's container.
     ///   - spaces: The library's spaces as they are now, sealed or not.
-    public init(indexDirectory: URL, spaces: @escaping @Sendable () async -> [Space]) {
+    ///   - eventHomes: Where each event's files may be found now, by event: an event file is found only in the
+    ///     space of its event's home as it is at the moment of the query, whatever the index still holds. The
+    ///     default finds no event file anywhere.
+    public init(
+        indexDirectory: URL, spaces: @escaping @Sendable () async -> [Space],
+        eventHomes: @escaping @Sendable () async -> [UUID: SpaceID]? = { nil }
+    ) {
+        self.eventHomes = eventHomes
         self.indexDirectory = indexDirectory
         self.spaces = spaces
     }
@@ -204,6 +214,7 @@ public actor Retrieval {
     /// contains the letters is found too, and files by their names.
     public func search(_ query: SearchQuery, from workplace: Workplace) async throws -> [SearchHit] {
         let terms = SearchTerms(query.text)
+        let homes = await eventHomes()
         var ranked: [(hit: SearchHit, rank: Double)] = []
         var loose: [SearchHit] = []
         var files: [SearchHit] = []
@@ -234,7 +245,9 @@ public actor Retrieval {
             var foundFiles = Set<Int64>()
             for row in try index.searchFiles(match: match, filter: filter, limit: query.limit) {
                 let snippet = KeywordSnippet.make(of: row.text, words: terms.words)
-                guard let hit = Retrieval.hit(row.file, in: index.container, snippet: snippet, terms: terms.words)
+                guard
+                    let hit = Retrieval.hit(
+                        row.file, in: index.container, snippet: snippet, terms: terms.words, homes: homes)
                 else { continue }
                 foundFiles.insert(row.file.id)
                 ranked.append((Retrieval.onPage(row.page, hit), row.rank))
@@ -252,7 +265,9 @@ public actor Retrieval {
                 for row in try index.searchFileSubstrings(terms.substringWords, filter: filter, limit: query.limit)
                 where !foundFiles.contains(row.file.id) {
                     let snippet = Retrieval.snippet(of: row.text, around: terms.words)
-                    guard let hit = Retrieval.hit(row.file, in: index.container, snippet: snippet, terms: terms.words)
+                    guard
+                        let hit = Retrieval.hit(
+                            row.file, in: index.container, snippet: snippet, terms: terms.words, homes: homes)
                     else { continue }
                     foundFiles.insert(row.file.id)
                     loose.append(Retrieval.onPage(row.page, hit))
@@ -261,7 +276,9 @@ public actor Retrieval {
             for file in try index.files(named: terms.words.map(NameSanitizer.key), filter: filter, limit: query.limit)
             where !foundFiles.contains(file.id) {
                 let snippet = MarkedText(text: file.path.folder.description)
-                if let hit = Retrieval.hit(file, in: index.container, snippet: snippet, terms: terms.words) {
+                if let hit = Retrieval.hit(
+                    file, in: index.container, snippet: snippet, terms: terms.words, homes: homes)
+                {
                     files.append(hit)
                 }
             }
@@ -317,8 +334,19 @@ public actor Retrieval {
     /// chunk the workplace may read, best chunk per note or file, only those that pass `relevance` and the
     /// query's filters, fused by reciprocal rank fusion with half the weight of the words (`fused`). Keyword only
     /// for a question of fewer than three characters or one no model reads, and without an embedder.
-    public func searchByMeaning(_ query: SearchQuery, from workplace: Workplace) async throws -> [SearchHit] {
-        let keyword = try await search(query, from: workplace)
+    ///
+    /// `keyword`: what `search(query, from: workplace)` just returned, when the caller has it (search shows the
+    /// words first), so the words aren't looked up twice. Only its hits the workplace may read are kept.
+    public func searchByMeaning(
+        _ query: SearchQuery, from workplace: Workplace, keyword given: [SearchHit]? = nil
+    ) async throws -> [SearchHit] {
+        let keyword: [SearchHit]
+        if let given {
+            let reach = Reach(workplace: workplace, spaces: await spaces())
+            keyword = given.filter { reach.allows(Retrieval.container(of: $0.item)) }
+        } else {
+            keyword = try await search(query, from: workplace)
+        }
         let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count >= 3, let embedder else { return keyword }
         guard let model = embedder.model(for: text, among: await embedder.models()),
@@ -334,10 +362,12 @@ public actor Retrieval {
         let threshold = try await threshold(for: comparison, model: model)
         let matches = try bestChunks(
             in: searched.map(\.index), model: model, comparing: comparison, threshold: threshold, skipping: [:])
+        let homes = await eventHomes()
         var scored: [(score: Float, hit: SearchHit)] = []
         for (index, filter) in searched {
             scored += try Retrieval.hits(
-                for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: filter, limit: query.limit)
+                for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: filter, limit: query.limit,
+                homes: homes)
         }
         scored.sort { $0.score > $1.score }
         return Retrieval.fused(keyword, scored.prefix(query.limit).map(\.hit), limit: query.limit)
@@ -354,6 +384,7 @@ public actor Retrieval {
             let rowID = try home.rowID(of: note.path)
         else { return [] }
         let skipping = try await linkedRows(of: note, rowID: rowID, in: home, readable: readable, from: workplace)
+        let homes = await eventHomes()
         var best: [SearchHit.Item: (score: Float, hit: SearchHit)] = [:]
         for model in await embedder.models() {
             let own = try cachedVectors(home, model: model).filter { $0.note == rowID }.map(\.vector)
@@ -364,7 +395,8 @@ public actor Retrieval {
                 in: readable, model: model, comparing: comparison, threshold: threshold, skipping: skipping)
             for index in readable {
                 for (score, hit) in try Retrieval.hits(
-                    for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: IndexFilter(), limit: limit)
+                    for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: IndexFilter(), limit: limit,
+                    homes: homes)
                 where score > (best[hit.item]?.score ?? -1) {
                     best[hit.item] = (score, hit)
                 }
@@ -605,7 +637,7 @@ public actor Retrieval {
     /// limit, so a filter never empties what it should narrow. Each hit's snippet is its chunk's start, without
     /// marks (nothing matched a word), and it carries the chunk's range, where it opens.
     private static func hits(
-        for matches: [ChunkMatch], in index: SpaceIndex, filter: IndexFilter, limit: Int
+        for matches: [ChunkMatch], in index: SpaceIndex, filter: IndexFilter, limit: Int, homes: [UUID: SpaceID]?
     ) throws -> [(score: Float, hit: SearchHit)] {
         var noteIDs: [Int64] = []
         var fileIDs: [Int64] = []
@@ -635,7 +667,8 @@ public actor Retrieval {
                 let text = try index.chunkText(match.chunk.chunk)?.text ?? ""
                 guard
                     var hit = Retrieval.hit(
-                        row, in: index.container, snippet: Retrieval.snippet(of: text, around: []), terms: [])
+                        row, in: index.container, snippet: Retrieval.snippet(of: text, around: []), terms: [],
+                        homes: homes)
                 else { continue }
                 hit.page = match.chunk.page
                 hit.range = match.chunk.range
@@ -803,9 +836,9 @@ public actor Retrieval {
             return LinkContext(catalog: TitleCatalog(), spaceNames: [:])
         }
         let readable = try self.readable(from: workplace, spaces: allSpaces)
-        var versions: [Container: Int64] = [:]
+        var versions: [Container: String] = [:]
         for index in readable {
-            versions[index.container] = try index.dataVersion()
+            versions[index.container] = try index.pathsVersion()
         }
         var names: [SpaceID: String] = [:]
         for space in allSpaces where versions[.space(space.id)] != nil {
@@ -824,6 +857,11 @@ public actor Retrieval {
         let context = LinkContext(catalog: catalog, spaceNames: names)
         contexts[key] = CachedContext(versions: versions, context: context)
         return context
+    }
+
+    /// For tests: the version the link context of a container is kept under (`SpaceIndex.pathsVersion`).
+    func linkContextVersion(for container: Container) async throws -> String? {
+        try await readable(from: .everywhere).first { $0.container == container }?.pathsVersion()
     }
 
     /// The note a link written in `source` points at.
@@ -1034,20 +1072,32 @@ public actor Retrieval {
     // MARK: - Private: results
 
     /// A file's search hit: in the container's folder, or in an event's folder. Nil for an event file whose
-    /// occurrence can't be read.
+    /// occurrence can't be read, or whose event isn't homed in this space now (`homes`, the one place every event
+    /// file passes): its row may still be here while the index moves it, after its home moved into a seal.
     private static func hit(
-        _ file: IndexedFileRow, in container: Container, snippet: MarkedText, terms: [String]
+        _ file: IndexedFileRow, in container: Container, snippet: MarkedText, terms: [String],
+        homes: [UUID: SpaceID]?
     ) -> SearchHit? {
         let item: SearchHit.Item
         switch file.origin {
         case .folder:
             item = .file(container, file.path)
         case .event:
-            guard let event = file.event else { return nil }
+            guard let event = file.event, case .space(let space) = container, homes?[event.eventID] == space
+            else { return nil }
             item = .eventFile(container, event, file.path)
         }
         return SearchHit(
             item: item, title: file.path.name, snippet: snippet, matchedTerms: terms, modified: file.modified)
+    }
+
+    /// The container a hit is in.
+    public static func container(of item: SearchHit.Item) -> Container {
+        switch item {
+        case .note(let note): note.container
+        case .file(let container, _): container
+        case .eventFile(let container, _, _): container
+        }
     }
 
     /// The hit with the PDF page its match is on.

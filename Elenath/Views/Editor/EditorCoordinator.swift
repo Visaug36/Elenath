@@ -52,6 +52,8 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
     /// What changed in the text since the last restyle.
     private var pendingEdit: NSRange?
     private var linkContext: LinkContext?
+    /// The titles "[[" offers, sorted once in the background for each link context.
+    private var linkCompletion: LinkCompletionList?
     private var linkContextTask: Task<Void, Never>?
     private let textUndoManager = UndoManager()
     private var embeds: [EmbedKey: EmbedState] = [:]
@@ -321,9 +323,9 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
         _ textView: NSTextView, completions words: [String], forPartialWordRange charRange: NSRange,
         indexOfSelectedItem index: UnsafeMutablePointer<Int>?
     ) -> [String] {
-        guard let context = linkContext else { return [] }
+        guard let completion = linkCompletion else { return [] }
         let partial = (textView.string as NSString).substring(with: charRange)
-        let targets = LinkCompletion.targets(matching: partial, from: session.ref, context: context, limit: 20)
+        let targets = completion.targets(matching: partial, from: session.ref, limit: 20)
         if !targets.isEmpty {
             index?.pointee = 0
         }
@@ -337,7 +339,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
 
     /// Typing "[[" opens the list of note titles.
     private func offerLinkCompletion() {
-        guard EditorCoordinator.showsCompletionList, !isCompleting, linkContext != nil, let textView,
+        guard EditorCoordinator.showsCompletionList, !isCompleting, linkCompletion != nil, let textView,
             let range = textView.openLinkRange(), range.length == 0
         else { return }
         isCompleting = true
@@ -357,7 +359,13 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate, NSTextStorageDelega
                     for: container, from: Reach.workplace(of: container)),
                 !Task.isCancelled
             else { return }
+            // Sorted away from the main thread: a big library has thousands of titles.
+            let completion = await Task.detached(priority: .userInitiated) {
+                LinkCompletionList(context: context)
+            }.value
+            guard !Task.isCancelled else { return }
             linkContext = context
+            linkCompletion = completion
             if let storage = textView?.textStorage {
                 styler.recolorLinks(storage)
             }
@@ -636,41 +644,8 @@ struct EmbedThumbnail: @unchecked Sendable {
 
 /// Titles to offer after "[[": the notes the link could reach, those whose title starts with what was
 /// typed first, each written in the shortest form that resolves to it.
+/// What links name: files and web addresses (the titles "[[" offers are `LinkCompletionList`'s).
 enum LinkCompletion {
-    static func targets(matching partial: String, from source: NoteRef, context: LinkContext, limit: Int) -> [String] {
-        let key = NameSanitizer.key(partial.trimmingCharacters(in: .whitespaces))
-        var candidates: [(rank: Int, note: NoteRef)] = []
-        for note in context.catalog.notes where note != source {
-            let title = NameSanitizer.key(note.title)
-            if key.isEmpty {
-                candidates.append((1, note))
-            } else if title.hasPrefix(key) {
-                candidates.append((0, note))
-            } else if title.contains(key) {
-                candidates.append((1, note))
-            }
-        }
-        candidates.sort { first, second in
-            if first.rank != second.rank {
-                return first.rank < second.rank
-            }
-            return first.note.title.localizedStandardCompare(second.note.title) == .orderedAscending
-        }
-        let resolver = context.resolver
-        var seen = Set<String>()
-        var result: [String] = []
-        for candidate in candidates.prefix(limit * 2) {
-            let target = resolver.shortestTarget(for: candidate.note, from: source)
-            if seen.insert(target).inserted {
-                result.append(target)
-            }
-            if result.count == limit {
-                break
-            }
-        }
-        return result
-    }
-
     /// Whether a link names a file that isn't a note: it ends in an extension other than a note's.
     static func isFileName(_ target: String) -> Bool {
         guard let last = target.split(separator: "/").last, let dot = last.lastIndex(of: ".") else { return false }

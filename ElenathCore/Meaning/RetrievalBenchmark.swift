@@ -51,13 +51,14 @@ public enum RetrievalBenchmark {
         Question(text: "What to pack before going on duty", expected: "Equipment checklist", insideSealed: true),
     ]
 
-    /// Questions the demo library has nothing about: whatever meaning search shows for them is noise.
+    /// Questions about things neither the demo library nor the filler notes touch (no food, pets, travel, health,
+    /// sport or chores, which everyday notes are about): whatever meaning search shows for them is noise.
     public static let unrelatedQuestions = [
-        "How long should sourdough rise?",
-        "Which vaccines does a puppy need?",
-        "Best time of year to visit Lisbon",
-        "How do I patch a bicycle tyre?",
-        "A good recipe for lentil soup",
+        "How do volcanoes erupt?",
+        "When did the Roman Empire fall?",
+        "Which chess opening suits a beginner?",
+        "How are glaciers formed?",
+        "When were the pyramids of Giza built?",
     ]
 
     /// Writes the demo library into `folder` (empty, or not there yet), indexes it with `embedder`, and with
@@ -154,9 +155,9 @@ public enum RetrievalBenchmark {
 
     /// Short notes about everyday things the questions aren't about, made the same way every time.
     static func fillerNotes() -> [(title: String, text: String)] {
-        // Nothing here is about the questions, nor about the unrelated ones (bread, puppies, travel, bicycles,
-        // soup), and no word that carries meaning is shared with an unrelated question: a filler note that came
-        // up for either would be counted wrongly.
+        // Nothing here is about the questions, nor about the unrelated ones (volcanoes, Rome, chess, glaciers,
+        // pyramids), and no word that carries meaning is shared with an unrelated question: a filler note that
+        // came up for either would be counted wrongly.
         let topics: [(name: String, lines: [String])] = [
             (
                 "Groceries",

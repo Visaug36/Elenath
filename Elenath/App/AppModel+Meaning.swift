@@ -31,7 +31,8 @@ extension AppModel {
             return
         }
         let session = librarySession
-        backgroundIndexing = Task {
+        // Below the windows: reading files and making vectors yield to what the user is doing.
+        backgroundIndexing = Task(priority: .utility) {
             repeat {
                 backgroundIndexingAgain = false
                 let read = await services.indexer.readAllFiles()
@@ -60,7 +61,7 @@ extension AppModel {
         let session = librarySession
         let delay = modelRetryDelay
         modelRetryDelay = min(delay * 2, .seconds(600))
-        modelRetry = Task {
+        modelRetry = Task(priority: .utility) {
             try? await Task.sleep(for: delay)
             guard session == librarySession, !Task.isCancelled else { return }
             modelRetry = nil
@@ -129,7 +130,7 @@ extension AppModel {
             return
         }
         let session = librarySession
-        eventFolderTask = Task {
+        eventFolderTask = Task(priority: .utility) {
             repeat {
                 eventFoldersAgain = false
                 await updateEventFolders()
@@ -138,6 +139,14 @@ extension AppModel {
             eventFolderTask = nil
             scheduleBackgroundIndexing()
         }
+    }
+
+    /// Where each event's files may be found now, for `Retrieval` at every query: the space of its event's home.
+    /// Nil while the calendar isn't open, and then no event file is found.
+    func eventHomeSpaces() -> [UUID: SpaceID]? {
+        guard calendar.state == .ready else { return nil }
+        let reach = CalendarReach(workplace: .everywhere, spaces: spaces, settings: calendar.calendarSettings)
+        return reach.eventHomeSpaces(in: calendar.library)
     }
 
     private func updateEventFolders() async {

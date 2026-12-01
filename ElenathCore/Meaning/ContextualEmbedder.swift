@@ -12,18 +12,48 @@
         private var embeddings: [String: NLContextualEmbedding] = [:]
         private var loaded: Set<String> = []
         private var requested: Set<String> = []
+        /// When a script was last found to have no model on this Mac: it is asked again only after a while.
+        private var missingSince: [String: ContinuousClock.Instant] = [:]
+        private var lastUse = ContinuousClock.now
+        private var unloading: Task<Void, Never>?
         private let log = CoreLog(category: "ContextualEmbedder")
 
-        public init() {}
+        /// How long a script without a model isn't asked about again: every search and every batch asks for the
+        /// models, and making an embedding object for each missing script costs each time.
+        private let missingModelRecheck: Duration
+        /// How long loaded models stay after their last use, once indexing let them rest: a question asked
+        /// meanwhile doesn't wait for a model to load again.
+        private let idleBeforeUnloading: Duration
+
+        public init(missingModelRecheck: Duration = .seconds(60), idleBeforeUnloading: Duration = .seconds(120)) {
+            self.missingModelRecheck = missingModelRecheck
+            self.idleBeforeUnloading = idleBeforeUnloading
+        }
+
+        /// For tests: the scripts whose models are loaded now.
+        var loadedScripts: Set<String> {
+            loaded
+        }
 
         public func models() async -> [EmbeddingModel] {
-            Script.all.compactMap { script in
-                guard let embedding = embedding(for: script) else { return nil }
-                guard embedding.hasAvailableAssets else {
-                    // Asked afresh next time: the model may arrive while Elenath runs.
-                    embeddings[script] = nil
+            let now = ContinuousClock.now
+            return Script.all.compactMap { script in
+                if embeddings[script] == nil, let since = missingSince[script],
+                    now - since < missingModelRecheck
+                {
                     return nil
                 }
+                guard let embedding = embedding(for: script) else {
+                    missingSince[script] = now
+                    return nil
+                }
+                guard embedding.hasAvailableAssets else {
+                    // Asked afresh after a while: the model may arrive while Elenath runs.
+                    embeddings[script] = nil
+                    missingSince[script] = now
+                    return nil
+                }
+                missingSince[script] = nil
                 return EmbeddingModel(
                     stamp: EmbedderStamp(identifier: embedding.modelIdentifier, revision: embedding.revision),
                     script: script, dimension: embedding.dimension)
@@ -56,14 +86,33 @@
                 try embedding.load()
                 loaded.insert(model.script)
             }
+            lastUse = .now
             return texts.map { text in Self.vector(of: text, with: embedding) }
         }
 
+        /// Lets go of the loaded models once they have been idle for `idleBeforeUnloading`, not at once: a search
+        /// right after indexing would load them again.
         public func rest() async {
+            unloading?.cancel()
+            let delay = idleBeforeUnloading
+            unloading = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                await self?.unloadIfIdle()
+            }
+        }
+
+        private func unloadIfIdle() async {
+            guard ContinuousClock.now - lastUse >= idleBeforeUnloading else {
+                // Used meanwhile: rest again from now.
+                await rest()
+                return
+            }
             for script in loaded {
                 embeddings[script]?.unload()
             }
             loaded = []
+            unloading = nil
         }
 
         // MARK: - Private

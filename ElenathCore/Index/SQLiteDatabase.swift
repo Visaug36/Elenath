@@ -185,6 +185,11 @@ final class SQLiteDatabase {
         }
     }
 
+    /// How many rows the last statement changed.
+    var changes: Int {
+        Int(sqlite3_changes(handle))
+    }
+
     var lastInsertedRowID: Int64 {
         sqlite3_last_insert_rowid(handle)
     }

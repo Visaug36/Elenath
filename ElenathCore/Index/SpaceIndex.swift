@@ -224,7 +224,11 @@ struct IndexedFileSearchRow: Sendable {
 struct PendingChunk: Sendable {
     var id: Int64
     var script: String
+    /// What the embedder reads: the headings in front of the text.
     var text: String
+    /// The chunk's headings and text as stored: its vector is kept only if they are still what they were.
+    var storedHeadings: String
+    var storedText: String
 }
 
 /// A chunk's vector and where the chunk is.
@@ -334,6 +338,8 @@ final class SpaceIndex {
         try database.transaction {
             let version = try database.first("PRAGMA user_version") { $0.int(0) } ?? 0
             if version == SpaceIndex.schemaVersion {
+                // Added within schema 5, before it was released.
+                try database.execute(SpaceIndex.waitingChunksIndex)
                 return
             }
             for table in SpaceIndex.tables {
@@ -440,6 +446,7 @@ final class SpaceIndex {
         CREATE INDEX chunks_note ON chunks(note);
         CREATE INDEX chunks_file ON chunks(file);
         CREATE INDEX chunks_model ON chunks(model);
+        \(SpaceIndex.waitingChunksIndex);
         CREATE TABLE meta (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
@@ -452,17 +459,32 @@ final class SpaceIndex {
             body, tokenize = 'trigram', content = '', contentless_delete = 1);
         """
 
+    /// The chunks that wait for a vector, which every embedding pass and the backlog ask for: without it each
+    /// asking reads the whole table (review C, finding 5).
+    static let waitingChunksIndex = "CREATE INDEX IF NOT EXISTS chunks_waiting ON chunks(script) WHERE vector IS NULL"
+
+    /// For tests: how SQLite would run a query, one line per step.
+    func queryPlan(_ sql: String, _ values: [SQLiteValue] = []) throws -> [String] {
+        try database.query("EXPLAIN QUERY PLAN " + sql, values) { $0.string(3) }
+    }
+
     // MARK: - Writing (the indexer)
 
     func transaction<Result>(_ body: () throws -> Result) throws -> Result {
         try database.transaction(body)
     }
 
-    /// What is indexed for every note, to compare with the folder.
-    func noteStates() throws -> [IndexedNoteState] {
-        try database.query(
-            "SELECT id, path, byte_count, modified, content_hash, note_id, file_volume, file_number FROM notes"
-        ) { row in
+    /// What is indexed for every note, to compare with the folder; with `paths`, only for the notes at those paths
+    /// (a save asks for the one note it wrote, not for every note).
+    func noteStates(at paths: [ItemPath]? = nil) throws -> [IndexedNoteState] {
+        var sql = "SELECT id, path, byte_count, modified, content_hash, note_id, file_volume, file_number FROM notes"
+        var values: [SQLiteValue] = []
+        if let paths {
+            guard !paths.isEmpty else { return [] }
+            sql += " WHERE path_key IN (" + Array(repeating: "?", count: paths.count).joined(separator: ", ") + ")"
+            values = paths.map { .text(NameSanitizer.key($0.description)) }
+        }
+        return try database.query(sql, values) { row in
             var identity: FileIdentity?
             if let volume = row.optionalInt(6), let file = row.optionalInt(7) {
                 identity = FileIdentity(volume: UInt64(bitPattern: volume), file: UInt64(bitPattern: file))
@@ -495,6 +517,13 @@ final class SpaceIndex {
             .optional(record.event?.string),
         ]
         let rowID: Int64
+        var reusable: [String: (model: String, vector: Data)] = [:]
+        let previousPath = try existing.flatMap { id in
+            try database.first("SELECT path FROM notes WHERE id = ?", [.integer(id)]) { $0.string(0) }
+        }
+        if previousPath != record.path.description {
+            try bumpPathsVersion()
+        }
         if let existing {
             try database.run(
                 """
@@ -503,6 +532,7 @@ final class SpaceIndex {
                     file_number = ?, preview = ?, event = ? WHERE id = ?
                 """, values + [.integer(existing)])
             rowID = existing
+            reusable = try reusableVectors(ofNote: rowID)
             try removeDerived(rowID: rowID)
         } else {
             try database.run(
@@ -554,8 +584,31 @@ final class SpaceIndex {
                 "INSERT INTO tasks (note, text, is_done, location, position) VALUES (?, ?, ?, ?, ?)",
                 [id, .text(task.text), .bool(task.isDone), .integer(Int64(task.location)), .integer(Int64(position))])
         }
-        try storeChunks(Chunker.chunks(ofNote: record.body), note: rowID)
+        try storeChunks(Chunker.chunks(ofNote: record.body), note: rowID, reusing: reusable)
         return rowID
+    }
+
+    /// The vectors a note's chunks have, by what the embedder read of each (headings and text): a chunk whose
+    /// text didn't change keeps its vector when the note is stored again, so a save embeds only what changed.
+    /// A chunk the model couldn't read is asked again.
+    private func reusableVectors(ofNote rowID: Int64) throws -> [String: (model: String, vector: Data)] {
+        var reusable: [String: (model: String, vector: Data)] = [:]
+        for (key, model, vector) in try database.query(
+            """
+            SELECT headings, text, model, vector FROM chunks
+            WHERE note = ? AND model IS NOT NULL AND length(vector) > 0
+            """, [.integer(rowID)],
+            { row in (SpaceIndex.reuseKey(headings: row.string(0), text: row.string(1)), row.string(2), row.blob(3)) })
+        {
+            if let vector {
+                reusable[key] = (model, vector)
+            }
+        }
+        return reusable
+    }
+
+    private static func reuseKey(headings: String, text: String) -> String {
+        headings + "\u{1E}" + text
     }
 
     // MARK: - Chunks and vectors (meaning)
@@ -564,18 +617,22 @@ final class SpaceIndex {
     static let headingSeparator: Character = "\u{1F}"
 
     /// The chunks of a note, without vectors yet: the indexer's embedding pass makes those.
-    private func storeChunks(_ chunks: [Chunk], note rowID: Int64) throws {
+    private func storeChunks(
+        _ chunks: [Chunk], note rowID: Int64, reusing reusable: [String: (model: String, vector: Data)] = [:]
+    ) throws {
         for chunk in chunks {
+            let headings = chunk.headings.joined(separator: String(SpaceIndex.headingSeparator))
+            let kept = reusable[SpaceIndex.reuseKey(headings: headings, text: chunk.text)]
             try database.run(
                 """
                 INSERT INTO chunks (note, file, page, location, length, headings, text, script, model, vector)
-                VALUES (?, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     .integer(rowID), .optional(chunk.page.map(Int64.init)), .integer(Int64(chunk.range.location)),
-                    .integer(Int64(chunk.range.length)),
-                    .text(chunk.headings.joined(separator: String(SpaceIndex.headingSeparator))),
-                    .text(chunk.text), .optional(Script.dominant(in: chunk.embeddingText)),
+                    .integer(Int64(chunk.range.length)), .text(headings), .text(chunk.text),
+                    .optional(Script.dominant(in: chunk.embeddingText)), .optional(kept?.model),
+                    kept.map { .blob($0.vector) } ?? .null,
                 ])
         }
         if !chunks.isEmpty {
@@ -598,7 +655,9 @@ final class SpaceIndex {
             let chunk = Chunk(
                 headings: SpaceIndex.headings(row.string(2)), text: row.string(3),
                 range: NSRange(location: 0, length: 0))
-            return PendingChunk(id: row.int(0), script: row.string(1), text: chunk.embeddingText)
+            return PendingChunk(
+                id: row.int(0), script: row.string(1), text: chunk.embeddingText, storedHeadings: row.string(2),
+                storedText: row.string(3))
         }
     }
 
@@ -634,16 +693,28 @@ final class SpaceIndex {
         return Set(found).subtracting(scripts)
     }
 
-    func setVector(_ vector: [Float], model: EmbedderStamp, forChunk id: Int64) throws {
+    /// Stores a chunk's vector, if the chunk still waits for one with the text it was made from: the model reads
+    /// outside the container's turn, and meanwhile the note may have changed and its row number been taken by
+    /// another chunk. False when nothing was stored.
+    @discardableResult
+    func setVector(_ vector: [Float], model: EmbedderStamp, for chunk: PendingChunk) throws -> Bool {
         try database.run(
-            "UPDATE chunks SET model = ?, vector = ? WHERE id = ?",
-            [.text(model.key), .blob(VectorMath.encode(vector)), .integer(id)])
+            "UPDATE chunks SET model = ?, vector = ? WHERE id = ? AND vector IS NULL AND headings = ? AND text = ?",
+            [
+                .text(model.key), .blob(VectorMath.encode(vector)), .integer(chunk.id), .text(chunk.storedHeadings),
+                .text(chunk.storedText),
+            ])
+        guard database.changes > 0 else { return false }
         try bumpChunksVersion()
+        return true
     }
 
-    /// Marks a chunk the model couldn't read, so it isn't asked again until its note changes.
-    func setUnreadable(chunk id: Int64, model: EmbedderStamp) throws {
-        try database.run("UPDATE chunks SET model = ?, vector = X'' WHERE id = ?", [.text(model.key), .integer(id)])
+    /// Marks a chunk the model couldn't read, so it isn't asked again until its note changes; like `setVector`,
+    /// only if the chunk is still what was read.
+    func setUnreadable(_ chunk: PendingChunk, model: EmbedderStamp) throws {
+        try database.run(
+            "UPDATE chunks SET model = ?, vector = X'' WHERE id = ? AND vector IS NULL AND headings = ? AND text = ?",
+            [.text(model.key), .integer(chunk.id), .text(chunk.storedHeadings), .text(chunk.storedText)])
     }
 
     /// The model last used for a script's vectors; when it differs from the model now, its vectors are made
@@ -709,6 +780,23 @@ final class SpaceIndex {
     func remove(rowID: Int64) throws {
         try removeDerived(rowID: rowID)
         try database.run("DELETE FROM notes WHERE id = ?", [.integer(rowID)])
+        try bumpPathsVersion()
+    }
+
+    /// Changes whenever a note is added, removed or moved: what links can resolve to. Text changes leave it as it
+    /// is, so the link context (`Retrieval.linkContext`) isn't built again at every save. With the database
+    /// file's number: a database that was replaced starts its count again.
+    func pathsVersion() throws -> String {
+        let count = try database.first("SELECT value FROM meta WHERE key = 'paths_version'") { $0.string(0) } ?? "0"
+        return "\(fileNumber ?? 0):\(count)"
+    }
+
+    private func bumpPathsVersion() throws {
+        try database.run(
+            """
+            INSERT INTO meta (key, value) VALUES ('paths_version', '1')
+            ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+            """)
     }
 
     private func removeDerived(rowID: Int64) throws {
@@ -985,11 +1073,6 @@ final class SpaceIndex {
     }
 
     // MARK: - Reading (retrieval)
-
-    /// A number that changes whenever another connection changes the database.
-    func dataVersion() throws -> Int64 {
-        try database.first("PRAGMA data_version") { $0.int(0) } ?? 0
-    }
 
     private static let noteColumns = "n.path, n.title, n.kind, n.modified, n.created, n.preview"
 

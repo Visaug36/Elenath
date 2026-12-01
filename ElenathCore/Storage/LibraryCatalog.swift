@@ -393,13 +393,13 @@ public actor LibraryCatalog {
             guard !name.hasPrefix("."), let path = folder.appending(name), let info = fileSystem.info(at: item),
                 !info.isSymbolicLink, !info.isSpecial
             else { continue }
-            if info.isDirectory {
+            if info.isDirectory, !info.isPackage || NameSanitizer.isReservedInSpace(name) {
                 if !NameSanitizer.isReservedInSpace(name) {
                     listing.folders.append(path)
                 } else if NameSanitizer.key(name) == NameSanitizer.key(NameSanitizer.attachmentsFolderName) {
                     listing.attachmentsFolder = path
                 }
-            } else if ItemPath.isNoteFileName(name) {
+            } else if !info.isDirectory, ItemPath.isNoteFileName(name) {
                 listing.notes.append(NoteEntry(path: path, modified: info.modified, byteCount: info.byteCount))
             } else {
                 listing.files.append(FileEntry(path: path, modified: info.modified, byteCount: info.byteCount))
@@ -411,8 +411,9 @@ public actor LibraryCatalog {
         return listing
     }
 
-    /// Every file inside an attachments folder, in its subfolders too: they are files, never notes. Hidden items,
-    /// links, named pipes and devices are left out, and so is anything past `limit` files or 16 folders deep.
+    /// Every file inside an attachments folder, in its subfolders too: they are files, never notes. A document
+    /// package (a Keynote file, an RTFD) is one file. Hidden items, links, named pipes and devices are left out,
+    /// and so is anything past `limit` files or 16 folders deep. A subfolder that can't be listed is skipped.
     public func attachmentFiles(
         in folder: ItemPath, of container: Container, limit: Int = 10_000
     ) throws
@@ -423,12 +424,18 @@ public actor LibraryCatalog {
         while let (current, depth) = pending.popLast(), files.count < limit {
             let url = try url(for: current, in: container, isDirectory: true)
             guard let info = fileSystem.info(at: url), info.isDirectory, !info.isSymbolicLink else { continue }
-            for item in try fileSystem.contentsOfDirectory(at: url) {
+            let items: [URL]
+            do {
+                items = try fileSystem.contentsOfDirectory(at: url)
+            } catch  where depth > 0 {
+                continue
+            }
+            for item in items {
                 let name = item.lastPathComponent
                 guard !name.hasPrefix("."), name != "Icon\r", let path = current.appending(name),
                     let info = fileSystem.info(at: item), !info.isSymbolicLink, !info.isSpecial
                 else { continue }
-                if info.isDirectory {
+                if info.isDirectory, !info.isPackage {
                     if depth < 16 {
                         pending.append((path, depth + 1))
                     }

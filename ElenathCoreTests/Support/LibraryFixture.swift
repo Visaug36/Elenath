@@ -53,10 +53,11 @@ struct LibraryFixture {
         folder.remove()
     }
 
-    /// An indexer over this library, as the app would make it.
-    func indexer() -> Indexer {
+    /// An indexer over this library, as the app would make it; over another view of the same files with
+    /// `fileSystem`.
+    func indexer(fileSystem: (any FileSystem)? = nil) -> Indexer {
         Indexer(
-            catalog: catalog, indexDirectory: indexDirectory, fileSystem: fileSystem,
+            catalog: catalog, indexDirectory: indexDirectory, fileSystem: fileSystem ?? self.fileSystem,
             timeZone: { LibraryFixture.timeZone })
     }
 

@@ -180,7 +180,7 @@ struct FileTextTests {
         #expect(try await retrieval.search(SearchQuery(text: "lenses"), from: .everywhere).count == 1)
     }
 
-    @Test("A reading that takes too long is given up, and isn't tried again until the file changes")
+    @Test("A reading that takes too long is given up and tried again in later passes, three times at most")
     func timeout() async throws {
         let extractor = FakeTextExtractor(hanging: ["Torque.pdf"])
         let fixture = try await LibraryFixture()
@@ -197,8 +197,15 @@ struct FileTextTests {
         // The picture after it is read all the same, long before the hanging call would return.
         #expect(try await indexer.readFiles(.space(uni.id)) == 1)
         #expect(Date().timeIntervalSince(started) < 4)
+        #expect(await indexer.backlog().filesWaiting == 1)
+        // A busy Mac may have been the reason: later passes try again, until the attempts run out.
+        for _ in 1..<FileTextLimits.maximumAttempts {
+            #expect(try await indexer.readFiles(.space(uni.id)) == 0)
+        }
         #expect(try await indexer.readFiles(.space(uni.id)) == 0)
-        #expect(extractor.askedNames.filter { $0 == "Torque.pdf" }.count == 1)
+        #expect(extractor.askedNames.filter { $0 == "Torque.pdf" }.count == FileTextLimits.maximumAttempts)
+        #expect(await indexer.backlog().filesWaiting == 0)
+        #expect(await indexer.backlog().filesUnreadable == 1)
 
         extractor.stopHanging()
         try fixture.write(FakeTextExtractor.pdf("The moment of inertia of a hoop, again"), to: "Uni/Torque.pdf")
@@ -207,8 +214,61 @@ struct FileTextTests {
         #expect(try await retrieval.search(SearchQuery(text: "hoop"), from: .everywhere).count == 1)
     }
 
-    @Test("A file whose reading was started twice and never finished isn't tried a third time")
+    @Test("A file whose reading started and never ended, as when Elenath crashes, is tried three times at most")
     func crashGuard() async throws {
+        // Each "launch" is a new indexer over the same index, while the reading before it hangs on, as a
+        // crashed process's would never finish.
+        let extractor = FakeTextExtractor(hanging: ["Torque.pdf"], hangSeconds: 60)
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let uni = try await fixture.space("Uni")
+        try fixture.write(FakeTextExtractor.pdf("The moment of inertia of a hoop"), to: "Uni/Torque.pdf")
+        await fixture.indexer().refreshAll()
+        var stuck: [Task<Int, any Error>] = []
+        for launch in 1...FileTextLimits.maximumAttempts {
+            let indexer = fixture.indexer()
+            await indexer.setTextExtractor(extractor)
+            stuck.append(Task { try await indexer.readFiles(.space(uni.id)) })
+            for _ in 0..<500 where extractor.askedNames.count < launch {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        #expect(extractor.askedNames == Array(repeating: "Torque.pdf", count: FileTextLimits.maximumAttempts))
+        let next = fixture.indexer()
+        await next.setTextExtractor(extractor)
+        #expect(try await next.readFiles(.space(uni.id)) == 0)
+        #expect(extractor.askedNames.count == FileTextLimits.maximumAttempts)
+        // The hanging readings are let go; what they bring back no longer matters.
+        for task in stuck {
+            task.cancel()
+        }
+    }
+
+    @Test("A file whose contents are in iCloud only waits, without an attempt, until it is downloaded")
+    func evictedFiles() async throws {
+        let extractor = FakeTextExtractor()
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let uni = try await fixture.space("Uni")
+        try fixture.write(FakeTextExtractor.pdf("The moment of inertia of a hoop"), to: "Uni/Torque.pdf")
+        let cloud = EvictingFileSystem(base: fixture.fileSystem)
+        cloud.evict("Torque.pdf")
+        let indexer = fixture.indexer(fileSystem: cloud)
+        await indexer.setTextExtractor(extractor)
+        await indexer.refreshAll()
+        // However many passes run while it is in iCloud only, it isn't read, and it keeps waiting.
+        for _ in 0...FileTextLimits.maximumAttempts {
+            #expect(try await indexer.readFiles(.space(uni.id)) == 0)
+        }
+        #expect(extractor.askedNames.isEmpty)
+        #expect(await indexer.backlog().filesWaiting == 1)
+        cloud.download("Torque.pdf")
+        #expect(try await indexer.readFiles(.space(uni.id)) == 1)
+        #expect(try await fixture.retrieval().search(SearchQuery(text: "hoop"), from: .everywhere).count == 1)
+    }
+
+    @Test("A reading stopped by a quit doesn't count: the file is read at the next launch")
+    func stoppedReadingsDontCount() async throws {
         let extractor = FakeTextExtractor(hanging: ["Torque.pdf"])
         let fixture = try await LibraryFixture()
         defer { fixture.remove() }
@@ -217,8 +277,8 @@ struct FileTextTests {
         let indexer = fixture.indexer()
         await indexer.setTextExtractor(extractor)
         await indexer.refreshAll()
-        // Twice the pass is stopped while the reading hangs, as when Elenath quits or crashes mid-reading.
-        for round in 1...2 {
+        // More quits than attempts, each while the reading is under way.
+        for round in 1...(FileTextLimits.maximumAttempts + 1) {
             let pass = Task { try await indexer.readFiles(.space(uni.id)) }
             for _ in 0..<500 where extractor.askedNames.count < round {
                 try await Task.sleep(for: .milliseconds(10))
@@ -226,9 +286,9 @@ struct FileTextTests {
             pass.cancel()
             _ = await pass.result
         }
-        #expect(extractor.askedNames == ["Torque.pdf", "Torque.pdf"])
-        #expect(try await indexer.readFiles(.space(uni.id)) == 0)
-        #expect(extractor.askedNames.count == 2)
+        extractor.stopHanging()
+        #expect(try await indexer.readFiles(.space(uni.id)) == 1)
+        #expect(extractor.askedNames.count == FileTextLimits.maximumAttempts + 2)
     }
 
     // MARK: - Meaning
@@ -388,5 +448,41 @@ private final class Once: @unchecked Sendable {
             defer { done = true }
             return !done
         }
+    }
+}
+
+@Suite("Drawing a page without text")
+struct PageRasterTests {
+    @Test("A page is drawn with its longer side at the target, upright, and never past the limits")
+    func sizes() throws {
+        let a4 = try #require(PageRaster.size(width: 595, height: 842, rotation: 0))
+        #expect(a4.height == PageRaster.targetSide)
+        #expect(a4.width < a4.height)
+        let turned = try #require(PageRaster.size(width: 595, height: 842, rotation: 90))
+        #expect(turned.width == PageRaster.targetSide && turned.height == a4.width)
+        #expect(PageRaster.size(width: 595, height: 842, rotation: -270)?.width == PageRaster.targetSide)
+        // A stamp-sized page isn't blown up past the scale limit.
+        let stamp = try #require(PageRaster.size(width: 10, height: 10, rotation: 0))
+        #expect(stamp.width == 80 && stamp.height == 80)
+        // A sliver: one side at the target, the other at least a pixel.
+        let sliver = try #require(PageRaster.size(width: 1e9, height: 1, rotation: 0))
+        #expect(sliver.width == PageRaster.targetSide && sliver.height == 1)
+    }
+
+    @Test("A box that isn't a finite size of at least a point is no page to draw")
+    func hostileBoxes() {
+        for (width, height) in [
+            (Double.nan, 842.0), (595, .nan), (.infinity, 842), (595, .infinity), (-595, 842), (0, 842), (0.5, 0.5),
+            (.greatestFiniteMagnitude, .greatestFiniteMagnitude),
+        ] {
+            if let size = PageRaster.size(width: width, height: height, rotation: 0) {
+                #expect(size.width >= 1 && size.width <= FileTextLimits.decodedSide, "\(width) × \(height)")
+                #expect(size.height >= 1 && size.height <= FileTextLimits.decodedSide, "\(width) × \(height)")
+            }
+        }
+        #expect(PageRaster.size(width: .nan, height: 842, rotation: 0) == nil)
+        #expect(PageRaster.size(width: .infinity, height: 842, rotation: 0) == nil)
+        #expect(PageRaster.size(width: 0.5, height: 842, rotation: 0) == nil)
+        #expect(PageRaster.size(width: 595, height: 842, rotation: .min) != nil)
     }
 }

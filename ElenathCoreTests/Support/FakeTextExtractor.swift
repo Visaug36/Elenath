@@ -13,9 +13,12 @@ final class FakeTextExtractor: TextExtractor, @unchecked Sendable {
     private var asked: [String] = []
     private var hanging: Set<String>
     private let whileReading: (@Sendable (URL) -> Void)?
+    /// How long a hanging reading takes before it gives up.
+    private let hangSeconds: Double
 
-    init(hanging: Set<String> = [], whileReading: (@Sendable (URL) -> Void)? = nil) {
+    init(hanging: Set<String> = [], hangSeconds: Double = 5, whileReading: (@Sendable (URL) -> Void)? = nil) {
         self.hanging = hanging
+        self.hangSeconds = hangSeconds
         self.whileReading = whileReading
     }
 
@@ -37,7 +40,7 @@ final class FakeTextExtractor: TextExtractor, @unchecked Sendable {
         if hangs {
             // Ignores cancellation, as a synchronous framework call would, and gives up after a while.
             await withCheckedContinuation { continuation in
-                DispatchQueue.global().asyncAfter(deadline: .now() + 5) { continuation.resume() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + hangSeconds) { continuation.resume() }
             }
             return nil
         }

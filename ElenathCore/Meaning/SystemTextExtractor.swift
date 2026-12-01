@@ -72,13 +72,10 @@
         private static func renderedPage(_ number: Int, of url: URL) -> SendableImage? {
             guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: number) else { return nil }
             let box = page.getBoxRect(.cropBox)
-            guard box.width >= 1, box.height >= 1 else { return nil }
-            let turned = (Int(page.rotationAngle) % 180 + 180) % 180 != 0
-            let size = turned ? CGSize(width: box.height, height: box.width) : box.size
-            let longest = Double(min(3_000, FileTextLimits.decodedSide))
-            let scale = min(longest / Double(max(size.width, size.height)), 8)
-            let width = max(1, Int(Double(size.width) * scale))
-            let height = max(1, Int(Double(size.height) * scale))
+            guard box.midX.isFinite, box.midY.isFinite,
+                let (width, height, scale) = PageRaster.size(
+                    width: Double(box.width), height: Double(box.height), rotation: Int(page.rotationAngle))
+            else { return nil }
             guard
                 let context = CGContext(
                     data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

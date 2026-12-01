@@ -729,7 +729,7 @@ final class SpaceIndex {
     /// only moved to another home folder, or whose name changed case, keeps its text. Returns how many rows
     /// changed.
     @discardableResult
-    func syncFiles(_ files: [FileRecord], origin: FileOrigin) throws -> Int {
+    func syncFiles(_ files: [FileRecord], origin: FileOrigin, keepingInside unreadable: [ItemPath] = []) throws -> Int {
         var known: [String: KnownFile] = [:]
         for (pathKey, file) in try database.query(
             "SELECT path_key, id, path, byte_count, modified, folder_key, event FROM files WHERE origin = ?",
@@ -795,7 +795,10 @@ final class SpaceIndex {
             }
             changed += 1
         }
+        let kept = unreadable.map { NameSanitizer.key($0.description) + "/" }
         for (pathKey, existing) in known where !seen.contains(pathKey) {
+            // In a folder that couldn't be listed: kept as it was.
+            guard !kept.contains(where: pathKey.hasPrefix) else { continue }
             try removeText(ofFile: existing.id)
             try database.run("DELETE FROM files WHERE id = ?", [.integer(existing.id)])
             changed += 1
@@ -881,9 +884,16 @@ final class SpaceIndex {
         }
     }
 
-    /// Counts a reading as started, before it starts: one that never finishes (a crash, a quit) still counts.
+    /// Counts a reading as started, before it starts: one that never finishes (a crash) still counts.
     func startReading(_ file: FileToRead) throws {
         try database.run("UPDATE files SET attempts = attempts + 1 WHERE id = ?", [.integer(file.id)])
+    }
+
+    /// Takes back the count of a reading that was stopped (a quit, a pause), not stuck.
+    func giveBackAttempt(_ file: FileToRead) throws {
+        try database.run(
+            "UPDATE files SET attempts = max(attempts - 1, 0) WHERE id = ? AND text_state IS NULL",
+            [.integer(file.id)])
     }
 
     /// Stores what was read of a file, with its chunks, or, for nil, that it couldn't be read. False when the

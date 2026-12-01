@@ -82,6 +82,28 @@ struct MeaningSearchTests {
         await retrieval.setRelevance(.anyAboveMinimum)
         let everything = try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title)
         #expect(everything.count == others.count + 1)
+        // Centered on what every text shares, the minimum alone tells them apart again.
+        await retrieval.setMeaningSettings(Retrieval.MeaningSettings(relevance: .anyAboveMinimum, isCentered: true))
+        #expect(try await retrieval.searchByMeaning(query, from: .everywhere).map(\.title) == ["Momentum"])
+        let momentum = NoteRef(
+            container: .space(try #require(await fixture.catalog.spaces().first).id), path: ItemPath("Momentum.md")!)
+        #expect(try await retrieval.related(to: momentum, from: .everywhere, limit: 5).isEmpty)
+    }
+
+    @Test("Centered closeness: the shared lean is taken away, and what texts share stays close")
+    func centeredComparison() {
+        let shared: [Float] = Array(repeating: 0.5, count: 4)
+        func lean(_ own: [Float]) -> [Float] { VectorMath.normalized(zip(own, shared).map { $0 + $1 })! }
+        let mean = VectorMath.mean([lean([1, 0, 0, 0]), lean([0, 1, 0, 0]), lean([0, 0, 1, 0]), lean([0, 0, 0, 1])])
+        let query = lean([1, 0, 0, 0])
+        let plain = Retrieval.Comparison(query: query, mean: nil)
+        let centered = Retrieval.Comparison(query: query, mean: mean)
+        // Unrelated texts look close as they are, not once centered.
+        #expect(plain.similarity(lean([0, 1, 0, 0])) > 0.5)
+        #expect(centered.similarity(lean([0, 1, 0, 0])) < 0)
+        #expect(abs(centered.similarity(query) - 1) < 0.001)
+        // A mean of another length is no mean.
+        #expect(Retrieval.Comparison(query: query, mean: [1, 2]).similarity(query) == plain.similarity(query))
     }
 
     @Test("In a small workplace too, nothing unrelated comes out by meaning, and Related stays empty")

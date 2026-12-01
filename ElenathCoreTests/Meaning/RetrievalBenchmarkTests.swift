@@ -44,11 +44,11 @@ struct RetrievalBenchmarkTests {
     func sweep() async throws {
         let folder = try TempFolder()
         defer { folder.remove() }
-        let rules: [Retrieval.Relevance] = [.anyAboveMinimum, Retrieval.defaultRelevance]
+        let rules = [Retrieval.MeaningSettings(relevance: .anyAboveMinimum), Retrieval.defaultSettings]
         let scores = try await RetrievalBenchmark.sweep(
-            relevances: rules, embedder: HashingEmbedder(bias: 1.5), extractor: nil, in: folder.child("Sweep"),
+            settings: rules, embedder: HashingEmbedder(bias: 1.5), extractor: nil, in: folder.child("Sweep"),
             now: Date(timeIntervalSince1970: 1_794_321_000))
-        #expect(scores.map(\.relevance) == rules)
+        #expect(scores.map(\.settings) == rules)
         let (open, cut) = (scores[0].score, scores[1].score)
         #expect(open.noise > 0)
         #expect(open.smallNoise > 0)

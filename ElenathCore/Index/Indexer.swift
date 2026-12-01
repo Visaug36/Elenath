@@ -246,9 +246,10 @@ public actor Indexer {
     }
 
     /// Reads the text of the container's files that wait for it, a file at a time, oldest first, and returns how
-    /// many were read. Each reading is counted in the database before it starts, so a file that crashes or hangs
-    /// is tried at most `FileTextLimits.maximumAttempts` times until it changes; one that takes longer than the
-    /// timeout is given up. A file that changed since the walk is left for the next refresh. Other passes over
+    /// many were read. Each reading is counted in the database before it starts, so a file that crashes Elenath
+    /// or hangs is tried at most `FileTextLimits.maximumAttempts` times until it changes. One that takes longer
+    /// than the timeout is given up and tried again in a later pass; a reading stopped by cancellation (a quit)
+    /// gives its attempt back. A file that changed since the walk is left for the next refresh. Other passes over
     /// the container run between files, and the pass waits while paused.
     @discardableResult
     public func readFiles(_ container: Container) async throws -> Int {
@@ -264,9 +265,11 @@ public actor Indexer {
             }
             guard let file = next else { return read }
             cursor = file.id
+            // A file whose contents are in iCloud only waits until it is downloaded, without an attempt: reading
+            // it would download it, and fail while offline.
             guard let url = await fileURL(of: file, in: container),
                 let info = fileSystem.info(at: url), !info.isDirectory, !info.isSymbolicLink, !info.isSpecial,
-                info.byteCount == file.byteCount, Indexer.sameMoment(info.modified, file.modified)
+                !info.isEvicted, info.byteCount == file.byteCount, Indexer.sameMoment(info.modified, file.modified)
             else { continue }
             let extractor = self.extractor
             guard file.kind == .plainText || extractor != nil else { continue }
@@ -285,13 +288,20 @@ public actor Indexer {
                 case .success(let extracted)?:
                     text = extracted?.limited()
                 case .failure(let error)? where error is CancellationError:
+                    // Stopped, not stuck: the attempt doesn't count.
+                    try await serialized(container) {
+                        try await self.replacingDamaged(container, otherwise: ()) {
+                            try await self.performGiveBackAttempt(file, in: container)
+                        }
+                    }
                     throw error
                 case .failure(let error)?:
                     log.error("Could not read a file's text", private: String(describing: error))
                     text = nil
                 case nil:
-                    log.error("Gave up reading a file's text: it took too long")
-                    text = nil
+                    // Counted: a later pass tries again, until the attempts run out.
+                    log.error("Gave up reading a file's text for now: it took too long")
+                    continue
                 }
             } else {
                 continue
@@ -318,6 +328,10 @@ public actor Indexer {
 
     private func performStartReading(_ file: FileToRead, in container: Container) throws {
         try index(for: container).startReading(file)
+    }
+
+    private func performGiveBackAttempt(_ file: FileToRead, in container: Container) throws {
+        try index(for: container).giveBackAttempt(file)
     }
 
     private func performFinishReading(
@@ -568,17 +582,34 @@ public actor Indexer {
     }
 
     /// Everything in the container's folder: its notes, and its other files and folders, the files in its
-    /// attachments folders included.
-    private func walk(_ container: Container) async throws -> (notes: [NoteEntry], files: [FileRecord]) {
+    /// attachments folders included. A folder inside it that can't be listed (no permission, say) is skipped
+    /// and named in `unreadable`: what the index knows of it is kept, and the rest of the container is indexed.
+    private func walk(
+        _ container: Container
+    ) async throws -> (notes: [NoteEntry], files: [FileRecord], unreadable: [ItemPath]) {
         var notes: [NoteEntry] = []
         var files: [FileRecord] = []
+        var unreadable: [ItemPath] = []
         var pending: [ItemPath] = [.root]
         while let folder = pending.popLast() {
-            let listing = try await catalog.listing(of: folder, in: container)
+            let listing: FolderListing
+            do {
+                listing = try await catalog.listing(of: folder, in: container)
+            } catch  where !folder.isRoot && !(error is CancellationError) {
+                log.error("Skipped a folder that couldn't be listed", private: String(describing: error))
+                unreadable.append(folder)
+                continue
+            }
             notes += listing.notes
             var entries = listing.files
             if let attachments = listing.attachmentsFolder {
-                entries += try await catalog.attachmentFiles(in: attachments, of: container)
+                do {
+                    entries += try await catalog.attachmentFiles(in: attachments, of: container)
+                } catch  where !(error is CancellationError) {
+                    log.error(
+                        "Skipped an attachments folder that couldn't be listed", private: String(describing: error))
+                    unreadable.append(attachments)
+                }
             }
             for file in entries {
                 files.append(
@@ -589,7 +620,13 @@ public actor Indexer {
                 pending.append(subfolder)
             }
         }
-        return (notes, files)
+        return (notes, files, unreadable)
+    }
+
+    /// Whether `path` is inside one of `folders`.
+    private static func isInside(_ path: ItemPath, _ folders: [ItemPath]) -> Bool {
+        let key = NameSanitizer.key(path.description)
+        return folders.contains { key.hasPrefix(NameSanitizer.key($0.description) + "/") }
     }
 
     private func performRebuild(_ container: Container) async throws -> IndexReport {
@@ -598,7 +635,7 @@ public actor Indexer {
     }
 
     private func performRefresh(_ container: Container) async throws -> IndexReport {
-        let (notes, files) = try await walk(container)
+        let (notes, files, unreadable) = try await walk(container)
         let base = try await catalog.folderURL(of: container)
         let index = try index(for: container)
         var report = IndexReport()
@@ -625,7 +662,8 @@ public actor Indexer {
                 toRead.append((entry, state))
             }
         }
-        var gone = known.filter { !seen.contains($0.key) }.map(\.value)
+        // What is in a folder that couldn't be listed isn't gone: it stays as it was.
+        var gone = known.filter { !seen.contains($0.key) && !Indexer.isInside($0.value.path, unreadable) }.map(\.value)
 
         var start = 0
         while start < toRead.count {
@@ -664,7 +702,7 @@ public actor Indexer {
                 try index.remove(rowID: state.rowID)
                 report.removed += 1
             }
-            report.filesChanged += try index.syncFiles(files, origin: .folder)
+            report.filesChanged += try index.syncFiles(files, origin: .folder, keepingInside: unreadable)
         }
         if let assigned = eventFolders {
             report.filesChanged += try syncEventFiles(container, homes: assigned[container] ?? [])

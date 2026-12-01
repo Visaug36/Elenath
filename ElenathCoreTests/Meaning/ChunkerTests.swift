@@ -132,6 +132,28 @@ struct ChunkerTests {
         }
     }
 
+    @Test("A heading as long as a pasted page: no chunk is over the maximum, and the path stays short")
+    func hugeHeadings() {
+        let long = String(repeating: "word ", count: 10_000)
+        let text =
+            "# " + long + "\n\nA short paragraph.\n\n## " + long + "\n\n" + String(repeating: "More text. ", count: 400)
+        let chunks = Chunker.chunks(ofNote: text)
+        expectRangesMatch(chunks, in: text)
+        #expect(!chunks.isEmpty)
+        for chunk in chunks {
+            #expect(chunk.headings.allSatisfy { $0.count <= Chunker.maximumHeadingCharacters + 1 })
+            #expect(chunk.headings.joined(separator: " › ").count <= Chunker.maximumPathCharacters)
+            #expect(chunk.embeddingText.count <= Chunker.maximumPathCharacters + 3 + Chunker.maximumCharacters)
+        }
+        // Many levels of long headings: the innermost are kept.
+        let levels = (1...6).map {
+            String(repeating: "#", count: $0) + " Level \($0) " + String(repeating: "x", count: 150)
+        }
+        let deep = Chunker.chunks(ofNote: levels.joined(separator: "\n") + "\nBody.\n")
+        #expect(deep.last?.headings.last?.hasPrefix("Level 6") == true)
+        #expect((deep.last?.headings.joined(separator: " › ").count ?? .max) <= Chunker.maximumPathCharacters)
+    }
+
     @Test func chunkingTakesLinearTime() {
         HostileInputTests.expectLinear("headings", size: 400_000, make: { String(repeating: "# h\n", count: $0 / 4) }) {
             _ = Chunker.chunks(ofNote: $0)
@@ -141,6 +163,16 @@ struct ChunkerTests {
         }
         HostileInputTests.expectLinear("fences", size: 400_000, make: { String(repeating: "```\n", count: $0 / 4) }) {
             _ = Chunker.chunks(ofNote: $0)
+        }
+        // A huge heading over many paragraphs: what the embedder reads grows with the note, not with the
+        // heading times the paragraphs.
+        HostileInputTests.expectLinear(
+            "a huge heading", size: 2_000_000,
+            make: {
+                "# " + String(repeating: "h", count: $0 / 2) + "\n\n" + String(repeating: "Para.\n\n", count: $0 / 14)
+            }
+        ) {
+            _ = Chunker.chunks(ofNote: $0).reduce(0) { $0 + $1.embeddingText.utf16.count }
         }
         HostileInputTests.expectLinear("sentences", size: 2_000_000, make: { String(repeating: "Ab. ", count: $0 / 4) })
         {

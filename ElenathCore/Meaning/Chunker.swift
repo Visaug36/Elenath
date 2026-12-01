@@ -38,6 +38,11 @@ public enum Chunker {
     public static let targetCharacters = 1_000
     /// Under the embedder's sequence length, so a chunk is rarely cut short by the model.
     public static let maximumCharacters = 1_600
+    /// How much of a heading's title a chunk's path keeps, in characters: a heading can be a whole paragraph
+    /// pasted after a "#", and the path goes in front of every chunk under it.
+    public static let maximumHeadingCharacters = 200
+    /// How long the whole path may be, in characters: the outermost headings go first.
+    public static let maximumPathCharacters = 300
 
     /// The chunks of a note's text.
     public static func chunks(ofNote text: String) -> [Chunk] {
@@ -84,7 +89,7 @@ public enum Chunker {
                     headings.removeLast()
                 }
                 headings.append((heading.level, heading.title))
-                builder.startSection(headings: headings.map(\.title), at: line)
+                builder.startSection(headings: Chunker.path(headings.map(\.title)), at: line)
                 continue
             }
             if isBlank(units: units, line: line) {
@@ -112,6 +117,18 @@ public enum Chunker {
             chunks += builder.finish()
         }
         return chunks
+    }
+
+    /// The heading path a chunk keeps: each title cut to `maximumHeadingCharacters`, and the outermost titles
+    /// left out while the path is longer than `maximumPathCharacters`.
+    static func path(_ titles: [String]) -> [String] {
+        var path = titles.map { title in
+            title.count > maximumHeadingCharacters ? String(title.prefix(maximumHeadingCharacters)) + "…" : title
+        }
+        while path.count > 1, path.reduce(0, { $0 + $1.count + 3 }) - 3 > maximumPathCharacters {
+            path.removeFirst()
+        }
+        return path
     }
 
     // MARK: - Building
@@ -175,7 +192,9 @@ public enum Chunker {
 
         private mutating func close() {
             if hasBody {
-                append(start..<end)
+                // A long heading line with the paragraph after it: cut like a paragraph, so no chunk is longer
+                // than the maximum.
+                emitPieces(of: start..<end, cutting: .sentences)
             }
             hasBody = false
             headingStart = nil

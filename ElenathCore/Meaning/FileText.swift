@@ -45,10 +45,36 @@ public enum FileTextLimits {
     public static let maximumPicturePixels = 100_000_000
     /// Pictures and scanned pages are decoded at most this many pixels on their longer side.
     public static let decodedSide = 4096
-    /// A reading that takes longer is given up, and the file is marked unreadable.
+    /// A reading that takes longer is given up, and tried again in a later pass (`maximumAttempts`). Time the
+    /// Mac spends asleep doesn't count.
     public static let timeout: Duration = .seconds(120)
-    /// How often a file's reading may start without finishing (a crash, a quit) before it isn't tried again.
-    public static let maximumAttempts = 2
+    /// How often a file's reading may start without finishing (a crash, or the time running out) before it
+    /// isn't tried again until the file changes. A reading stopped by a quit or a pause doesn't count.
+    public static let maximumAttempts = 3
+}
+
+/// The size, in pixels, a PDF page without text is drawn at for text recognition (`SystemTextExtractor`).
+public enum PageRaster {
+    /// The longer side drawn: enough for print of 8 points.
+    public static let targetSide = min(3_000, FileTextLimits.decodedSide)
+    /// A page is never drawn larger than this many pixels per point.
+    public static let maximumScale = 8.0
+
+    /// The page's box (in points) drawn upright, as `rotation` (degrees, clockwise) turns it: its longer side
+    /// `targetSide`, each side between 1 and `FileTextLimits.decodedSide` pixels, and the scale it is drawn at.
+    /// Nil when the box isn't a finite size of at least a point each way: a damaged or hostile PDF.
+    public static func size(width: Double, height: Double, rotation: Int) -> (width: Int, height: Int, scale: Double)? {
+        guard width.isFinite, height.isFinite, width >= 1, height >= 1 else { return nil }
+        let turned = (rotation % 180 + 180) % 180 != 0
+        let (wide, high) = turned ? (height, width) : (width, height)
+        let scale = min(Double(targetSide) / max(wide, high), maximumScale)
+        func pixels(_ points: Double) -> Int {
+            let value = (points * scale).rounded(.down)
+            guard value.isFinite else { return 1 }
+            return Int(min(max(value, 1), Double(FileTextLimits.decodedSide)))
+        }
+        return (pixels(wide), pixels(high), scale)
+    }
 }
 
 /// A file's text: one entry per page of a PDF, one for a picture or a text file.
@@ -118,7 +144,8 @@ func withDeadline<Value: Sendable>(
             }
         })
     let timer = Task.detached(priority: .utility) {
-        try? await Task.sleep(for: limit)
+        // Time asleep doesn't count: a reading isn't given up because the lid was closed.
+        try? await Task.sleep(for: limit, clock: .suspending)
         race.finish(nil)
     }
     let outcome = await withTaskCancellationHandler {

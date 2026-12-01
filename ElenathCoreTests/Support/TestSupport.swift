@@ -111,6 +111,97 @@ struct TrashingFileSystem: FileSystem {
     func info(at url: URL) -> FileInfo? { base.info(at: url) }
 }
 
+/// A real file system on which some files' contents are in iCloud only (evicted), by name, until `download`.
+struct EvictingFileSystem: FileSystem {
+    private final class Names: @unchecked Sendable {
+        let lock = NSLock()
+        var evicted: Set<String> = []
+    }
+
+    private let names = Names()
+    let base: any FileSystem
+
+    init(base: any FileSystem) {
+        self.base = base
+    }
+
+    func evict(_ name: String) {
+        names.lock.withLock { _ = names.evicted.insert(name) }
+    }
+
+    func download(_ name: String) {
+        names.lock.withLock { _ = names.evicted.remove(name) }
+    }
+
+    func fileExists(at url: URL) -> Bool { base.fileExists(at: url) }
+    func isDirectory(at url: URL) -> Bool { base.isDirectory(at: url) }
+    func contentsOfDirectory(at url: URL) throws -> [URL] { try base.contentsOfDirectory(at: url) }
+    func createDirectory(at url: URL) throws { try base.createDirectory(at: url) }
+    func readData(at url: URL) throws -> Data { try base.readData(at: url) }
+    func readData(at url: URL, upTo maximumByteCount: Int) throws -> Data {
+        try base.readData(at: url, upTo: maximumByteCount)
+    }
+    func writeAtomically(_ data: Data, to url: URL) throws { try base.writeAtomically(data, to: url) }
+    func copyItem(at source: URL, to destination: URL) throws { try base.copyItem(at: source, to: destination) }
+    func moveItem(at source: URL, to destination: URL) throws { try base.moveItem(at: source, to: destination) }
+    func removeItem(at url: URL) throws { try base.removeItem(at: url) }
+    func trashItem(at url: URL) throws { try base.trashItem(at: url) }
+    func trashItemReturningURL(at url: URL) throws -> URL? { try base.trashItemReturningURL(at: url) }
+    func modificationDate(at url: URL) -> Date? { base.modificationDate(at: url) }
+
+    func info(at url: URL) -> FileInfo? {
+        guard var info = base.info(at: url) else { return nil }
+        info.isEvicted = names.lock.withLock { names.evicted.contains(url.lastPathComponent) }
+        return info
+    }
+}
+
+/// A real file system on which some folders, by name, can't be listed, as with a folder the user may not read.
+struct UnlistableFileSystem: FileSystem {
+    private final class Names: @unchecked Sendable {
+        let lock = NSLock()
+        var unlistable: Set<String> = []
+    }
+
+    private let names = Names()
+    let base: any FileSystem
+
+    init(base: any FileSystem) {
+        self.base = base
+    }
+
+    func forbid(_ name: String) {
+        names.lock.withLock { _ = names.unlistable.insert(name) }
+    }
+
+    func allow(_ name: String) {
+        names.lock.withLock { _ = names.unlistable.remove(name) }
+    }
+
+    func contentsOfDirectory(at url: URL) throws -> [URL] {
+        if names.lock.withLock({ names.unlistable.contains(url.lastPathComponent) }) {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return try base.contentsOfDirectory(at: url)
+    }
+
+    func fileExists(at url: URL) -> Bool { base.fileExists(at: url) }
+    func isDirectory(at url: URL) -> Bool { base.isDirectory(at: url) }
+    func createDirectory(at url: URL) throws { try base.createDirectory(at: url) }
+    func readData(at url: URL) throws -> Data { try base.readData(at: url) }
+    func readData(at url: URL, upTo maximumByteCount: Int) throws -> Data {
+        try base.readData(at: url, upTo: maximumByteCount)
+    }
+    func writeAtomically(_ data: Data, to url: URL) throws { try base.writeAtomically(data, to: url) }
+    func copyItem(at source: URL, to destination: URL) throws { try base.copyItem(at: source, to: destination) }
+    func moveItem(at source: URL, to destination: URL) throws { try base.moveItem(at: source, to: destination) }
+    func removeItem(at url: URL) throws { try base.removeItem(at: url) }
+    func trashItem(at url: URL) throws { try base.trashItem(at: url) }
+    func trashItemReturningURL(at url: URL) throws -> URL? { try base.trashItemReturningURL(at: url) }
+    func modificationDate(at url: URL) -> Date? { base.modificationDate(at: url) }
+    func info(at url: URL) -> FileInfo? { base.info(at: url) }
+}
+
 /// Small helpers for looking at what a test left on disk.
 enum TestFiles {
     /// The names of the items in a folder, hidden ones included; empty if it doesn't exist.

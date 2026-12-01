@@ -330,9 +330,10 @@ public actor Retrieval {
                 searched.append((index, filter))
             }
         }
-        let threshold = try await threshold(near: vector, model: model)
+        let comparison = try await comparison(with: vector, model: model)
+        let threshold = try await threshold(for: comparison, model: model)
         let matches = try bestChunks(
-            in: searched.map(\.index), model: model, near: vector, threshold: threshold, skipping: [:])
+            in: searched.map(\.index), model: model, comparing: comparison, threshold: threshold, skipping: [:])
         var scored: [(score: Float, hit: SearchHit)] = []
         for (index, filter) in searched {
             scored += try Retrieval.hits(
@@ -357,9 +358,10 @@ public actor Retrieval {
         for model in await embedder.models() {
             let own = try cachedVectors(home, model: model).filter { $0.note == rowID }.map(\.vector)
             guard let mean = VectorMath.mean(own).flatMap(VectorMath.normalized) else { continue }
-            let threshold = try await threshold(near: mean, model: model)
+            let comparison = try await comparison(with: mean, model: model)
+            let threshold = try await threshold(for: comparison, model: model)
             let matches = try bestChunks(
-                in: readable, model: model, near: mean, threshold: threshold, skipping: skipping)
+                in: readable, model: model, comparing: comparison, threshold: threshold, skipping: skipping)
             for index in readable {
                 for (score, hit) in try Retrieval.hits(
                     for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: IndexFilter(), limit: limit)
@@ -429,9 +431,30 @@ public actor Retrieval {
         case aboveBackground(Float)
     }
 
-    /// Measured with `RetrievalBenchmark.sweep` on the real embedder (CLAUDE.md, "Phase 5 as built").
-    public static let defaultRelevance = Relevance.aboveBackground(0.05)
-    private var relevance = Retrieval.defaultRelevance
+    /// How vectors are compared and which matches count. `RetrievalBenchmark.sweep` measures each on the real
+    /// embedders (CLAUDE.md, "Phase 5 as built").
+    public struct MeaningSettings: Hashable, Sendable, CustomStringConvertible {
+        public var relevance: Relevance
+        /// Whether what every text shares (the mean of `backgroundSentences`' vectors) is taken away before
+        /// comparing: contextual embeddings point mostly the same way, which makes every text look close.
+        public var isCentered: Bool
+        /// The least closeness that can count, whatever `relevance` says.
+        public var minimum: Float
+
+        public init(relevance: Relevance, isCentered: Bool = false, minimum: Float = Retrieval.minimumSimilarity) {
+            self.relevance = relevance
+            self.isCentered = isCentered
+            self.minimum = minimum
+        }
+
+        public var description: String {
+            "\(relevance)\(isCentered ? " centered" : ""), at least \(minimum)"
+        }
+    }
+
+    /// What search by meaning and Related use.
+    public static let defaultSettings = MeaningSettings(relevance: .aboveBackground(0.05))
+    private var settings = Retrieval.defaultSettings
     /// The background sentences' vectors, by model.
     private var backgrounds: [String: [[Float]]] = [:]
 
@@ -449,24 +472,64 @@ public actor Retrieval {
         "Call back when you have a moment.", "Nothing much happened over the weekend.",
     ]
 
-    /// For the benchmark: how matches by meaning are judged (`defaultRelevance`).
-    func setRelevance(_ relevance: Relevance) {
-        self.relevance = relevance
+    /// For the benchmark and tests: how vectors are compared and matches judged (`defaultSettings`).
+    func setMeaningSettings(_ settings: MeaningSettings) {
+        self.settings = settings
     }
 
-    /// How close a chunk must be to `vector`, by `relevance`.
-    private func threshold(near vector: [Float], model: EmbeddingModel) async throws -> Threshold {
-        switch relevance {
+    /// For tests: `setMeaningSettings` with only the relevance changed.
+    func setRelevance(_ relevance: Relevance) {
+        settings.relevance = relevance
+    }
+
+    /// How close a chunk must be, by `settings`.
+    private func threshold(for comparison: Comparison, model: EmbeddingModel) async throws -> Threshold {
+        switch settings.relevance {
         case .anyAboveMinimum:
-            return .fixed(Retrieval.minimumSimilarity)
+            return .fixed(settings.minimum)
         case .standOut(let deviations):
             return .standOut(deviations)
         case .aboveBackground(let margin):
             let background = try await backgroundVectors(for: model)
-            guard let closest = background.map({ VectorMath.dot(vector, $0) }).max() else {
-                return .fixed(Retrieval.minimumSimilarity)
+            guard let closest = background.map(comparison.similarity).max() else {
+                return .fixed(settings.minimum)
             }
-            return .fixed(max(Retrieval.minimumSimilarity, closest + margin))
+            return .fixed(max(settings.minimum, closest + margin))
+        }
+    }
+
+    /// How a question's vector is compared, by `settings`: centered on the background sentences' mean, or not.
+    private func comparison(with vector: [Float], model: EmbeddingModel) async throws -> Comparison {
+        guard settings.isCentered else { return Comparison(query: vector, mean: nil) }
+        return Comparison(query: vector, mean: VectorMath.mean(try await backgroundVectors(for: model)))
+    }
+
+    /// Closeness to a question's vector (normalized vectors): their dot product, or, centered, the cosine of what
+    /// is left of each once `mean` is taken away. The centered one costs one more dot product per chunk:
+    /// (q − m)·(c − m) = q·c − q·m − c·m + m·m, and |c − m|² = 1 − 2 c·m + m·m.
+    struct Comparison {
+        let query: [Float]
+        let mean: [Float]?
+        private let queryMean: Float
+        private let meanSquare: Float
+        private let queryNorm: Float
+
+        init(query: [Float], mean: [Float]?) {
+            self.query = query
+            let mean = mean.flatMap { $0.count == query.count ? $0 : nil }
+            self.mean = mean
+            queryMean = mean.map { VectorMath.dot(query, $0) } ?? 0
+            meanSquare = mean.map { VectorMath.dot($0, $0) } ?? 0
+            queryNorm = max(1 - 2 * queryMean + meanSquare, 0).squareRoot()
+        }
+
+        func similarity(_ vector: [Float]) -> Float {
+            let dot = VectorMath.dot(query, vector)
+            guard let mean else { return dot }
+            let vectorMean = VectorMath.dot(vector, mean)
+            let vectorNorm = max(1 - 2 * vectorMean + meanSquare, 0).squareRoot()
+            guard queryNorm > 1e-6, vectorNorm > 1e-6 else { return 0 }
+            return (dot - queryMean - vectorMean + meanSquare) / (queryNorm * vectorNorm)
         }
     }
 
@@ -486,11 +549,11 @@ public actor Retrieval {
         return made
     }
 
-    /// The notes and files of each index with a chunk close enough to `vector`, best chunk each, best first, by
-    /// the index's identity. One threshold for them all; for `standOut`, judged among every chunk of `indexes`
+    /// The notes and files of each index with a chunk close enough by `comparison`, best chunk each, best first,
+    /// by the index's identity. One threshold for them all; for `standOut`, judged among every chunk of `indexes`
     /// the question may read, so a small space is judged with the rest. What `skipping` names is left out.
     private func bestChunks(
-        in indexes: [SpaceIndex], model: EmbeddingModel, near vector: [Float], threshold: Threshold,
+        in indexes: [SpaceIndex], model: EmbeddingModel, comparing comparison: Comparison, threshold: Threshold,
         skipping: [ObjectIdentifier: (notes: Set<Int64>, files: Set<Int64>)]
     ) throws -> [ObjectIdentifier: [ChunkMatch]] {
         var scored: [(index: ObjectIdentifier, owner: ChunkOwner, chunk: ChunkVector, score: Float)] = []
@@ -507,7 +570,7 @@ public actor Retrieval {
                 } else {
                     continue
                 }
-                scored.append((ObjectIdentifier(index), owner, chunk, VectorMath.dot(vector, chunk.vector)))
+                scored.append((ObjectIdentifier(index), owner, chunk, comparison.similarity(chunk.vector)))
             }
         }
         let cut: Float
@@ -515,7 +578,7 @@ public actor Retrieval {
         case .fixed(let value):
             cut = value
         case .standOut(let deviations):
-            cut = max(Retrieval.minimumSimilarity, Retrieval.standOutCut(scored.map(\.score), by: deviations))
+            cut = max(settings.minimum, Retrieval.standOutCut(scored.map(\.score), by: deviations))
         }
         var best: [ObjectIdentifier: [ChunkOwner: (chunk: ChunkVector, score: Float)]] = [:]
         for match in scored where match.score >= cut {

@@ -70,16 +70,16 @@ public enum RetrievalBenchmark {
         return try await score(library)
     }
 
-    /// The score for each of `relevances`, on one indexed copy of the demo library: what chose the rule.
+    /// The score for each of `settings`, on one indexed copy of the demo library: what chose the defaults.
     public static func sweep(
-        relevances: [Retrieval.Relevance], embedder: any Embedder, extractor: (any TextExtractor)?, in folder: URL,
-        now: Date = Date()
-    ) async throws -> [(relevance: Retrieval.Relevance, score: Score)] {
+        settings: [Retrieval.MeaningSettings], embedder: any Embedder, extractor: (any TextExtractor)?,
+        in folder: URL, now: Date = Date()
+    ) async throws -> [(settings: Retrieval.MeaningSettings, score: Score)] {
         let library = try await prepare(embedder: embedder, extractor: extractor, in: folder, now: now)
-        var scores: [(relevance: Retrieval.Relevance, score: Score)] = []
-        for relevance in relevances {
-            await library.retrieval.setRelevance(relevance)
-            scores.append((relevance, try await score(library)))
+        var scores: [(settings: Retrieval.MeaningSettings, score: Score)] = []
+        for each in settings {
+            await library.retrieval.setMeaningSettings(each)
+            scores.append((each, try await score(library)))
         }
         return scores
     }

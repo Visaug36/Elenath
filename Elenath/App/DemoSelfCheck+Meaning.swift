@@ -90,14 +90,21 @@ extension DemoSelfCheck {
         try await sweepRelevance()
     }
 
-    /// How each embedder does with each relevance rule on this runner: the questions found, and what meaning alone
-    /// adds for them and for unrelated questions, from everywhere and from small workplaces. What chose the
-    /// embedder `startMeaning` uses and `Retrieval.defaultRelevance`.
+    /// How each embedder does with each way of comparing on this runner: the questions found, and what meaning
+    /// alone adds for them and for unrelated questions, from everywhere and from small workplaces. What chose the
+    /// embedder `startMeaning` uses and `Retrieval.defaultSettings`.
     private func sweepRelevance() async throws {
-        let rules: [Retrieval.Relevance] = [
-            .anyAboveMinimum, .standOut(1), .standOut(1.5), .aboveBackground(0), .aboveBackground(0.02),
-            .aboveBackground(0.05), .aboveBackground(0.1),
+        // As they are, and centered on what every text shares, where closeness has another scale.
+        let plain: [Retrieval.Relevance] = [.anyAboveMinimum, .standOut(1.5), .aboveBackground(0.05)]
+        let centered: [Retrieval.Relevance] = [
+            .standOut(1.5), .standOut(2), .aboveBackground(0), .aboveBackground(0.05), .aboveBackground(0.1),
+            .aboveBackground(0.15),
         ]
+        let rules =
+            plain.map { Retrieval.MeaningSettings(relevance: $0) }
+            + [0.0 as Float, 0.15].flatMap { minimum in
+                centered.map { Retrieval.MeaningSettings(relevance: $0, isCentered: true, minimum: minimum) }
+            }
         let embedders: [(name: String, embedder: any Embedder)] = [
             ("contextual", ContextualEmbedder()), ("sentence", SentenceEmbedder()),
         ]
@@ -110,10 +117,10 @@ extension DemoSelfCheck {
                 component: "Elenath-sweep-\(UUID().uuidString)", directoryHint: .isDirectory)
             defer { try? FileManager.default.removeItem(at: folder) }
             let scores = try await RetrievalBenchmark.sweep(
-                relevances: rules, embedder: embedder, extractor: SystemTextExtractor(), in: folder)
-            for (relevance, score) in scores {
+                settings: rules, embedder: embedder, extractor: SystemTextExtractor(), in: folder)
+            for (settings, score) in scores {
                 say(
-                    "SELF-CHECK note: \(name) \(relevance): \(score.found) of \(score.asked) found, \(score.shown) by meaning alone, noise \(score.noise), small noise \(score.smallNoise), missed \(score.missed)"
+                    "SELF-CHECK note: \(name) \(settings): \(score.found) of \(score.asked) found, \(score.shown) by meaning alone, noise \(score.noise), small noise \(score.smallNoise), missed \(score.missed.count)"
                 )
             }
         }

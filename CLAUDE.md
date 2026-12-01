@@ -440,6 +440,14 @@ Keep this section current. Newest first.
 - Search by meaning is limited by Apple's small models: on the benchmark it finds 5 of 12 questions' notes. The user's diagnostics report measures both embedders on their Mac; tune `Retrieval.defaultSettings` from it if it differs. A stronger model would mean the route in "Not now" (an MLX-backed model), which needs the user's OK.
 
 ### Status
+- 2026-12-01: **0.3.0 published; phase 5 done.** Merged (https://github.com/Visaug36/Elenath/pull/5) and
+  published by the Release workflow as a prerelease (https://github.com/Visaug36/Elenath/releases/tag/v0.3.0,
+  `Elenath-0.3.0.zip` with its SHA-256). CI was green on macOS 26 (tests, crash check with the chosen meaning
+  settings: 5 of 12 found, 182 MB after reading files and making vectors); the macOS 27 job failed only on the
+  scanned page (open item). The PR's own test job never got a runner (GitHub's macOS capacity) and can't be
+  re-run from here; its head differed from the tested commit by three screenshots. The user was given what to
+  try (docs/RELEASE_CHECKLIST.md, 5a) and asked for the diagnostics report, which measures meaning on their
+  Mac. Next: phase 6, Nano bot, with its contracts in docs/ARCHITECTURE.md first; its end is a stop point.
 - 2026-12-01: **Phase 5 built and reviewed; 0.3.0 dated.** The app layer is done (fused search opening at the
   passage, Related, the index's state and pause, diagnostics for both embedders) and the review for 0.3.0 is
   through (see its decision). 652 core tests pass locally, with the String Catalog, lint and the rules and

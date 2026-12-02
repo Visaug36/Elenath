@@ -15,15 +15,16 @@ You're building Elenath, a native macOS app that replaces the seven places I kee
    - Where my Ithil folder is (Ithil suggests ~/Documents/Ithil).
    - Which spaces to start with, and which of them are sealed (see Spaces).
    - Whether the repo is public or private, and the license (Ithil is MIT, copyright "Visaug36").
-4. My Mac is an M1 MacBook Air with 8 GB, on macOS 26.6 with Apple Intelligence turned on. Every feature must work fully there. Anything that needs macOS 27 is an extra behind an availability check, never a requirement.
+4. My Mac is an M1 MacBook Air with 8 GB, on macOS 27.2.1 with Apple Intelligence turned on (upgraded from 26.6 on 2026-12-02; I won't go back). Every feature must work fully there. macOS 27 is the only target.
 5. Check which macOS runner images and Xcode versions GitHub Actions offers today, then show me a plan for Phase 1 and wait for my OK.
 
 ## Architecture
-- Swift 6 and SwiftUI, with AppKit where SwiftUI falls short (the text editor, the board canvas, floating panels). Deployment target macOS 26.0, Apple silicon only (arm64, so drop Ithil's universal-binary check). Build with the newest stable Xcode the runners have, and put anything newer than macOS 26 behind availability checks.
-- No third-party packages. System frameworks only: Foundation Models, Natural Language, Vision, PDFKit, Swift Charts, Accelerate, and SQLite through the system's own library.
+- Swift 6 and SwiftUI, with AppKit where SwiftUI falls short (the text editor, the board canvas, floating panels). Deployment target macOS 27.0, Apple silicon only (arm64, so drop Ithil's universal-binary check). Build with the newest stable Xcode 27.x the runners have. No macOS 26 fallbacks or availability checks: remove them once nothing needs them.
+- No third-party packages. System frameworks only: Foundation Models, Core AI, Natural Language, Vision, PDFKit, Swift Charts, Accelerate, and SQLite through the system's own library. One bundled model file is allowed: a small open-source sentence-embedding model run with Core AI (see The index), its license recorded in the README and the About window. No Swift package in the Xcode project: Apple's coreai-models export tools and any Python run in a script or CI step and are never linked into the app.
 - Targets as in Ithil: `Elenath` (app), `ElenathCore` (static framework holding every piece of logic that can be tested without a window; no SwiftUI, no AppKit, no user-facing strings), `ElenathCoreTests` (Swift Testing, not hosted).
 - The language model, the embedder, the file system, the clock and notifications all sit behind small protocols, so everything runs on CI with fakes. CI runners have no Apple Intelligence, so no test may need the real model.
-- App Sandbox and Hardened Runtime on. Entitlements: user-selected read-write files and app-scope bookmarks only. No network entitlement and never the Private Cloud Compute entitlement, so macOS itself guarantees that nothing leaves the Mac.
+- App Sandbox and Hardened Runtime on. Entitlements: user-selected read-write files and app-scope bookmarks only. No network entitlement, never the Private Cloud Compute entitlement (`com.apple.developer.private-cloud-compute`), and nothing that lets another model provider in, so macOS itself guarantees that nothing leaves the Mac. `check-rules.sh` fails on any of them.
+- No Core Spotlight for notes (`SpotlightSearchTool`, or `CSUserQuery`'s semantic search): items given to Core Spotlight can appear in system-wide Spotlight search, which breaks sealing and "nothing leaves Elenath", and its scores can't be measured or fused with Elenath's. A documented way to keep the items private to Elenath needs my OK before it is used.
 - The main thread never waits on disk, the index or the model.
 - Logs use os.Logger. Note titles, note text, event titles, file names, paths and prompts are always .private. Logs, the diagnostics report and crash output never contain them.
 - Mac only for now. A Windows version may come later, so keep ElenathCore free of UI code and document every file format in docs/FORMAT.md. The folder is the contract another app could read.
@@ -64,6 +65,7 @@ Elenath/                              the library: one folder I choose on first 
 - library.json and space.json follow Ithil's LibraryStore: schema version with migrations, atomic writes, rolling backups, a safety copy in Application Support, recovery from the newest good backup with a message to me, and read-only opening of a newer schema.
 - Sanitize file and folder names (no / or :, no leading dots, a length limit).
 - Copying the library folder is a full backup, the calendar included. Opening it on another Mac restores everything; the index rebuilds itself.
+- **iCloud Drive is a supported location for the library, and my backup.** Files iCloud evicted from the Mac (Optimize Mac Storage) are never downloaded all at once by the indexer, never shown as missing and never overwritten; iCloud's own conflict copies (such as "Note 2.md") are handled like Finder edits; the index stays outside the library. Moving an existing library into iCloud Drive works through Settings. Onboarding and the README explain the setup: Optimize Mac Storage off, and Advanced Data Protection on so Apple can't read the files. If iCloud Drive can't be made safe, say so and recommend Time Machine instead.
 - `Calendar` is a reserved name, like `Inbox`: it is never a space.
 
 ## Spaces
@@ -86,29 +88,35 @@ Elenath/                              the library: one folder I choose on first 
 9. **Charts.** A chart is a small table plus a few settings, stored as text inside a note (a fenced `chart` block) or as an element on a board, and drawn with Swift Charts in the app's palette: bar, line, area, scatter, donut. Export as PNG or PDF.
 10. **Goals.** A goal is a note of kind `goal`, with an optional due date and parent goal. Any note can point at goals. A goal's page shows everything that points at it over time, its open tasks and when it last moved, so I can see what brings me closer to what.
 11. **The Sky.** A map of a space, or of all spaces that mix: notes are stars sized by their links, goals are bright stars, links are faint lines. Filter by tag, goal and time; click a star to preview the note. The layout is computed once in the background and cached. Nothing drifts or jitters. Provide a list alternative for VoiceOver.
-12. **Frames, for design work.** Fixed-size frames on a board (presets such as A4, square post, phone screen, Mac window) with their own background, text styles and color swatches, alignment guides, and export per frame. This is not Figma: no components, auto layout or prototyping. Ask before adding more.
+12. **Frames, for design work (after 1.0).** Fixed-size frames on a board (presets such as A4, square post, phone screen, Mac window) with their own background, text styles and color swatches, alignment guides, and export per frame. This is not Figma: no components, auto layout or prototyping. Ask before adding more.
 13. **Settings**, one window (General / Spaces / Calendar / Nano bot / Files): appearance Night / Dawn / Match System, the Capture hotkey, library folder, spaces and sealing, subjects with their colors, keywords and homes, default alert, first weekday, notifications, Bring in my Ithil calendar, Nano bot's permissions, self-test and index tools, launch at login, menu bar.
-14. **Onboarding** in the app's style: welcome, choose folder, create first spaces, notifications (explained before macOS asks), bring in an Ithil calendar if I have one, meet Nano bot (with its availability explained).
+14. **Onboarding** in the app's style: welcome, choose folder (with iCloud Drive as a backup explained: Optimize Mac Storage off, Advanced Data Protection on), create first spaces, notifications (explained before macOS asks), bring in an Ithil calendar if I have one, meet Nano bot (with its availability explained).
 15. **Menu bar extra**, one for everything: today and the next event with Open Files, Capture, the Inbox count, Open Elenath, Settings, Quit. Can be turned off.
 16. **Keyboard:** ⌘N new note, ⌘O jump to a note by title, ⌘F find, ⇧⌘F search everywhere, ⌘K Nano bot's command field, ⌘, Settings, and Ithil's calendar keys: ⌘1 / ⌘2 / ⌘3 Day, Week and Month from anywhere, ⌘T today (elsewhere it opens Today), ← / → previous and next, ⌘N a new event while the calendar shows (elsewhere a new note), Delete. The Inbox is ⌥⌘I. Everything is reachable by keyboard, with ⌘Z / ⇧⌘Z everywhere, including after Nano bot's changes and for events. Help menu: "Check for Updates…" and "Report an Issue…" open GitHub in the browser; the app itself never touches the network.
 
 ## The index (the retrieval layer)
 - The index is a derived cache that can be rebuilt at any time: one SQLite database per space, kept in Elenath's container and never inside the library, which may sit in a synced folder.
 - Chunk notes by Markdown structure (heading path plus paragraphs, roughly 200 to 300 tokens), PDFs by page (PDFKit), and images through Vision text recognition. Store each chunk's text and source range.
-- Keyword search uses FTS5. Meaning search uses one vector per chunk from the Natural Language framework (`NLContextualEmbedding`, mean-pooled and normalized) behind an `Embedder` protocol, compared by cosine similarity with Accelerate. Fuse the two rankings with reciprocal rank fusion.
-- Keyword search must work fully when no embedding model covers a language or its assets aren't on the Mac yet. Check at run time which scripts have a model; don't assume.
+- Keyword search uses FTS5. Meaning search uses one vector per chunk from a **bundled open-source sentence-embedding model** run with Core AI (Core ML only if Core AI can't run it, with the reason written down) behind the `Embedder` protocol, compared by cosine similarity with Accelerate, each index's vectors kept in one block of memory. Fuse the two rankings with reciprocal rank fusion.
+  - Candidates (English only): bge-small-en-v1.5, snowflake-arctic-embed-s and e5-small-v2, with all-MiniLM-L6-v2 as the baseline, and Apple's `NLContextualEmbedding` (0.3.0's embedder) as the score to beat. Nothing over about 150 M parameters: 8 GB also has to hold Apple's language model. Each license must allow bundling in a public MIT app.
+  - Each is set up right before it is compared: its own query and passage prefixes and its own pooling, exported with a sequence length that holds a whole chunk (up to 1,600 characters), and a tokenizer written in Swift and tested against the reference tokenizer's output on a fixed set of texts.
+  - The model file is committed, or rebuilt reproducibly by CI, and its SHA-256 is checked at build time. No network at run time.
+  - The table and the pick are shown to me before switching. If none clearly beats Apple's model, Apple's stays.
+  - After switching, the model stamp rebuilds the index once while keyword search keeps working; the threshold and Related are tuned again on the new benchmark. The model loads only while indexing or searching and unloads after a minute idle, and Elenath stays under 400 MB with it loaded.
+- My notes are in English only (2026-12-02). Keyword search must still work fully for any text no embedding model covers.
 - Indexing is incremental (content hashes), runs in the background, can be paused, and is stamped with the embedder's identifier and revision so it rebuilds itself when that changes. Settings has "Rebuild Index".
-- Measure retrieval instead of assuming it: keep a small set of demo questions with the notes they should find, run it in the self-test on the real embedder, and use the score to choose between embedder options.
+- Measure retrieval instead of assuming it: an invented benchmark of at least 50 questions with the notes they should find (easy paraphrases, medium, and hard ones in different words) plus 20 unrelated questions for stray results. For each embedder it reports recall@1, recall@5, MRR, strays per unrelated question, the app size it adds, memory while indexing and while searching, and the time to embed 1,000 chunks on the runner. It chooses between embedders, runs in the self-test on the real one, and runs in the diagnostics on my Mac.
 - Open tasks, backlinks, tags and related notes are all read from this index.
 - An event's files are indexed into its subject's home space, so sealing applies to them.
 - All retrieval for Nano bot goes through this index so sealing holds. Never hand the model a system-wide search tool.
 
 ## Nano bot
 Nano bot is a small assistant, not a genius: Apple's on-device model has about 3 billion parameters and a context window of a few thousand tokens. Design for that. Swift code runs the show and the model fills in typed blanks.
-- **Engine.** Apple's on-device system model through the Foundation Models framework, behind our own `BotModel` protocol. On-device only: never Private Cloud Compute, never a server model. The floor is my Mac, an M1 MacBook Air with 8 GB. The system owns the model's memory; Elenath loads no weights itself.
+- **Engine.** Apple's on-device system model through the Foundation Models framework, behind our own `BotModel` protocol. On-device only: never Private Cloud Compute (`PrivateCloudComputeLanguageModel`), never a server model, never another provider through the `LanguageModel` protocol. The floor is my Mac, an M1 MacBook Air with 8 GB. The system owns the language model's memory; Elenath loads no language-model weights itself.
+- **macOS 27.** The on-device model was rebuilt for 27, so every prompt is tested on it again. Use what fits: a `LanguageModelSession.DynamicProfile` per job (its instructions and tools switched inside one session), image input with `Attachment` (Nano bot can read a photo of a whiteboard), the new error types (`LanguageModelError`, `SystemLanguageModel.Error`, `LanguageModelSession.Error`), a response's `usage` for token counts, and the Evaluations framework for the self-test and benchmarks.
 - **Availability and errors.** Check `SystemLanguageModel.default.availability` and give every unavailable case a plain explanation and a way forward: device not eligible, Apple Intelligence turned off (show where to turn it on), model still downloading. Handle every generation error the same way: unsupported language, guardrail refusal (my Red Cross notes may mention injuries and first aid), context exceeded. A note Nano bot can't process is never lost or blocked. Everything else in Elenath works fully without Nano bot.
 - **Every job is a pipeline.** Retrieve candidates in Swift, ask the model one small question with guided generation (`@Generable` types and constrained choices, such as "one of these folder IDs"), validate the result, then propose. Structure always comes from guided generation; never parse it out of free-form text. No job may depend on the model knowing facts about the world.
-- **Budget.** Read the context size at run time and never hard-code it (4,096 tokens was the figure on macOS 26; reports for macOS 27 differ). Count tokens with the framework where it can, reserve room for the answer, chunk and reduce long inputs, and use a fresh session per job.
+- **Budget.** Design for 4,096 tokens, the floor on my M1, even when the Mac reports more: `contextSize` prints 8,192 in Apple's macOS 27 example, but Apple says it depends on the hardware. Read it at run time and never hard-code it. Count tokens with the framework (`tokenCount(for:)`, `usage`), reserve room for the answer, chunk and reduce long inputs, and use a fresh session per job.
 - **Jobs:**
   1. *File*: for each Inbox item, propose a space, folder, title and tags with a one-line reason. When unsure, leave it in the Inbox with a question for me.
   2. *Link*: propose links to related notes, chosen from retrieval candidates.
@@ -131,7 +139,7 @@ Nano bot is a small assistant, not a genius: Apple's on-device model has about 3
 ## Calendar
 Elenath does everything Ithil 1.0.0 does. Ithil's CLAUDE.md (Features, Quality bar, decisions log) and its docs/RELEASE_CHECKLIST.md are the checklist. Nothing is dropped silently: if something doesn't fit, ask me.
 - **What it covers:** Week (the default), Day and Month views, with the mini month, Up next and subjects with visibility toggles; events with every field (title, date, time or all-day, the event's own time zone, subject, location, alert, repeat with "this event or all future ones", notes); subjects with colors and Quick Add keywords; search; notifications that fire while the app is quit ("{Title} in 10 min", "time · location · N files", with "Open Files"); a Finder folder per event occurrence with drop, Quick Look, Show in Finder and live watching; drag to move and resize; undo; Ithil's keyboard shortcuts and menu bar items.
-- **Port, don't rewrite.** IthilCore's code and its tests come across into ElenathCore (renamed where names clash), and Ithil's views into the app, adapted to Elenath's AppModel, undo and macOS 26. The product rules in Ithil's decisions log still hold. The screens are in Ithil's docs/DESIGN.md and are written into Elenath's before they are built.
+- **Port, don't rewrite.** IthilCore's code and its tests come across into ElenathCore (renamed where names clash), and Ithil's views into the app, adapted to Elenath's AppModel, undo and macOS 27. The product rules in Ithil's decisions log still hold. The screens are in Ithil's docs/DESIGN.md and are written into Elenath's before they are built.
 - **Storage:** the `Calendar` folder in the library keeps Ithil's format on disk unchanged: `.ithil/events.json` with its schema version, migrations, backups, safety copy and recovery, and the dated event folders with their markers. So one folder is still my whole backup, and the Calendar folder stays a valid Ithil folder. Documented in docs/FORMAT.md. Elenath's own calendar settings (each subject's home) live in library.json, so events.json stays exactly Ithil's.
 - **Each subject has a home:** a space and a folder. Notes for an event go there, a note can be linked to one occurrence (`event` in its front matter; "Notes for this lecture"), and an event's files are indexed into that space. An event's sealing follows its subject's home.
 - **The sealing exception** is in Spaces: title, time, location, file count and Open Files cross to the calendar, Today, notifications and the menu bar; nothing else does.
@@ -149,56 +157,103 @@ Elenath does everything Ithil 1.0.0 does. Ithil's CLAUDE.md (Features, Quality b
 - No design export exists for Elenath. Before building each new screen (editor, Inbox and capture panel, the calendar, Nano bot panel and proposal cards, search, boards, charts, the Sky, onboarding, settings), write it into docs/DESIGN.md the way Ithil's screens are written: tokens, sizes, symbols, states.
 - Nano bot's mark is `sparkles` in the moonlight tint. Its proposals sit on `BackgroundRaised` cards, and only the Accept button is amber.
 - App icon: draw three options as SVG in the style of Ithil's icon (the same night sky, hill and small stars, with a constellation where Ithil has its moon), render them, show me, and wait for my pick.
-- On macOS 26 and later the system draws Liquid Glass. Content keeps its opaque token backgrounds, as in Ithil (no glass on glass).
+- macOS 27 draws Liquid Glass (it changed again in 27, and so did app icons). Content keeps its opaque token backgrounds, as in Ithil (no glass on glass). Every screen is checked in Night and Dawn on 27 in the screenshots. If the app icon looks boxed in the Dock or Finder, it gets an Icon Composer `.icon`.
 
 ## Quality bar
-- No lag on an M1 MacBook Air with 8 GB: launches in under a second with 10,000 notes; typing never stutters in a 1 MB note; search-as-you-type answers within 100 ms across 20,000 chunks; switching weeks and months stays instant with 5,000 events; copying a 2 GB file into an event never freezes the UI; panning a board with 5,000 elements stays smooth; Elenath's own memory stays under 400 MB in normal use.
+- No lag on an M1 MacBook Air with 8 GB: launches in under a second with 10,000 notes; typing never stutters in a 1 MB note; search-as-you-type answers within 100 ms across 20,000 chunks; switching weeks and months stays instant with 5,000 events; copying a 2 GB file into an event never freezes the UI; panning a board with 5,000 elements stays smooth; Elenath's own memory stays under 400 MB in normal use, the embedding model loaded included.
 - Notifications fire while Elenath is quit.
 - Never lose a keystroke: tests interrupt writes midway and the note must survive.
 - Accessibility: VoiceOver labels everywhere, full keyboard access, Reduce Motion and Increase Contrast respected, text at WCAG AA contrast in both themes.
 - Localization-ready: every string in a String Catalog, English first.
 - Tests (Swift Testing) for: storage, migrations and corruption recovery; name sanitizing; front matter round-trips that preserve unknown keys and bodies byte for byte; link resolution and rename repair; conflict handling; hostile and huge input (Markdown, front matter, chat exports, documents, settings files); the calendar's date math, DST, recurrence, time zones, Quick Add parsing, folder naming and event file operations (Ithil's tests, ported); bringing in an Ithil folder (counts, run twice, a newer schema); the chunker; hybrid ranking with a fake embedder; sealing leak tests, the calendar exception included; every Nano bot pipeline against a scripted fake model; proposal apply and undo; board geometry; chart parsing.
 - A crash check on CI: the `-demo` app runs a scripted pass through its screens and actions, and CI fails if it crashes.
+- CI gates on the `xcode-27` image with the newest stable Xcode 27.x: rules, lint, tests, String Catalog, Release archive, zero warnings and the crash check. The Screenshots and Release workflows run there too. No `macos-26` jobs.
+- **Never merge unless every required job passed on the exact commit being merged.** If a job gets no runner, re-run it and wait.
 - Before every release, an independent review for errors and security problems (docs/RELEASE_CHECKLIST.md).
 - Zero warnings. Format with swift-format.
 - A `-demo` launch argument loads an invented sample library (Uni, a sealed Red Cross space, Ideas, a week of events), a scripted fake model and a fixture Ithil folder into a temporary folder, for screenshots and testing. It never touches real data and never schedules real notifications.
 
 ## Repo
 - Bundle ID `io.github.visaug36.Elenath`.
-- README.md: icon, one-line pitch, screenshots, features, download and first-launch steps (the app isn't notarized, so explain System Settings > Privacy & Security > Open Anyway, and say up front "download Elenath-x.y.z.zip, not Source code"), how files are stored (the folder tree), what Nano bot needs and can't do, privacy, backup and moving to a new Mac, uninstall, FAQ, license, and a note that "Elenath" is Sindarin from J.R.R. Tolkien's writings and the project isn't affiliated with the Tolkien Estate.
+- README.md (with the bundled embedding model's license, also in the About window): icon, one-line pitch, screenshots, features, download and first-launch steps (the app isn't notarized, so explain System Settings > Privacy & Security > Open Anyway, and say up front "download Elenath-x.y.z.zip, not Source code"), how files are stored (the folder tree), what Nano bot needs and can't do, privacy, backup and moving to a new Mac, uninstall, FAQ, license, and a note that "Elenath" is Sindarin from J.R.R. Tolkien's writings and the project isn't affiliated with the Tolkien Estate.
 - docs/: DESIGN.md, ARCHITECTURE.md, FORMAT.md, IMPORT.md, RELEASE_CHECKLIST.md. CHANGELOG.md (Keep a Changelog and SemVer). If the repo is public, add the community files Ithil has.
 - CI (GitHub Actions) as in Ithil: swift-format lint, tests, a Release archive, the String Catalog check, and failure on any warning, on every push and pull request.
 - Workflows have the least permissions they need and pinned actions, and nothing a pull request from a fork can use to push, release or read secrets. No new personal data in the history (the past is left as it is; see the log).
 - A Screenshots workflow from Phase 1 on, so every phase's pull request shows me real screenshots from `-demo`. I often review from my phone.
-- Releases: an arm64 Release build, zipped with ditto, with its SHA-256, attached to a GitHub Release with notes from CHANGELOG. Ad-hoc signed. Tag pushes are refused in this environment (see Ithil's log), so first try having the workflow create the tag and the release itself when the version changes on `main`. If that can't work, do it Ithil's way: I create the tag from the Releases page, and you tell me exactly what to tap. You may publish 0.x prereleases yourself after a phase is merged; 1.0.0 only when I say so.
+- Releases: an arm64 Release build, zipped with ditto, with its SHA-256, attached to a GitHub Release with notes from CHANGELOG. Ad-hoc signed; if folder access or notification permission doesn't survive installing a release over the last one, sign with a stable self-signed certificate kept as a CI secret, and document it. Tag pushes are refused in this environment (see Ithil's log), so first try having the workflow create the tag and the release itself when the version changes on `main`. If that can't work, do it Ithil's way: I create the tag from the Releases page, and you tell me exactly what to tap. You may publish 0.x prereleases yourself after a phase is merged; 1.0.0 only when I say so.
 - scripts/install.sh builds Release locally and copies it to /Applications.
 - Never commit: my notes, anything from my real library or Ithil folder, design references, secrets, personal info, absolute paths, xcuserdata, DerivedData. Demo content is invented.
 
 ## How to work
 - **Environment** (the same as for Ithil): you work in a Linux cloud container without Xcode, so GitHub Actions is the compiler and test runner. Write each module's API contract in docs/ARCHITECTURE.md first, implement against it, have it reviewed independently, integrate, and let CI on the pushed branch judge. Read failures from the xcresult summary and swift-format's printed patch.
 - **Look things up.** Foundation Models, Liquid Glass and the other 2025 and 2026 APIs are newer than what you remember, and they changed again in macOS 27. Read Apple's current documentation before coding against them.
-- **Phases.** Each ends with CI green, screenshots, updated docs and CHANGELOG, this log updated, and a short list of what I should try. Order changed on 2026-11-15: the review, then the calendar, then search by meaning, then Nano bot, so Nano bot is built into the finished app.
+- **Phases.** Each ends with CI green, screenshots, updated docs and CHANGELOG, this log updated, and a short list of what I should try. Order changed on 2026-11-15: the review, then the calendar, then search by meaning, then Nano bot, so Nano bot is built into the finished app. Changed again on 2026-12-02: macOS 27 and real search by meaning before Nano bot; Goals before the Sky; Frames after 1.0.
   1. Foundation (done, 0.0.1).
   2. Notes (done, 0.1.0). **Stop point: I install it and move my notes in.**
   3. Review: test the whole app and repo for errors and security problems with an independent reviewer; fix each finding with a test; add the crash check to CI. Release 0.1.1, then tell me plainly what only I can test on my Mac.
   4. Calendar: Ithil moves in (see Calendar), with the leak tests extended to the calendar exception. Release 0.2.0.
   5. Meaning: chunking, the embedder, hybrid search, related notes, PDF and image text (event files included), and the leak tests extended to suggestions. Release 0.3.0.
-  6. Nano bot: the engine and availability, the File, Link, Tidy, Summarize and Ask jobs, the calendar tools and event proposals, proposals, undo and the activity log, learning, the self-test, and the leak tests extended to prompts. Release 0.4.0. **Stop point: I run the self-test and send you the report, and you tune from it.**
-  7. Boards and charts.
-  8. Goals and the Sky, with the Spark and Review jobs.
-  9. Frames, an accessibility pass and polish. Get 1.0.0 ready, but don't publish it until I say so.
+  6. macOS 27, real search by meaning, a backup and a tighter process: macOS 27 as the only target and CI on `xcode-27`; Apple's macOS 27 changes read and adopted where they fit (written in docs/ARCHITECTURE.md); scanned pages read again on 27; a bundled sentence-embedding model chosen on a benchmark of 50+ questions, vectors in one block of memory; diagnostics for what only my Mac can answer; iCloud Drive as a supported, tested location; the calendar's toolbar arrows and `[[Space/Title]]` links after a Finder rename. Release 0.3.1.
+  7. Nano bot, on macOS 27: the engine and availability, the File, Link, Tidy, Summarize and Ask jobs, the calendar tools and event proposals, proposals, undo and the activity log, learning, the self-test, and the leak tests extended to prompts. Release 0.4.0. **Stop point: I run the self-test and send you the report, and you tune from it.**
+  8. Boards and charts.
+  9. Goals, with the Spark and Review jobs: the goal page answers "what brings me closer to what".
+  10. The Sky, the extra on top of Goals.
+  11. An accessibility pass and polish. Get 1.0.0 ready, but don't publish it until I say so. Frames come after 1.0.
 - **Before every release,** repeat the review of phase 3 (docs/RELEASE_CHECKLIST.md).
 - **My reports come first:** when my diagnostics report or bug reports arrive, they come before the phase in progress.
 - **Working mode.** Carry each phase through to merged and green yourself, and push after each one. Wait for me only at the stop points, and when a product decision is unclear. In that case ask me instead of guessing.
 - Don't start a phase while the one before it has known bugs.
 
 ## Not now
-A Windows or phone version, sync between devices, a different local model (if Apple's proves too weak, the route is an MLX-backed model behind `BotModel`, but it adds a package and a model download, so ask first), changes to the Ithil repo (it stays at 1.0.0), sharing or collaboration.
+A Windows or phone version, sync between devices, a different local language model (if Apple's proves too weak, the route is a model run with Core AI behind Foundation Models' `LanguageModel` protocol, not MLX; it adds a bundled model, so ask first), Core Spotlight, Frames before 1.0, changes to the Ithil repo (it stays at 1.0.0), sharing or collaboration.
 
 ## Decisions & status log
 Keep this section current. Newest first.
 
 ### Decisions
+- **macOS 27, real search by meaning, a backup and a tighter process (user, 2026-12-02).** Nano bot is paused:
+  this comes first, as one phase (6), released as 0.3.1, and Nano bot (0.4.0) starts after it, on macOS 27.
+  The user's terms:
+  - The Mac is on macOS 27.2.1 now and stays there: macOS 27 is the only target, CI gates on `xcode-27` with no
+    `macos-26` jobs, and the Linux toolchain for ElenathCore follows the Swift in that Xcode.
+  - The user installs 0.3.0 on macOS 27 and sends its diagnostics report; when it arrives, it comes first.
+  - The Ithil calendar is gone (the app and its folder were deleted): there is nothing to bring in, and the
+    user adds their events again in Elenath. Bring In stays in the app.
+  - English only: the languages question is closed.
+  - "5 of 12 isn't good enough: Nano bot's linking, filing and answering all start from this search." A small
+    open-source sentence-embedding model is bundled and run with Core AI, chosen on a benchmark of at least 50
+    questions; the table and the pick go to the user before switching, and Apple's model stays if none
+    clearly beats it.
+  - iCloud Drive becomes a supported, tested location for the library, as the user's backup (Time Machine is
+    the recommendation if it can't be made safe).
+  - Never merge unless every required job passed on the exact commit being merged: 0.3.0 was merged while its
+    PR's test job never got a runner.
+  - Releases are ad-hoc signed, so "install the next release over this one" goes on the test list; if folder
+    access or notification permission doesn't survive it, releases get a stable self-signed certificate kept
+    as a CI secret.
+  - Small fixes: back and forward leave the toolbar while the calendar shows (⌘[ and ⌘] still work);
+    `[[Space/Title]]` links survive a space folder renamed in Finder, before Nano bot writes links.
+  - After Nano bot: Goals before the Sky, Frames after 1.0. The route to a stronger local language model is
+    Core AI behind `LanguageModel`, not MLX; still ask first. No Core Spotlight for notes.
+- **Facts read for it (2026-12-02; not decisions, here so they aren't looked up twice):**
+  - `actions/runner-images`: Xcode 27 is now generally available. The `xcode-27` image (macOS 27.0.1) has
+    Xcode 27.0, 27.1 (the default) and 27.2 (27B52, macOS 27.2 SDK), but no Metal Toolchain (an `.aimodel` in
+    an Xcode target needs it) and no `uv`. Swift is at 6.4.0 to 6.4.3; the one in Xcode 27.2 is read on CI.
+  - Core AI (macOS 27.0): `.aimodel` files are made with Apple's Python packages (`coreai-torch` 0.4.3 and
+    `coreai-core` 1.0.0b3, a beta), loaded with `AIModel(contentsOf:)` (specialized for the device first,
+    which can take a while; `AIModelCache`, and `coreai-build` ahead of time) and run with
+    `InferenceFunction.run(inputs:)` on `NDArray`s. Apple's coreai-models catalog (BSD-3) has an encoder recipe
+    (RoBERTa) to adapt; its Embedding Gemma (308 M) and Qwen3-Embedding (600 M) are over the 150 M cap.
+  - The four candidates are BERT encoders with the same 30,522-word uncased vocabulary and 512 positions:
+    bge-small-en-v1.5 (MIT, 33 M), snowflake-arctic-embed-s (Apache-2.0, 33 M), e5-small-v2 (MIT, 33 M) and
+    all-MiniLM-L6-v2 (Apache-2.0, 23 M). One Swift WordPiece tokenizer serves all four.
+  - Foundation Models on 27: `LanguageModelSession.DynamicProfile`, `Attachment` for images,
+    `LanguageModelError`, `SystemLanguageModel.Error` and `LanguageModelSession.Error`, the `LanguageModel`
+    protocol with Core AI and MLX adapters, `PrivateCloudComputeLanguageModel` (entitlement
+    `com.apple.developer.private-cloud-compute`), Vision's `OCRTool` for prompts, and the Evaluations framework.
+  - Vision lists no new text-recognition API for 27 (`RecognizeDocumentsRequest` came with 26).
+  - This session can neither re-run a job nor start a workflow by hand: both answer HTTP 403 ("Resource not
+    accessible by integration").
 - **The review for 0.3.0 (2026-12-01)**, wider than section R as the user asked: three independent reviewers
   (A: security, sealing and untrusted input; B: every feature against this brief; C: performance against the
   quality bar, accessibility and localization). The usage limit stopped C once; it was resumed. Of 39
@@ -428,18 +483,17 @@ Keep this section current. Newest first.
 - **Ithil (user, 2026-11-10):** Elenath looks like Ithil, and Nano bot can read Ithil's data.
 
 ### Open items
-- Not answered yet: which other languages besides English. Keyword search is built for space-separated words first, with the trigram table for anything else.
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
-- The Liquid Glass app icon for macOS 26 (an Icon Composer `.icon` file) is not planned; the AppIcon set is used, as in Ithil.
-- Not verified (the page is blocked here): whether GitHub has declared the `xcode-27` image generally available.
-- Whether the embedder and the model cover the other languages, once they are known.
-- Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the embedding assets arrive without a network entitlement? Do the folder bookmarks survive an update to a new ad-hoc-signed build? Version 0.1.0's diagnostics report (Settings › Files › Run Diagnostics) answers the first two; ask the user for it at the stop point.
-- Not covered yet: a space folder renamed in Finder breaks links written as `[[Space/Title]]` in other spaces (renaming the space in Elenath rewrites them). The banner only offers notes that moved inside one space.
-- From the review for 0.3.0, planned for later: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch); keeping each index's vectors in one block of memory and scoring them with one matrix product, and refreshing the vector cache by note instead of reloading a space's vectors when they change (review C, 9 and 5).
-- On the macOS 27 runner, Vision recognizes no text on a scanned page drawn from a PDF (pictures work); on macOS 26 it does. Check again when the user moves to macOS 27.
-- Search by meaning is limited by Apple's small models: on the benchmark it finds 5 of 12 questions' notes. The user's diagnostics report measures both embedders on their Mac; tune `Retrieval.defaultSettings` from it if it differs. A stronger model would mean the route in "Not now" (an MLX-backed model), which needs the user's OK.
+- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their OK on the phase 6 plan.
+- Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
+- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); Vision's empty text for a scanned page on the macOS 27 runner (pictures work); the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
+- Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-02: **New phase 6 from the user: macOS 27, real search by meaning, a backup and a tighter process
+  (0.3.1); Nano bot paused until after it.** CLAUDE.md is updated (the Mac, Architecture, Data, the index,
+  Nano bot, Calendar, Design, Quality bar, the phases, Not now, this log). The plan was shown to the user;
+  nothing is built until they say OK. The 0.3.0 diagnostics report from macOS 27 comes first when it arrives.
 - 2026-12-01: **0.3.0 published; phase 5 done.** Merged (https://github.com/Visaug36/Elenath/pull/5) and
   published by the Release workflow as a prerelease (https://github.com/Visaug36/Elenath/releases/tag/v0.3.0,
   `Elenath-0.3.0.zip` with its SHA-256). CI was green on macOS 26 (tests, crash check with the chosen meaning

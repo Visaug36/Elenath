@@ -8,8 +8,8 @@
 # x86_64, where the project is developed; other systems get Swift from https://www.swift.org/install/.
 set -euo pipefail
 
-# Swift 6.3.3 is the compiler in Xcode 26.6, which CI builds with. Keep them in step.
-version="6.3.3"
+# Swift 6.4.2 is the compiler in Xcode 27.2, which CI builds with. Keep them in step.
+version="6.4.2"
 folder="${1:-$HOME/.cache/elenath/swift-$version}"
 
 if [[ -x "$folder/usr/bin/swift" ]]; then

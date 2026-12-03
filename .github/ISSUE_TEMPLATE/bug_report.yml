@@ -37,7 +37,7 @@ body:
     attributes:
       label: macOS version
       description:  → About This Mac.
-      placeholder: "macOS 26.6"
+      placeholder: "macOS 27.2"
     validations:
       required: true
   - type: dropdown

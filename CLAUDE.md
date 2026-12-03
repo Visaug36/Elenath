@@ -211,6 +211,26 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Phase 6 as built so far (2026-12-03):**
+  - **macOS 27 only:** the deployment target is 27.0, and CI, the crash check, Screenshots and Release all run
+    on `xcode-27` with the newest stable Xcode 27.x. The `macos-26` gate and the second job are gone. The Linux
+    toolchain is Swift 6.4.2, the one in Xcode 27.2 (`scripts/dev/bootstrap-swift.sh`).
+  - **check-rules rule 7:** the Private Cloud Compute and network entitlements are named when they appear, and
+    code may not use another language model (`PrivateCloudComputeLanguageModel`, `CoreAILanguageModel`,
+    `MLXLanguageModel`, or a type of ours conforming to `LanguageModel`), Core Spotlight or the network.
+    Comments don't count. `check-rules-test.sh` plants each of these.
+  - **Screenshots never push:** the workflow uploads its images as the `screenshots` artifact, and
+    `scripts/screenshots/fetch.sh` copies the newest ones for a branch into docs/images, to be committed by
+    hand. Before, the workflow's own push started no CI run, so the commit at a PR's head had none of its own.
+- **Answers to the phase 6 plan (user, 2026-12-02):** the plan stands.
+  - The model file: only the one picked is committed, never the candidates. Use the smaller weights if the
+    score holds, with the license file beside it.
+  - A job that gets no runner: the user asked for an empty commit to start a fresh run. This environment
+    doesn't allow commits made only to restart CI, so the next real commit starts one, and when there is none
+    the user is asked to tap "Re-run failed jobs".
+  - Signing stays ad hoc until the update test shows it's needed.
+  - The Metal Toolchain download is cached in CI once a model is part of the build (6.6). Nothing needs it
+    before then.
 - **macOS 27, real search by meaning, a backup and a tighter process (user, 2026-12-02).** Nano bot is paused:
   this comes first, as one phase (6), released as 0.3.1, and Nano bot (0.4.0) starts after it, on macOS 27.
   The user's terms:
@@ -235,6 +255,19 @@ Keep this section current. Newest first.
     `[[Space/Title]]` links survive a space folder renamed in Finder, before Nano bot writes links.
   - After Nano bot: Goals before the Sky, Frames after 1.0. The route to a stronger local language model is
     Core AI behind `LanguageModel`, not MLX; still ask first. No Core Spotlight for notes.
+- **Facts from the first macOS 27 runs (2026-12-03; not decisions):**
+  - The `xcode-27` runner builds with Xcode 27.2 (27B52) and Swift 6.4.2. Each CI job takes about 5 minutes.
+  - **A scanned page on the macOS 27 runner, drawn at about 2,300 × 3,000 pixels:**
+    - The accurate request fails: an unknown error with language detection, and an E5RT compile error with
+      the Mac's own languages.
+    - The fast level finds nothing. The text may be under its default minimum height (1/32 of the image).
+    - `RecognizeDocumentsRequest` fails as well.
+    - Drawing the page in RGB instead of gray changes none of this.
+    - The 1,600 × 400 picture test passes, so the size, or the runner's virtual machine, is the suspect.
+    - Next to try: smaller drawings, tiles, and the fast level with a lower minimum text height.
+  - "A reading that takes too long is given up" failed once on 27 (it took over 4 seconds), in the run that
+    also made the probe's eight Vision requests. It is being watched. If it fails again, the deadline gets a
+    Dispatch timer instead of `Task.sleep` on the cooperative pool.
 - **Facts read for it (2026-12-02; not decisions, here so they aren't looked up twice):**
   - `actions/runner-images`: Xcode 27 is now generally available. The `xcode-27` image (macOS 27.0.1) has
     Xcode 27.0, 27.1 (the default) and 27.2 (27B52, macOS 27.2 SDK), but no Metal Toolchain (an `.aimodel` in
@@ -484,12 +517,22 @@ Keep this section current. Newest first.
 
 ### Open items
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
-- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their OK on the phase 6 plan.
+- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their word to continue phase 6 (paused on 2026-12-03 at their request).
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
-- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); Vision's empty text for a scanned page on the macOS 27 runner (pictures work); the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
+- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); Vision failing on a scanned page on the macOS 27 runner (pictures work; see the facts of 2026-12-03), and the timing test that failed once there; the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-03: **Phase 6 started, then paused at the user's request** ("finish the current mini task then
+  stop and wait for me to tell you to continue").
+  - Done on `claude/new-session-fplgmb`:
+    - macOS 27 only (6.1). The Metal Toolchain cache waits until a model is part of the build.
+    - Screenshots come as an artifact, copied in with `fetch.sh` (6.2).
+    - check-rules rule 7.
+    - The Linux toolchain is at 6.4.2.
+  - CI on the first macOS 27 commits failed only on the scanned page (known) and, once, on a timing test
+    (watched). There was also a probe that failed on purpose; it has been taken out again.
+  - Next, when the user says continue: the scanned page on 27 (6.3), then the benchmark (6.4).
 - 2026-12-02: **New phase 6 from the user: macOS 27, real search by meaning, a backup and a tighter process
   (0.3.1); Nano bot paused until after it.** CLAUDE.md is updated (the Mac, Architecture, Data, the index,
   Nano bot, Calendar, Design, Quality bar, the phases, Not now, this log). The plan was shown to the user;

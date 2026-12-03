@@ -31,10 +31,14 @@ comments are the detail.
   needs Apple Intelligence.
 - **Logs** go through `CoreLog`, which is `os.Logger` on macOS. Note titles, note text, file names and prompts
   are always private.
-- **No third-party packages, no network.** `scripts/check-rules.sh` fails the build on a Swift package, on a UI
-  import in `ElenathCore`, and on any entitlement beyond the App Sandbox, app-scope bookmarks and user-selected
-  read-write files, both in the project and in the built app.
-- **macOS 26.0 is the deployment target, arm64 only.** Anything newer sits behind an availability check.
+- **No third-party packages, no network, one language model.** `scripts/check-rules.sh` fails the build on a
+  Swift package, on a UI import in `ElenathCore`, on any entitlement beyond the App Sandbox, app-scope bookmarks
+  and user-selected read-write files (naming Private Cloud Compute and the network ones), both in the project
+  and in the built app, and on code that would let something leave the Mac: a language model other than
+  Apple's on-device one, Core Spotlight, or network code (rule 7). `scripts/check-rules-test.sh` plants each
+  kind of violation and fails if one gets through.
+- **macOS 27.0 is the deployment target, arm64 only**, with no availability checks: the macOS 27 SDK is used
+  as it is. CI builds with the newest stable Xcode 27.x on GitHub's `xcode-27` runner (see "macOS 27").
 
 ### ElenathCore builds without a Mac
 
@@ -45,6 +49,22 @@ and it keeps the door open for the folder format to be read on another platform.
 - Code that only exists on Apple platforms sits behind `#if canImport(…)` with a plain fallback (the Trash,
   `os.Logger`), or behind a protocol whose Apple implementation is the only one that imports the framework.
 - Tests never depend on the machine's time zone, locale, current date or home folder.
+- The Linux toolchain is the Swift that Xcode 27.2 has (`scripts/dev/bootstrap-swift.sh`; CI prints
+  `xcrun swift --version` when it selects Xcode).
+
+## macOS 27
+
+From version 0.3.1 Elenath runs on macOS 27 only (the user's Mac moved to 27.2.1 on 2026-12-02). What macOS 27
+changed, read in Apple's documentation, and what Elenath does with it:
+
+| Area | What changed | What Elenath does |
+|---|---|---|
+| Foundation Models | The on-device model was rebuilt. `SystemLanguageModel.contextSize` reports the window (Apple's example prints 8,192; it depends on the hardware); `tokenCount(for:)` and a response's `usage` count tokens. `LanguageModelSession.DynamicProfile` switches instructions and tools inside one session; `Attachment` passes images; errors are `LanguageModelError`, `SystemLanguageModel.Error` and `LanguageModelSession.Error`; the Evaluations framework scores models. | Phase 7 (Nano bot) is built on 27 from the start: a profile per job, images through `Attachment`, every error type handled, prompts designed for 4,096 tokens with the size read at run time, every prompt re-tested on 27 through the self-test. |
+| Other models in Foundation Models | The `LanguageModel` protocol lets any model, on a server or on the device, answer a session: `PrivateCloudComputeLanguageModel` (with the `com.apple.developer.private-cloud-compute` entitlement), `CoreAILanguageModel`, `MLXLanguageModel`. | Not used. Nano bot is Apple's on-device model only; check-rules fails on the entitlement, on those types and on a type of ours conforming to `LanguageModel`. A stronger local model would come through Core AI behind `LanguageModel`, and only with the user's OK. |
+| Core AI (new) | Runs `.aimodel` files on the CPU, GPU and Neural Engine. `AIModel(contentsOf:)` specializes a model for the device and caches it (`AIModelCache.default`; an OS update clears it); `InferenceFunction.run(inputs:)` works on `NDArray`s. Xcode compiles an `.aimodel` in a target and needs the Metal Toolchain for it; `coreai-build` compiles ahead of time into one `.aimodelc` per chip. Models are made with Apple's Python packages (`coreai-torch`). | Runs the bundled sentence-embedding model (phase 6, "Meaning"). The candidates are exported by a CI job, never by the app; the Metal Toolchain is cached in CI once a model is part of the build. |
+| Vision | No new text-recognition request (`RecognizeDocumentsRequest` came with 26). `OCRTool` lets a Foundation Models session read text in an image. | Scanned pages and pictures are read as before; why a scanned page gave no text on the macOS 27 runner is found and fixed in phase 6. `OCRTool` is for Nano bot's tools, if any. |
+| The look | Liquid Glass and app icons changed again. | Content keeps its opaque token backgrounds (no glass on glass). Every screen is checked in Night and Dawn on 27 in the screenshots; the icon gets an Icon Composer `.icon` if it looks boxed. |
+| Spotlight | `SpotlightSearchTool` and `CSUserQuery`'s semantic search reach what apps gave Core Spotlight. | Not used: items given to Core Spotlight can appear in system-wide search, past every seal (check-rules rule 7). |
 
 ## Foundations (`ElenathCore/`): built
 

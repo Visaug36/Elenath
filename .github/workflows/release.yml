@@ -45,7 +45,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  XCODE_MAJOR: "26"
+  XCODE_MAJOR: "27"
 
 jobs:
   plan:
@@ -128,7 +128,7 @@ jobs:
     name: Build
     needs: plan
     if: needs.plan.outputs.publish == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     permissions:
       contents: read
@@ -199,7 +199,7 @@ jobs:
           {
             echo
             echo "_This build isn't notarized. On first launch, open **System Settings → Privacy & Security**"
-            echo "and click **Open Anyway** next to the message about Elenath. It needs macOS 26 on Apple silicon._"
+            echo "and click **Open Anyway** next to the message about Elenath. It needs macOS 27 on Apple silicon._"
           } >> build/release/notes.md
           cat build/release/notes.md
 

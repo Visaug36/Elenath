@@ -16,8 +16,8 @@ every screen is written here before it is built.
 - Icons are **SF Symbols**. File icons are the system's own.
 - **New York** for titles and headings, **SF Pro** for everything else, **SF Mono** for code, tabular numerals
   for times and counts.
-- On macOS 26 the system draws Liquid Glass (the sidebar, toolbars, panels). Content keeps its opaque token
-  backgrounds: no glass on glass.
+- The system draws Liquid Glass (the sidebar, toolbars, panels), as macOS 27 has it. Content keeps its opaque
+  token backgrounds: no glass on glass. Every screen is checked in Night and Dawn on macOS 27 in the screenshots.
 - The invented sample library for `-demo` has three spaces: Uni, Red Cross (sealed) and Ideas.
 
 ## Color tokens
@@ -314,9 +314,8 @@ shortcut).
 
 ### 5. Quick Capture (⌥Space anywhere, from 0.2)
 
-A nonactivating floating `NSPanel`, 560 pt wide, radius 14, `BackgroundRaised`. On macOS 26 the opaque fill is
-inset 2 pt over a `.glassEffect(.regular)`, so only a thin glass rim shows and every word stays on the opaque
-token color.
+A nonactivating floating `NSPanel`, 560 pt wide, radius 14, `BackgroundRaised`. The opaque fill is inset 2 pt
+over a `.glassEffect(.regular)`, so only a thin glass rim shows and every word stays on the opaque token color.
 
 - Top: `tray.and.arrow.down` in `AccentText`, then a text area at 15 pt that grows from one line to eight.
   Placeholder: "Capture a thought…".

@@ -15,7 +15,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Building
 
-You need Xcode 26 on macOS 26, on a Mac with Apple silicon.
+You need Xcode 27 on macOS 27, on a Mac with Apple silicon.
 
 ```sh
 git clone https://github.com/Visaug36/Elenath.git

@@ -135,7 +135,7 @@ inside PDFs and pictures: everything below under "What it does" works. Nano bot,
    choose works, also one that already holds Markdown files. Then it suggests a few spaces to start with (Uni,
    Red Cross, which is sealed, Ideas and Personal). Change them there or later in Settings.
 
-Requires macOS 26 or later on a Mac with Apple silicon.
+Requires macOS 27 or later on a Mac with Apple silicon.
 
 To bring in the notes you have elsewhere, see [docs/IMPORT.md](docs/IMPORT.md).
 
@@ -198,7 +198,7 @@ Elenath/
 Nano bot will use the language model that Apple builds into macOS, on the Mac itself. Until then there's no
 assistant: you file the Inbox by hand.
 
-- **What it needs:** a Mac with Apple silicon, macOS 26 or later, and Apple Intelligence turned on. If any of
+- **What it needs:** a Mac with Apple silicon, macOS 27 or later, and Apple Intelligence turned on. If any of
   that is missing, everything else in Elenath works as usual.
 - **What it can't do:** go online, see anything outside your library, read a sealed space from outside it, or
   change a note without you accepting the change. It is a small model: it files and suggests, it doesn't know
@@ -244,8 +244,8 @@ Your Elenath folder with your notes stays where it is until you delete it yourse
 **macOS says it can't verify Elenath.**
 That's the step under [Download](#download): System Settings → Privacy & Security → Open Anyway.
 
-**Does it run on an Intel Mac, or on macOS 15?**
-No. Elenath needs Apple silicon and macOS 26.
+**Does it run on an Intel Mac, or on macOS 26?**
+No. Elenath needs Apple silicon and macOS 27. Version 0.3.0 was the last for macOS 26.
 
 **Something went wrong with a note. Where are my words?**
 Elenath saves as you type, and a save never half-writes a file. If a note changed on disk while you were
@@ -279,7 +279,7 @@ so you can even open the same folder in Obsidian.
 
 ## Build from source
 
-You need Xcode 26 on macOS 26. There are no dependencies.
+You need Xcode 27 on macOS 27. There are no dependencies.
 
 ```sh
 git clone https://github.com/Visaug36/Elenath.git

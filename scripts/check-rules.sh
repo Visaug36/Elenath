@@ -4,7 +4,8 @@
 #   1. No third-party packages: system frameworks only.
 #   2. ElenathCore has no UI code: it never imports SwiftUI, AppKit, UIKit or Cocoa.
 #   3. The entitlements are exactly the App Sandbox, app-scope bookmarks and user-selected read-write
-#      files. No network entitlement and no Private Cloud Compute, so macOS itself keeps notes on the Mac.
+#      files. No network entitlement and no Private Cloud Compute, so macOS itself keeps notes on the Mac;
+#      those two are named when they appear.
 #   4. Every public query of Retrieval, the one type that reads the index, is called in SealingLeakTests,
 #      so a new query can't be added without proving that it respects sealed spaces; those of CalendarReach
 #      too. Queries written in extensions of either count.
@@ -13,6 +14,10 @@
 #      `privacy: .public`.
 #   6. Workflows use actions pinned to a commit, and give their token no more than read access unless a
 #      job asks for more itself.
+#   7. Nothing leaves the Mac by another door: no language model but Apple's on-device one (no Private Cloud
+#      Compute, no Core AI or MLX model in a Foundation Models session, no type of our own conforming to
+#      `LanguageModel`), no Core Spotlight (what it is given can show up in system-wide search), and no
+#      network code.
 #
 # Given an app bundle, it also checks the entitlements that app is really signed with. Use a Release
 # build for that: Xcode adds a debugging entitlement to Debug builds.
@@ -57,6 +62,13 @@ check_entitlements() {
     keys=$( (grep -oE '<key>[^<]+</key>' || true) | sed -E 's/<\/?key>//g' | sort)
     if [[ "$keys" != "$allowed" ]]; then
         fail "$1 must have exactly the sandbox, bookmark and user-selected-files entitlements, but has:"$'\n'"${keys:-(none)}"
+    fi
+    # The two that would let notes leave the Mac, by name.
+    if grep -qx 'com.apple.developer.private-cloud-compute' <<< "$keys"; then
+        fail "$1 has the Private Cloud Compute entitlement: Nano bot uses Apple's on-device model only."
+    fi
+    if grep -qE '^com\.apple\.security\.network\.' <<< "$keys"; then
+        fail "$1 has a network entitlement: Elenath never touches the network."
     fi
 }
 
@@ -146,7 +158,30 @@ $unpinned"
     fi
 done
 
+# 7. One language model, Apple's on device; no Core Spotlight; no network code. Comments don't count.
+code_lines() {
+    # Prints "file:line:text" for each line of Swift in the app and the core that matches $1, outside comments.
+    grep -rnE --include='*.swift' "$1" Elenath ElenathCore 2> /dev/null \
+        | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|/?\*)' || true
+}
+providers=$(code_lines '(PrivateCloudComputeLanguageModel|CoreAILanguageModel|MLXLanguageModel)')
+providers+=$(code_lines '(struct|class|actor|enum|extension)[[:space:]][^{]*[:,][[:space:]]*(FoundationModels\.)?LanguageModel([[:space:],{]|$)')
+if [[ -n "$providers" ]]; then
+    fail "Only Apple's on-device model may answer (SystemLanguageModel): no Private Cloud Compute and no other provider:
+$providers"
+fi
+spotlight=$(code_lines '(import[[:space:]]+CoreSpotlight|CSSearchableIndex|CSSearchableItem|CSUserQuery|SpotlightSearchTool)')
+if [[ -n "$spotlight" ]]; then
+    fail "Core Spotlight would put notes in system-wide search, past every seal:
+$spotlight"
+fi
+network=$(code_lines '(import[[:space:]]+Network([[:space:]]|$)|URLSession|NWConnection|NWListener|CFNetwork|WKWebView)')
+if [[ -n "$network" ]]; then
+    fail "Elenath never touches the network:
+$network"
+fi
+
 if [[ $status -eq 0 ]]; then
-    echo "The project follows its rules: no packages, no UI code in ElenathCore, sandboxed with no network, every query leak-tested, nothing private logged in the open, pinned workflows."
+    echo "The project follows its rules: no packages, no UI code in ElenathCore, sandboxed with no network, every query leak-tested, nothing private logged in the open, pinned workflows, Apple's on-device model only, no Core Spotlight."
 fi
 exit $status

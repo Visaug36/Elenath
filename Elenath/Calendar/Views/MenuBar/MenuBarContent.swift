@@ -38,8 +38,8 @@ struct MenuBarContent: View {
         }
         .frame(width: Self.width)
         .background {
-            // Opaque on every macOS version, so the tokens keep the contrast docs/DESIGN.md measures. The
-            // window around it (shape, edge, shadow) is drawn by the system, as Liquid Glass on macOS 26.
+            // Opaque, so the tokens keep the contrast docs/DESIGN.md measures. The window around it (shape,
+            // edge, shadow) is drawn by the system, as Liquid Glass.
             Color.backgroundRaised
                 .ignoresSafeArea()
         }

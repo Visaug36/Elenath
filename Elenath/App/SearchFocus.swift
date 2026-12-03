@@ -3,7 +3,7 @@ import AppKit
 /// Puts keyboard focus in the main window's toolbar search field, for Edit › Find… (⌘F).
 ///
 /// SwiftUI's `.searchable(placement: .toolbar)` is an `NSSearchToolbarItem` on the Mac; asking it to
-/// begin a search interaction also expands it when the toolbar collapsed it into a button (macOS 26) or
+/// begin a search interaction also expands it when the toolbar collapsed it into a button or
 /// put it in the overflow menu. If the toolbar has no such item, the first search field in the window's
 /// view hierarchy is focused instead.
 @MainActor

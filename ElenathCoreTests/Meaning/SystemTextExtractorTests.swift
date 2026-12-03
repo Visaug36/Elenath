@@ -3,6 +3,7 @@
     import Foundation
     import ImageIO
     import Testing
+    import Vision
 
     @testable import ElenathCore
 
@@ -73,6 +74,38 @@
             #expect(text.pages.count == 1)
             let words = text.pages[0].lowercased()
             #expect(words.contains("angular"), "recognized: \(words)")
+        }
+
+        // Temporary, to learn which drawing and which request read a scanned page on the macOS 27 runner. It
+        // always fails, listing what each gave; it is removed once the extractor reads scans there.
+        @Test("Probe: how a scanned page is read on this Mac")
+        func scannedPageProbe() async throws {
+            let folder = try TempFolder()
+            defer { folder.remove() }
+            let png = try #require(DemoFiles.picture(lines: ["Scanned handout", "angular momentum"]))
+            let url = folder.child("Scan.pdf")
+            try Self.pdf(showing: png).write(to: url)
+            var found: [String] = []
+            for colors in SystemTextExtractor.PageColors.allCases {
+                let image = try #require(SystemTextExtractor.renderedPage(1, of: url, colors: colors))
+                for attempt in SystemTextExtractor.Attempt.allCases {
+                    var request = RecognizeTextRequest()
+                    attempt.configure(&request)
+                    do {
+                        let lines = try await request.perform(on: image.image, orientation: nil)
+                        found.append("\(colors) \(attempt): \(lines.map(\.transcript))")
+                    } catch {
+                        found.append("\(colors) \(attempt): error \(error)")
+                    }
+                }
+                do {
+                    let documents = try await RecognizeDocumentsRequest().perform(on: image.image, orientation: nil)
+                    found.append("\(colors) documents: \(documents.map(\.document.text.transcript))")
+                } catch {
+                    found.append("\(colors) documents: error \(error)")
+                }
+            }
+            Issue.record(Comment(rawValue: found.joined(separator: " | ")))
         }
 
         /// A one-page PDF whose page is a picture and nothing else.

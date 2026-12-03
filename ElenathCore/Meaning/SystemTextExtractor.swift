@@ -68,18 +68,28 @@
         }
 
         /// One page (1-based) drawn upright on white, its longer side about 3,000 pixels and at most `decodedSide`:
-        /// enough for print of 8 points.
-        private static func renderedPage(_ number: Int, of url: URL) -> SendableImage? {
+        /// enough for print of 8 points. In RGB: on macOS 27 Vision found no text on a page drawn in gray.
+        static func renderedPage(_ number: Int, of url: URL, colors: PageColors = .rgb) -> SendableImage? {
             guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: number) else { return nil }
             let box = page.getBoxRect(.cropBox)
             guard box.midX.isFinite, box.midY.isFinite,
                 let (width, height, scale) = PageRaster.size(
                     width: Double(box.width), height: Double(box.height), rotation: Int(page.rotationAngle))
             else { return nil }
+            let space: CGColorSpace
+            let bitmapInfo: UInt32
+            switch colors {
+            case .gray:
+                space = CGColorSpaceCreateDeviceGray()
+                bitmapInfo = CGImageAlphaInfo.none.rawValue
+            case .rgb:
+                space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+                bitmapInfo = CGImageAlphaInfo.noneSkipLast.rawValue
+            }
             guard
                 let context = CGContext(
-                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                    bitmapInfo: bitmapInfo)
             else { return nil }
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -90,6 +100,12 @@
             context.translateBy(x: -box.midX, y: -box.midY)
             context.drawPDFPage(page)
             return context.makeImage().map(SendableImage.init)
+        }
+
+        /// How a page is drawn for text recognition.
+        enum PageColors: CaseIterable {
+            case gray
+            case rgb
         }
 
         // MARK: - Pictures

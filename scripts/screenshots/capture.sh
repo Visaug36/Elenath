@@ -10,6 +10,7 @@ out="$2"
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$out" build/screenshot-logs
 swiftc -O "$here/window-bounds.swift" -o build/window-bounds
+swiftc -O "$here/icon-as-shown.swift" -o build/icon-as-shown
 
 debug_dump() {
     local name="$1"
@@ -63,12 +64,17 @@ shot() {
     bounds=$(build/window-bounds "$pid")
     screencapture -x -R"$bounds" "$out/$name.png"
     echo "$name: $bounds"
+    if [[ "$name" == "$whole_screen" ]]; then
+        # The whole screen once, with Elenath's icon in the Dock (uploaded with the logs, not committed).
+        screencapture -x "build/screenshot-logs/whole-screen.png" || true
+    fi
     pkill -x Elenath 2> /dev/null || true
     sleep 1
 }
 
 # The demo's clock is pinned, so the dates in the shots don't change from one run to the next.
 now=(-demoNow 2026-11-10T14:30)
+whole_screen=today-dawn
 # Every scene in both looks, Night and Dawn, as name:scene.
 scenes=(today:today note:note inbox:inbox space:space search:search sealed:sealed capture:capture
     onboarding:onboarding week:week month:month event:event sealed-event:sealedEvent
@@ -78,3 +84,6 @@ for entry in "${scenes[@]}"; do
         shot "${entry%%:*}-$look" -demoAppearance "$look" -demoScene "${entry#*:}" "${now[@]}"
     done
 done
+
+# The icon as macOS draws it in Finder and the Dock, to see whether it is boxed (docs/DESIGN.md, App icon).
+build/icon-as-shown "$app" "$out/icon-shown-night.png" "$out/icon-shown-dawn.png"

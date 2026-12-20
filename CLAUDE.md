@@ -218,6 +218,24 @@ Keep this section current. Newest first.
   ends, the local checks run in full: `scripts/dev/core-test.sh` (lint and every core test, with Swift 6.4.2),
   `check-rules.sh` with its self-test, `scripts/ci/select-xcode-test.sh` and the other scripts' own tests.
   Work then goes out in batches of two or three small tasks, each batch pushed before stopping.
+- **Phase 6, fourth batch (2026-12-20):**
+  - **The app icon on 27 isn't boxed**, so it gets no Icon Composer `.icon` (the brief asks for one only if it
+    looks boxed). The Screenshots workflow now draws the icon as Finder and the Dock get it from macOS
+    (`scripts/screenshots/icon-as-shown.swift`: `icon-shown-night.png`, `icon-shown-dawn.png`) and captures the
+    whole screen once, the Dock included, in its logs. On the macOS 27 runner the icon is a rounded square the
+    size of Apple's icons, with the system's edge, and no grey plate. The images keep checking it after each
+    macOS update.
+  - **The benchmark's contract (6.4)** is in docs/ARCHITECTURE.md ("Measuring search by meaning"). Choices made
+    in it, to be shown to the user with the table:
+    - A question's level is worked out from the words it shares with its answers (easy two or more, medium one,
+      hard none), and a test holds the written level to it.
+    - Recall and MRR come from each embedder's own ranking, with no threshold, so models are compared on what
+      they can do; strays come from search as the user sees it. MRR looks at the first ten.
+    - Each model is judged at its own best settings: the best recall@5 as search shows it, with at most one
+      stray per unrelated question.
+    - "Clearly beats Apple's model", fixed before any candidate is measured: at least 10 points more recall@5
+      by its own ranking, a higher MRR, and no more strays.
+    - The scores are computed by `RankingScore`, a pure type, tested on Linux.
 - **Phase 6, third batch (2026-12-20):**
   - **Scanned pages on 27:** every `RecognizeTextRequest` looks for text down to 1/200 of the height
     (`FileTextLimits.minimumTextHeight`, 0.005), at every level. Vision's default is 1/32, and 8-point print on
@@ -566,10 +584,16 @@ Keep this section current. Newest first.
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
 - Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their word to continue after each batch.
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
-- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
+- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); search by meaning beyond Apple's models (5 of 12).
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-20: **Phase 6, fourth batch, then stopped** for the user's word to continue. Done:
+  - the app icon on 27 (6.3): not boxed, so no `.icon`; the Screenshots workflow keeps drawing it as macOS
+    shows it;
+  - the benchmark's contract and its scores (6.4, first part), with their tests.
+  - Next: the benchmark's notes and questions (at least 50, with levels, and 20 unrelated), then its three
+    rankings and report, and a run of Apple's embedders on the runner as the score to beat (6.4).
 - 2026-12-20: **Phase 6, third batch, then stopped** for the user's word to continue. Done:
   - scanned pages are read on macOS 27 (6.3), with every test green there;
   - the look on 27 (6.3): checked in the screenshots, and every scene is now taken in Night and Dawn.

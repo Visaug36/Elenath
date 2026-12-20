@@ -65,7 +65,7 @@ changed, read in Apple's documentation, and what Elenath does with it:
 | Other models in Foundation Models | The `LanguageModel` protocol lets any model, on a server or on the device, answer a session: `PrivateCloudComputeLanguageModel` (with the `com.apple.developer.private-cloud-compute` entitlement), `CoreAILanguageModel`, `MLXLanguageModel`. | Not used. Nano bot is Apple's on-device model only; check-rules fails on the entitlement, on those types and on a type of ours conforming to `LanguageModel`. A stronger local model would come through Core AI behind `LanguageModel`, and only with the user's OK. |
 | Core AI (new) | Runs `.aimodel` files on the CPU, GPU and Neural Engine. `AIModel(contentsOf:)` specializes a model for the device and caches it (`AIModelCache.default`; an OS update clears it); `InferenceFunction.run(inputs:)` works on `NDArray`s. Xcode compiles an `.aimodel` in a target and needs the Metal Toolchain for it; `coreai-build` compiles ahead of time into one `.aimodelc` per chip. Models are made with Apple's Python packages (`coreai-torch`). | Runs the bundled sentence-embedding model (phase 6, "Meaning"). The candidates are exported by a CI job, never by the app; the Metal Toolchain is cached in CI once a model is part of the build. |
 | Vision | No new text-recognition request (`RecognizeDocumentsRequest` came with 26). `OCRTool` lets a Foundation Models session read text in an image. | Scanned pages and pictures are read as before, now down to text 1/200 of the height (Vision's default of 1/32 skipped a page's body text, which is why a scanned page gave nothing on the macOS 27 runner). On that runner, a virtual machine, the accurate level fails on every image and the fast level reads them. `OCRTool` is for Nano bot's tools, if any. |
-| The look | Liquid Glass and app icons changed again. | Content keeps its opaque token backgrounds (no glass on glass). Every screen is checked in Night and Dawn on 27 in the screenshots; the icon gets an Icon Composer `.icon` if it looks boxed. |
+| The look | Liquid Glass and app icons changed again. | Content keeps its opaque token backgrounds (no glass on glass). Every screen is checked in Night and Dawn on 27 in the screenshots. The icon isn't boxed on 27: the Screenshots workflow draws it as Finder and the Dock get it from macOS (`icon-shown-night.png`, `icon-shown-dawn.png`) and captures the Dock, where it is a rounded square the size of Apple's icons. So it stays as it is, with no Icon Composer `.icon`, while those images keep checking it. |
 | Spotlight | `SpotlightSearchTool` and `CSUserQuery`'s semantic search reach what apps gave Core Spotlight. | Not used: items given to Core Spotlight can appear in system-wide search, past every seal (check-rules rule 7). |
 
 ## Foundations (`ElenathCore/`): built
@@ -1334,7 +1334,8 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
 - **Keyword first:** questions of one or two characters, and questions no model can read, are keyword only,
   and keyword results never wait for vectors. The app shows keyword results at once and fuses the meaning
   results in when they arrive.
-- **Measured, not assumed:** `RetrievalBenchmark` holds 12 demo questions phrased away from the words of the
+- **Measured, not assumed** (phase 5; phase 6 rebuilds it, see "Measuring search by meaning" below):
+  `RetrievalBenchmark` holds 12 demo questions phrased away from the words of the
   notes they should find (two asked inside the sealed space), 5 questions about things no note touches, and 240
   filler notes about everyday things, so "in the first five" means something. Its score (questions whose note
   is in the first five; results meaning alone adds for them; noise: what it adds for the unrelated questions,
@@ -1367,6 +1368,90 @@ public func related(to note: NoteRef, from workplace: Workplace, limit: Int) asy
   every vector of the space again.
 - The leak tests ask `related(to:from:limit:)` from every workplace: a sealed space's marker never appears from
   outside, and nothing from outside appears inside it.
+
+### Measuring search by meaning (phase 6)
+
+Phase 5's twelve questions chose its settings, but they are too few to choose a model: one question is eight
+points. Before any candidate is tried (6.4), `RetrievalBenchmark` grows to the brief's size. The same benchmark
+then chooses the model (6.5), tunes the chosen one's settings and Related (6.6), runs in the diagnostics on the
+user's Mac (6.7), and later in Nano bot's self-test.
+
+- **The library:** the demo library, about 40 invented notes added to its spaces for the benchmark (the
+  sealed one included), and the 240 filler notes. Every title is unique, so a question names its answers by
+  title. Nothing in it is the user's.
+- **At least 50 questions**, each with the notes or files that answer it (any one of them counts) and a level
+  set by the words it shares with them:
+  - **easy:** a paraphrase that shares two or more content words with an answer (stems, leaving out words such
+    as "the" and "of");
+  - **medium:** one shared word;
+  - **hard:** none, the same thing in different words.
+
+  A test works each level out from the texts and fails when it differs from the one written down, so the mix
+  stays honest as notes change. About a third are hard. A few are asked inside the sealed space.
+- **20 unrelated questions**, about things neither the library nor the fillers touch; a test checks that they
+  share no content word with any note. Whatever search shows for them is a stray.
+- **Scores** (`RankingScore`, pure, tested on Linux), each by level and over all questions:
+  - for each question, the rank of its first answer;
+  - **recall@1** and **recall@5:** the share of questions with an answer first, or among the first five;
+  - **MRR:** the mean of 1 / that rank within the first ten, counting 0 below them;
+  - **strays per unrelated question:** the mean number of results shown for one.
+- **Three rankings are scored:**
+  - **the embedder's own:** every note and file the workplace may read, by its closest chunk, with no
+    threshold. It shows what a model can do, compared fairly, and the table's recall and MRR come from it.
+  - **as search shows it:** `searchByMeaning` with the settings being tried, words and meaning fused and the
+    relevance rule applied. This is what the user gets. The strays come from it, asked from everywhere and from
+    inside the sealed space.
+  - **words alone:** `search`, the baseline that meaning has to add to.
+- **Cost:**
+  - the time to embed 1,000 chunks (the benchmark's own chunks, in the indexer's batches of 16);
+  - the memory while indexing and while searching (the process's physical footprint, as Activity Monitor
+    shows it, at its highest);
+  - the size the model adds to the app.
+- **Each model's settings:** `sweep` tries a grid of settings on one indexed copy, and a model is judged at the
+  settings with the best recall@5 as search shows it, keeping at most one stray per unrelated question.
+- **Choosing** (6.5): a candidate replaces Apple's model only if it clearly beats it:
+  - at least 10 points more recall@5 by its own ranking;
+  - a higher MRR;
+  - no more strays at its settings.
+
+  The table and the pick go to the user either way, before anything switches.
+
+```swift
+extension RetrievalBenchmark {
+    /// How far a question's words are from its answers' (see above).
+    public enum Level: String, CaseIterable, Hashable, Sendable { case easy, medium, hard }
+}
+
+/// Where each question's first answer came in a ranking, and how many results each unrelated question got: what
+/// recall@k, MRR and strays are computed from. Pure, so the numbers mean the same for every embedder and machine.
+public struct RankingScore: Hashable, Sendable {
+    public struct Entry: Hashable, Sendable {
+        public var level: RetrievalBenchmark.Level
+        public var rank: Int?                 // 1-based; nil when no answer came back
+    }
+    public static let depth: Int              // 10: MRR looks no further
+    public private(set) var entries: [Entry]  // one per question, in the order asked
+    public private(set) var strays: [Int]     // one per unrelated question: the results shown for it
+    public init()
+    /// Records the rank of the first of `answers` in `ranking` (best first) and returns it. With no answers the
+    /// question counts as not found.
+    @discardableResult
+    public mutating func add<Item: Hashable>(
+        ranking: [Item], answers: Set<Item>, level: RetrievalBenchmark.Level) -> Int?
+    public mutating func addUnrelated(shown: Int)
+    public mutating func merge(_ other: RankingScore)
+    /// The share of questions (of `level`, or all) with an answer among the first `k`; 0 when none were asked.
+    public func recall(at k: Int, level: RetrievalBenchmark.Level? = nil) -> Double
+    /// The mean of 1 / rank within `depth`, 0 beyond it or when nothing came back; 0 when none were asked.
+    public func meanReciprocalRank(level: RetrievalBenchmark.Level? = nil) -> Double
+    public var straysPerUnrelatedQuestion: Double      // 0 when none were asked
+    public func asked(level: RetrievalBenchmark.Level? = nil) -> Int
+}
+```
+
+The question set, the three rankings and the report (`RetrievalBenchmark.Report`: the model's stamp, its
+settings, the three scores, the strays inside the sealed space, and the cost) come next, with the text the
+diagnostics and the CI summary print. The phase 5 `Score` goes when nothing reads it any more.
 
 ### PDFs, pictures and event files
 
@@ -1524,7 +1609,9 @@ Their contracts are written before each phase starts.
 
 | Phase | Adds |
 |---|---|
-| 6. Nano bot | `BotModel`, the job pipelines, proposals, the activity log, learning, the self-test, the calendar tools |
-| 7. Boards and charts | the board package, canvas geometry, chart blocks |
-| 8. Goals and the Sky | goal pages, the cached layout |
-| 9. Frames and polish | frames, the accessibility pass |
+| 7. Nano bot | `BotModel`, the job pipelines, proposals, the activity log, learning, the self-test, the calendar tools |
+| 8. Boards and charts | the board package, canvas geometry, chart blocks |
+| 9. Goals | goal pages, the Spark and Review jobs |
+| 10. The Sky | the cached layout, the list for VoiceOver |
+| 11. Polish | the accessibility pass, 1.0.0 made ready |
+| After 1.0 | frames |

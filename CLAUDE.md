@@ -226,6 +226,9 @@ Keep this section current. Newest first.
     check the setting on every attempt. The diagnostics (6.7) report which level read a page on the user's
     Mac, and its time and memory, since a smaller minimum costs both.
   - The probe is gone, and `renderedPage` is private again.
+  - **The look on 27:** the screenshots from the macOS 27 runner match those from 26, except the system's
+    toolbar buttons (white capsules with a thin edge in Dawn). Every scene is now taken in Night and in Dawn
+    (`scripts/screenshots/capture.sh`), as DESIGN.md asks; before, only Today, the note and the week had Dawn.
 - **Phase 6, second batch (2026-12-20):**
   - **The newest *stable* Xcode:** the `xcode-27` image of 2026-12-16 has Xcode 27.3 as a release candidate,
     installed as `Xcode_27.3_Release_Candidate.app` with `Xcode_27.3.app` and `Xcode_27.3.0.app` pointing at
@@ -293,6 +296,9 @@ Keep this section current. Newest first.
     and on a band of the page, and `RecognizeDocumentsRequest` fails too. The fast level reads the picture
     with Vision's default minimum (5.5 s) and the whole scanned page with a minimum of 0.005, at 2,318 × 3,000
     and at 1,600 (0.05 s). The picture test passed only because the fast level read its large letters.
+  - With the fix, all 686 tests pass on the macOS 27 runner. A picture or scanned page takes about a minute
+    there, because the accurate level is tried first and fails; "A reading that takes too long is given up"
+    took 14.8 s against its bound of 30.
 - **Facts from the first macOS 27 runs (2026-12-03; not decisions):**
   - The `xcode-27` runner builds with Xcode 27.2 (27B52) and Swift 6.4.2. Each CI job takes about 5 minutes.
   - **A scanned page on the macOS 27 runner, drawn at about 2,300 × 3,000 pixels:**
@@ -561,6 +567,10 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-20: **Phase 6, third batch.** Done:
+  - scanned pages are read on macOS 27 (6.3), with every test green there;
+  - the look on 27 (6.3): checked in the screenshots, and every scene is now taken in Night and Dawn.
+  - Next: the app icon on 27 (6.3; the screenshots don't show the Dock), then the benchmark (6.4).
 - 2026-12-20: **Phase 6, second batch, then stopped** (the user works in batches of two or three small tasks
   now). Done:
   - the newest stable Xcode, chosen by `scripts/ci/select-xcode.sh`;

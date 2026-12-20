@@ -17,8 +17,9 @@ debug_dump() {
     echo "::group::Debug for $name"
     build/window-bounds --list | grep -v -e "^Window Server" -e "^Dock" -e "^Control Center" || true
     screencapture -x "build/screenshot-logs/$name-screen.png" || true
+    # shellcheck disable=SC2012 # a listing to read in the log, never parsed
     ls -la ~/Library/Logs/DiagnosticReports 2> /dev/null | tail -n 5 || true
-    cat "build/screenshot-logs/$name.log" 2> /dev/null | tail -n 40 || true
+    tail -n 40 "build/screenshot-logs/$name.log" 2> /dev/null || true
     if [[ -n "$pid" ]]; then
         ps -o pid,stat,etime,command -p "$pid" || true
         lsappinfo info "$pid" || true
@@ -68,20 +69,12 @@ shot() {
 
 # The demo's clock is pinned, so the dates in the shots don't change from one run to the next.
 now=(-demoNow 2026-11-10T14:30)
-shot today-night -demoAppearance night -demoScene today "${now[@]}"
-shot today-dawn -demoAppearance dawn -demoScene today "${now[@]}"
-shot note-night -demoAppearance night -demoScene note "${now[@]}"
-shot note-dawn -demoAppearance dawn -demoScene note "${now[@]}"
-shot inbox-night -demoAppearance night -demoScene inbox "${now[@]}"
-shot space-night -demoAppearance night -demoScene space "${now[@]}"
-shot search-night -demoAppearance night -demoScene search "${now[@]}"
-shot sealed-night -demoAppearance night -demoScene sealed "${now[@]}"
-shot capture-night -demoAppearance night -demoScene capture "${now[@]}"
-shot onboarding-night -demoAppearance night -demoScene onboarding "${now[@]}"
-shot week-night -demoAppearance night -demoScene week "${now[@]}"
-shot week-dawn -demoAppearance dawn -demoScene week "${now[@]}"
-shot month-night -demoAppearance night -demoScene month "${now[@]}"
-shot event-night -demoAppearance night -demoScene event "${now[@]}"
-shot sealed-event-night -demoAppearance night -demoScene sealedEvent "${now[@]}"
-shot capture-event-night -demoAppearance night -demoScene captureEvent "${now[@]}"
-shot settings-night -demoAppearance night -demoScene settings "${now[@]}"
+# Every scene in both looks, Night and Dawn, as name:scene.
+scenes=(today:today note:note inbox:inbox space:space search:search sealed:sealed capture:capture
+    onboarding:onboarding week:week month:month event:event sealed-event:sealedEvent
+    capture-event:captureEvent settings:settings)
+for entry in "${scenes[@]}"; do
+    for look in night dawn; do
+        shot "${entry%%:*}-$look" -demoAppearance "$look" -demoScene "${entry#*:}" "${now[@]}"
+    done
+done

@@ -16,4 +16,5 @@ throwaway settings, in British English. Your own notes, folder and settings are 
 
 The scenes come from the demo launch arguments (see `Elenath/App/DemoScene.swift`): `-demoAppearance night|dawn`,
 `-demoWindowSize 1280x800`, `-demoNow 2026-11-10T14:30` (a pinned clock, so dates don't change between runs) and
-`-demoScene today|note|inbox|space|search|sealed|capture|onboarding`.
+`-demoScene today|note|inbox|space|search|sealed|capture|onboarding|week|month|event|sealedEvent|captureEvent|settings`.
+Every scene is taken in Night and in Dawn: `<scene>-night.png` and `<scene>-dawn.png`.

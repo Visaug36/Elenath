@@ -69,7 +69,7 @@
 
         /// One page (1-based) drawn upright on white, its longer side about 3,000 pixels and at most `decodedSide`:
         /// enough for print of 8 points.
-        static func renderedPage(_ number: Int, of url: URL) -> SendableImage? {
+        private static func renderedPage(_ number: Int, of url: URL) -> SendableImage? {
             guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: number) else { return nil }
             let box = page.getBoxRect(.cropBox)
             guard box.midX.isFinite, box.midY.isFinite,
@@ -128,8 +128,9 @@
         }
 
         /// The lines Vision recognizes, top to bottom. When a request fails, simpler ones are tried: the Mac's own
-        /// languages instead of detecting them, then the fast level (on the macOS 27 runner the accurate,
-        /// detecting request failed with an unknown error). Throws the last error when none works.
+        /// languages instead of detecting them, then the fast level. On the macOS 27 runner, a virtual machine, the
+        /// accurate level fails on every image and the fast level reads them. Throws the last error when none
+        /// works.
         static func recognize(_ image: SendableImage) async throws -> String {
             var lastError: (any Error)?
             for attempt in Attempt.allCases {
@@ -155,6 +156,8 @@
             case fast
 
             func configure(_ request: inout RecognizeTextRequest) {
+                // Vision's default skips text under 1/32 of the height: most of a whole page.
+                request.minimumTextHeightFraction = FileTextLimits.minimumTextHeight
                 switch self {
                 case .detectingLanguages:
                     request.recognitionLevel = .accurate

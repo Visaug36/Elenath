@@ -46,6 +46,9 @@ public enum FileTextLimits {
     /// Pictures and scanned pages are decoded at most this many pixels on their longer side: enough for print of
     /// 8 points on a page, and a picture takes at most 36 MB while it is read (review C, finding 9).
     public static let decodedSide = 3_000
+    /// The smallest text recognized, as a share of the picture's or page's height. Vision's own default (1/32)
+    /// skips the body text of a whole page, where 8-point print is about 1/100 of the height.
+    public static let minimumTextHeight: Float = 0.005
     /// A reading that takes longer (the Mac's sleep included) is given up, and tried again in a later pass
     /// (`maximumAttempts`).
     public static let timeout: Duration = .seconds(120)

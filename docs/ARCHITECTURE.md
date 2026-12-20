@@ -64,7 +64,7 @@ changed, read in Apple's documentation, and what Elenath does with it:
 | Foundation Models | The on-device model was rebuilt. `SystemLanguageModel.contextSize` reports the window (Apple's example prints 8,192; it depends on the hardware); `tokenCount(for:)` and a response's `usage` count tokens. `LanguageModelSession.DynamicProfile` switches instructions and tools inside one session; `Attachment` passes images; errors are `LanguageModelError`, `SystemLanguageModel.Error` and `LanguageModelSession.Error`; the Evaluations framework scores models. | Phase 7 (Nano bot) is built on 27 from the start: a profile per job, images through `Attachment`, every error type handled, prompts designed for 4,096 tokens with the size read at run time, every prompt re-tested on 27 through the self-test. |
 | Other models in Foundation Models | The `LanguageModel` protocol lets any model, on a server or on the device, answer a session: `PrivateCloudComputeLanguageModel` (with the `com.apple.developer.private-cloud-compute` entitlement), `CoreAILanguageModel`, `MLXLanguageModel`. | Not used. Nano bot is Apple's on-device model only; check-rules fails on the entitlement, on those types and on a type of ours conforming to `LanguageModel`. A stronger local model would come through Core AI behind `LanguageModel`, and only with the user's OK. |
 | Core AI (new) | Runs `.aimodel` files on the CPU, GPU and Neural Engine. `AIModel(contentsOf:)` specializes a model for the device and caches it (`AIModelCache.default`; an OS update clears it); `InferenceFunction.run(inputs:)` works on `NDArray`s. Xcode compiles an `.aimodel` in a target and needs the Metal Toolchain for it; `coreai-build` compiles ahead of time into one `.aimodelc` per chip. Models are made with Apple's Python packages (`coreai-torch`). | Runs the bundled sentence-embedding model (phase 6, "Meaning"). The candidates are exported by a CI job, never by the app; the Metal Toolchain is cached in CI once a model is part of the build. |
-| Vision | No new text-recognition request (`RecognizeDocumentsRequest` came with 26). `OCRTool` lets a Foundation Models session read text in an image. | Scanned pages and pictures are read as before; why a scanned page gave no text on the macOS 27 runner is found and fixed in phase 6. `OCRTool` is for Nano bot's tools, if any. |
+| Vision | No new text-recognition request (`RecognizeDocumentsRequest` came with 26). `OCRTool` lets a Foundation Models session read text in an image. | Scanned pages and pictures are read as before, now down to text 1/200 of the height (Vision's default of 1/32 skipped a page's body text, which is why a scanned page gave nothing on the macOS 27 runner). On that runner, a virtual machine, the accurate level fails on every image and the fast level reads them. `OCRTool` is for Nano bot's tools, if any. |
 | The look | Liquid Glass and app icons changed again. | Content keeps its opaque token backgrounds (no glass on glass). Every screen is checked in Night and Dawn on 27 in the screenshots; the icon gets an Icon Composer `.icon` if it looks boxed. |
 | Spotlight | `SpotlightSearchTool` and `CSUserQuery`'s semantic search reach what apps gave Core Spotlight. | Not used: items given to Core Spotlight can appear in system-wide search, past every seal (check-rules rule 7). |
 
@@ -1384,6 +1384,7 @@ public enum FileTextLimits {
     public static let maximumScannedPages = 20              // pages without text that are recognized
     public static let maximumPicturePixels = 100_000_000    // larger pictures aren't read
     public static let decodedSide = 3_000                   // pictures and scans are decoded at most this large
+    public static let minimumTextHeight: Float = 0.005      // text down to 1/200 of the height is recognized
     public static let timeout: Duration = .seconds(120)     // a reading that takes longer is given up for now
     public static let maximumAttempts = 3                   // readings started and never finished, then no more
 }
@@ -1408,8 +1409,10 @@ public func setTextExtractor(_ extractor: (any TextExtractor)?)
   class only (`import class PDFKit.PDFDocument`), because the module brings AppKit along. A page's text is
   `PDFPage.string`; a page without any is drawn with Core Graphics at the size `PageRaster.size` works out (its
   longer side 3,000 pixels, never past `decodedSide`, nothing for a box that isn't a finite size) and recognized
-  with Vision's `RecognizeTextRequest` (accurate, language correction, languages detected), for at most
-  `maximumScannedPages` pages. A picture's header is read with ImageIO first: over `maximumPicturePixels` it
+  with Vision's `RecognizeTextRequest` (accurate, language correction, languages detected; when that fails, the
+  Mac's own languages, then the fast level), for at most `maximumScannedPages` pages. Every request looks for
+  text down to `minimumTextHeight` of the height: Vision's default (1/32) skips body text on a whole page, which
+  is about 1/100 of a page's height. A picture's header is read with ImageIO first: over `maximumPicturePixels` it
   isn't decoded; otherwise it is decoded as a thumbnail at most `decodedSide` large, turned upright, and
   recognized. The work runs on a utility queue, never on the caller's thread.
 - **Files in a container's folder**, attachments included, are rows of `files` (origin "folder"). The

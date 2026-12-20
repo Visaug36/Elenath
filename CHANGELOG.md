@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **macOS 27 only.** Elenath is built and tested for macOS 27, and no longer opens on macOS 26.
+
+### Fixed
+
+- **Small print on scanned pages and in pictures is read.** macOS skips text smaller than 1/32 of a picture's
+  height unless asked to look for it, and that is most of a scanned page's body text. Elenath now looks for
+  text down to 1/200.
+
 ## [0.3.0] - 2026-12-01
 
 Search by meaning, and the text inside PDFs and pictures. Before this release, three independent reviewers

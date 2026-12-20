@@ -218,6 +218,14 @@ Keep this section current. Newest first.
   ends, the local checks run in full: `scripts/dev/core-test.sh` (lint and every core test, with Swift 6.4.2),
   `check-rules.sh` with its self-test, `scripts/ci/select-xcode-test.sh` and the other scripts' own tests.
   Work then goes out in batches of two or three small tasks, each batch pushed before stopping.
+- **Phase 6, third batch (2026-12-20):**
+  - **Scanned pages on 27:** every `RecognizeTextRequest` looks for text down to 1/200 of the height
+    (`FileTextLimits.minimumTextHeight`, 0.005), at every level. Vision's default is 1/32, and 8-point print on
+    a page drawn 3,000 pixels high is about 1/100: the default could skip a page's body text, and on the
+    macOS 27 runner, where only the fast level works, it did. Tests read 10-point print on a scanned page and
+    check the setting on every attempt. The diagnostics (6.7) report which level read a page on the user's
+    Mac, and its time and memory, since a smaller minimum costs both.
+  - The probe is gone, and `renderedPage` is private again.
 - **Phase 6, second batch (2026-12-20):**
   - **The newest *stable* Xcode:** the `xcode-27` image of 2026-12-16 has Xcode 27.3 as a release candidate,
     installed as `Xcode_27.3_Release_Candidate.app` with `Xcode_27.3.app` and `Xcode_27.3.0.app` pointing at
@@ -279,6 +287,12 @@ Keep this section current. Newest first.
   - Vision documents one revision of `RecognizeTextRequest` (`revision3`) and has `minimumTextHeightFraction`,
     which defaults to 1/32 of the image's height. The scanned page in the test has text under that
     (about 1/50), and so does most body text on a whole page: the fast level skips it unless it is lowered.
+  - **The probe on the macOS 27 runner** (Xcode 27.2): the accurate level fails on every image, the 1,600 ×
+    440 picture included. Detecting languages, it fails with an unknown error, 41 s the first time; with
+    English given, with an E5RT compile error. It fails at every size tried (2,000, 1,600 and 1,000 pixels)
+    and on a band of the page, and `RecognizeDocumentsRequest` fails too. The fast level reads the picture
+    with Vision's default minimum (5.5 s) and the whole scanned page with a minimum of 0.005, at 2,318 × 3,000
+    and at 1,600 (0.05 s). The picture test passed only because the fast level read its large letters.
 - **Facts from the first macOS 27 runs (2026-12-03; not decisions):**
   - The `xcode-27` runner builds with Xcode 27.2 (27B52) and Swift 6.4.2. Each CI job takes about 5 minutes.
   - **A scanned page on the macOS 27 runner, drawn at about 2,300 × 3,000 pixels:**
@@ -543,7 +557,7 @@ Keep this section current. Newest first.
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
 - Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their word to continue after each batch.
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
-- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); Vision failing on a scanned page on the macOS 27 runner (pictures work; see the facts of 2026-12-03 and 2026-12-20; a probe is on the branch); the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
+- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status

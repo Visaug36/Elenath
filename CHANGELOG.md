@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Small print on scanned pages and in pictures is read.** macOS skips text smaller than 1/32 of a picture's
   height unless asked to look for it, and that is most of a scanned page's body text. Elenath now looks for
   text down to 1/200.
+- **Settings › General** no longer says that Quick Capture's shortcut and Ithil's don't collide: both have
+  been ⌥Space since 0.2. VoiceOver's hint for Reset names ⌥Space too, not the old ⌥⇧Space.
 
 ## [0.3.0] - 2026-12-01
 

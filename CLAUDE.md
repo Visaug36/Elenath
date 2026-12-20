@@ -229,6 +229,9 @@ Keep this section current. Newest first.
   - **The look on 27:** the screenshots from the macOS 27 runner match those from 26, except the system's
     toolbar buttons (white capsules with a thin edge in Dawn). Every scene is now taken in Night and in Dawn
     (`scripts/screenshots/capture.sh`), as DESIGN.md asks; before, only Today, the note and the week had Dawn.
+  - **A stale line in Settings**, seen in the screenshots: under Quick Capture's shortcut it said "Ithil uses
+    ⌥Space, so the two don't collide", true in 0.1 when Elenath's default was ⌥⇧Space, and VoiceOver's hint for
+    Reset still named ⌥⇧Space. Since 0.2 the default is ⌥Space; both now say so.
 - **Phase 6, second batch (2026-12-20):**
   - **The newest *stable* Xcode:** the `xcode-27` image of 2026-12-16 has Xcode 27.3 as a release candidate,
     installed as `Xcode_27.3_Release_Candidate.app` with `Xcode_27.3.app` and `Xcode_27.3.0.app` pointing at
@@ -570,6 +573,7 @@ Keep this section current. Newest first.
 - 2026-12-20: **Phase 6, third batch.** Done:
   - scanned pages are read on macOS 27 (6.3), with every test green there;
   - the look on 27 (6.3): checked in the screenshots, and every scene is now taken in Night and Dawn.
+  - a stale line in Settings › General, found in the screenshots, is fixed.
   - Next: the app icon on 27 (6.3; the screenshots don't show the Dock), then the benchmark (6.4).
 - 2026-12-20: **Phase 6, second batch, then stopped** (the user works in batches of two or three small tasks
   now). Done:

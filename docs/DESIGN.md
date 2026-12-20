@@ -309,7 +309,7 @@ count when it has files. Opening an item shows it in the editor with a filing ba
 "File to…" button with a menu of spaces and folders, and "Move to Trash". Items can also be dragged to a space
 or folder in the sidebar.
 
-Empty: `EmptyInbox`, "Inbox is empty.", "Press ⌥⇧Space anywhere to capture something." (with the current
+Empty: `EmptyInbox`, "Inbox is empty.", "Press ⌥Space anywhere to capture something." (with the current
 shortcut).
 
 ### 5. Quick Capture (⌥Space anywhere, from 0.2)

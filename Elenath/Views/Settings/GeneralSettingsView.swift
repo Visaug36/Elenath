@@ -42,7 +42,7 @@ private struct QuickCaptureShortcutSection: View {
                     }
                     .disabled(isRecording || settings.quickCaptureHotKey == .optionSpace)
                     .accessibilityLabel(Text("Reset Quick Capture Shortcut"))
-                    .accessibilityHint(Text("Sets the shortcut back to ⌥⇧Space"))
+                    .accessibilityHint(Text("Sets the shortcut back to ⌥Space"))
                 }
             }
         } footer: {
@@ -67,7 +67,7 @@ private struct QuickCaptureShortcutSection: View {
             }
             .foregroundStyle(Color.textSecondary)
         } else {
-            Text("Opens Quick Capture from any app. Ithil uses ⌥Space, so the two don't collide.")
+            Text("Opens Quick Capture from any app.")
         }
     }
 

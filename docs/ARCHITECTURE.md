@@ -848,7 +848,7 @@ once by the owner listed.
   App/EditorSession.swift        one open note: text, autosave, conflicts, undo                 (editor)
   Views/Inbox/*.swift            the Inbox list, filing by hand                                 (capture)
   Views/Capture/*.swift          the Quick Capture panel                                        (capture)
-  App/HotKey/*.swift             the global shortcut (from Ithil), default ⌥⇧Space              (capture)
+  App/HotKey/*.swift             the global shortcut (from Ithil), default ⌥Space               (capture)
   App/Import/*.swift             drop targets, DocumentConverter (AppKit), progress             (import)
   Views/Onboarding/*.swift       welcome, choose folder, first spaces                           (onboarding)
   Views/Settings/*.swift         General, Spaces, Files                                         (settings)

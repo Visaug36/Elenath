@@ -2,7 +2,7 @@ import AppKit
 import ElenathCore
 import SwiftUI
 
-/// Shows and hides the Quick Capture panel, from the global shortcut (⌥⇧Space by default), the menu bar
+/// Shows and hides the Quick Capture panel, from the global shortcut (⌥Space by default), the menu bar
 /// and File › Quick Capture (from Ithil's Quick Add panel).
 ///
 /// The panel floats above every app and space without activating Elenath, so capturing doesn't pull the

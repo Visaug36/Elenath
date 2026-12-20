@@ -182,7 +182,7 @@ struct FileTextTests {
 
     @Test("A reading that takes too long is given up and tried again in later passes, three times at most")
     func timeout() async throws {
-        let extractor = FakeTextExtractor(hanging: ["Torque.pdf"])
+        let extractor = FakeTextExtractor(hanging: ["Torque.pdf"], hangSeconds: 60)
         let fixture = try await LibraryFixture()
         defer { fixture.remove() }
         let uni = try await fixture.space("Uni")
@@ -194,9 +194,11 @@ struct FileTextTests {
         await indexer.setReadingTimeout(.milliseconds(200))
         await indexer.refreshAll()
         let started = Date()
-        // The picture after it is read all the same, long before the hanging call would return.
+        // The picture after it is read all the same, long before the hanging call would return (60 s). The
+        // bound is loose on purpose: on the macOS 27 runner, with every other test running beside this one, the
+        // pass took 4.7 s with its 200 ms deadline.
         #expect(try await indexer.readFiles(.space(uni.id)) == 1)
-        #expect(Date().timeIntervalSince(started) < 4)
+        #expect(Date().timeIntervalSince(started) < 30)
         #expect(await indexer.backlog().filesWaiting == 1)
         // A busy Mac may have been the reason: later passes try again, until the attempts run out.
         for _ in 1..<FileTextLimits.maximumAttempts {

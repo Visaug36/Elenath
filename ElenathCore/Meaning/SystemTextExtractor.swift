@@ -69,7 +69,7 @@
 
         /// One page (1-based) drawn upright on white, its longer side about 3,000 pixels and at most `decodedSide`:
         /// enough for print of 8 points.
-        private static func renderedPage(_ number: Int, of url: URL) -> SendableImage? {
+        static func renderedPage(_ number: Int, of url: URL) -> SendableImage? {
             guard let document = CGPDFDocument(url as CFURL), let page = document.page(at: number) else { return nil }
             let box = page.getBoxRect(.cropBox)
             guard box.midX.isFinite, box.midY.isFinite,

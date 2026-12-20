@@ -38,7 +38,9 @@ comments are the detail.
   Apple's on-device one, Core Spotlight, or network code (rule 7). `scripts/check-rules-test.sh` plants each
   kind of violation and fails if one gets through.
 - **macOS 27.0 is the deployment target, arm64 only**, with no availability checks: the macOS 27 SDK is used
-  as it is. CI builds with the newest stable Xcode 27.x on GitHub's `xcode-27` runner (see "macOS 27").
+  as it is. CI builds with the newest stable Xcode 27.x on GitHub's `xcode-27` runner (see "macOS 27"), which
+  `scripts/ci/select-xcode.sh` picks for every workflow: betas and release candidates are left out, even when
+  a plain name such as `Xcode_27.3.app` points at one. `scripts/ci/select-xcode-test.sh` proves it.
 
 ### ElenathCore builds without a Mac
 

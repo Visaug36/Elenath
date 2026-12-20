@@ -202,6 +202,8 @@ Elenath does everything Ithil 1.0.0 does. Ithil's CLAUDE.md (Features, Quality b
 - **Before every release,** repeat the review of phase 3 (docs/RELEASE_CHECKLIST.md).
 - **My reports come first:** when my diagnostics report or bug reports arrive, they come before the phase in progress.
 - **Working mode.** Carry each phase through to merged and green yourself, and push after each one. Wait for me only at the stop points, and when a product decision is unclear. In that case ask me instead of guessing.
+- **Small batches (2026-12-20).** Finish two or three small tasks, push, and stop until I say continue.
+- **Test on your end too (2026-12-20).** Before going on to the next phase, test everything you can yourself, not only on CI: the core's tests on Linux with the Swift in CI's Xcode, lint, the rules and their self-tests, and the scripts. CI on macOS 27 judges the rest.
 - Don't start a phase while the one before it has known bugs.
 
 ## Not now
@@ -211,6 +213,21 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **How to work, from the user (2026-12-20):** "test everything on your end too before continuing to the next
+  phase", and "once you finish a small task or 2 or 3 stop". Both are in "How to work" above. Before a phase
+  ends, the local checks run in full: `scripts/dev/core-test.sh` (lint and every core test, with Swift 6.4.2),
+  `check-rules.sh` with its self-test, `scripts/ci/select-xcode-test.sh` and the other scripts' own tests.
+  Work then goes out in batches of two or three small tasks, each batch pushed before stopping.
+- **Phase 6, second batch (2026-12-20):**
+  - **The newest *stable* Xcode:** the `xcode-27` image of 2026-12-16 has Xcode 27.3 as a release candidate,
+    installed as `Xcode_27.3_Release_Candidate.app` with `Xcode_27.3.app` and `Xcode_27.3.0.app` pointing at
+    it. The workflows' `grep -vi beta` would have built with it. Every workflow now asks
+    `scripts/ci/select-xcode.sh`, which judges each Xcode by the folder it really is, leaves out betas and
+    candidates, and logs its choice. `scripts/ci/select-xcode-test.sh` runs in CI beside the rules' test.
+  - **The timing test** ("A reading that takes too long is given up") failed again on 27: the pass took 4.7 s
+    against a bound of 4, with every other test running beside it. The deadline did its job, since the fake
+    reading hangs for 5 s; the bound was too close to it. The fake now hangs for 60 s and the bound is 30.
+    The deadline code is unchanged.
 - **Phase 6 as built so far (2026-12-03):**
   - **macOS 27 only:** the deployment target is 27.0, and CI, the crash check, Screenshots and Release all run
     on `xcode-27` with the newest stable Xcode 27.x. The `macos-26` gate and the second job are gone. The Linux
@@ -255,6 +272,13 @@ Keep this section current. Newest first.
     `[[Space/Title]]` links survive a space folder renamed in Finder, before Nano bot writes links.
   - After Nano bot: Goals before the Sky, Frames after 1.0. The route to a stronger local language model is
     Core AI behind `LanguageModel`, not MLX; still ask first. No Core Spotlight for notes.
+- **Facts read on 2026-12-20 (not decisions):**
+  - `actions/runner-images` tag `xcode-27-arm64/20261216.0451`: still macOS 27.0.1, with Xcode 27.0, 27.1 (the
+    default), 27.2 (27B52) and 27.3 Release Candidate (27C47, macOS 27.3 SDK). There is still no Metal
+    Toolchain. The repository's API refuses this session, but `git ls-remote` and raw.githubusercontent.com work.
+  - Vision documents one revision of `RecognizeTextRequest` (`revision3`) and has `minimumTextHeightFraction`,
+    which defaults to 1/32 of the image's height. The scanned page in the test has text under that
+    (about 1/50), and so does most body text on a whole page: the fast level skips it unless it is lowered.
 - **Facts from the first macOS 27 runs (2026-12-03; not decisions):**
   - The `xcode-27` runner builds with Xcode 27.2 (27B52) and Swift 6.4.2. Each CI job takes about 5 minutes.
   - **A scanned page on the macOS 27 runner, drawn at about 2,300 × 3,000 pixels:**
@@ -517,12 +541,20 @@ Keep this section current. Newest first.
 
 ### Open items
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
-- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their word to continue phase 6 (paused on 2026-12-03 at their request).
+- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their word to continue after each batch.
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
-- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); Vision failing on a scanned page on the macOS 27 runner (pictures work; see the facts of 2026-12-03), and the timing test that failed once there; the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
+- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); Vision failing on a scanned page on the macOS 27 runner (pictures work; see the facts of 2026-12-03 and 2026-12-20; a probe is on the branch); the app icon on 27 (an Icon Composer `.icon` if it looks boxed); search by meaning beyond Apple's models (5 of 12).
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-20: **Phase 6, second batch, then stopped** (the user works in batches of two or three small tasks
+  now). Done:
+  - the newest stable Xcode, chosen by `scripts/ci/select-xcode.sh`;
+  - the timing test's bound;
+  - a probe of the scanned page on the macOS 27 runner. It tries the picture itself, the page at full size and
+    at 2,000, 1,600 and 1,000 pixels, a top band, the fast level with a lower minimum text height, and
+    `RecognizeDocumentsRequest`. It fails on purpose, so its results are in the CI summary.
+  - Next: read the probe's results and fix the scanned page with them (6.3), then the benchmark (6.4).
 - 2026-12-03: **Phase 6 started, then paused at the user's request** ("finish the current mini task then
   stop and wait for me to tell you to continue").
   - Done on `claude/new-session-fplgmb`:

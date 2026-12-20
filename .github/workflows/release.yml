@@ -149,7 +149,7 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          xcode=$(ls -d /Applications/Xcode_${XCODE_MAJOR}*.app | grep -vi beta | sort -V | tail -n 1)
+          xcode=$(scripts/ci/select-xcode.sh "$XCODE_MAJOR")
           sudo xcode-select --switch "$xcode/Contents/Developer"
           xcodebuild -version
 

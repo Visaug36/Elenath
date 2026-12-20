@@ -3,6 +3,7 @@
     import Foundation
     import ImageIO
     import Testing
+    import Vision
 
     @testable import ElenathCore
 
@@ -73,6 +74,95 @@
             #expect(text.pages.count == 1)
             let words = text.pages[0].lowercased()
             #expect(words.contains("angular"), "recognized: \(words)")
+        }
+
+        // A probe, not a test: it records what each way of reading the scanned page gives on the Mac that runs
+        // it, and fails on purpose so the CI summary shows that. It goes once the scanned page is read again.
+        @Test("Probe: what reads a scanned page on this Mac")
+        func scannedPageProbe() async throws {
+            let folder = try TempFolder()
+            defer { folder.remove() }
+            let png = try #require(DemoFiles.picture(lines: ["Scanned handout", "angular momentum"]))
+            let url = folder.child("Scan.pdf")
+            try Self.pdf(showing: png).write(to: url)
+            let page = try #require(SystemTextExtractor.renderedPage(1, of: url)).image
+            let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+            let picture = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            var lines: [String] = []
+            let clock = ContinuousClock()
+
+            func text(_ name: String, _ image: CGImage, _ configure: (inout RecognizeTextRequest) -> Void) async {
+                var request = RecognizeTextRequest()
+                configure(&request)
+                let started = clock.now
+                do {
+                    let found = try await request.perform(on: image, orientation: nil)
+                    let words = found.map(\.transcript).joined(separator: " / ")
+                    lines.append("\(name) [\(image.width)x\(image.height)] in \(clock.now - started): \"\(words)\"")
+                } catch {
+                    lines.append("\(name) [\(image.width)x\(image.height)] in \(clock.now - started): \(error)")
+                }
+            }
+            func detecting(_ request: inout RecognizeTextRequest) {
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
+                request.automaticallyDetectsLanguage = true
+            }
+            func english(_ request: inout RecognizeTextRequest) {
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
+                request.automaticallyDetectsLanguage = false
+                request.recognitionLanguages = [Locale.Language(identifier: "en-US")]
+            }
+            func fast(_ request: inout RecognizeTextRequest) {
+                request.recognitionLevel = .fast
+                request.usesLanguageCorrection = false
+                request.minimumTextHeightFraction = 0.005
+            }
+
+            await text("accurate, detecting, the picture", picture, detecting)
+            await text("fast, the picture", picture) { $0.recognitionLevel = .fast }
+            await text("accurate, detecting, page", page, detecting)
+            await text("accurate, detecting, no correction, page", page) {
+                detecting(&$0)
+                $0.usesLanguageCorrection = false
+            }
+            await text("accurate, en-US, page", page, english)
+            for side in [2_000, 1_600, 1_000] {
+                let smaller = try #require(Self.scaled(page, longestSide: side))
+                await text("accurate, detecting, page at \(side)", smaller, detecting)
+            }
+            let smaller = try #require(Self.scaled(page, longestSide: 1_600))
+            await text("accurate, en-US, page at 1600", smaller, english)
+            await text("fast, min 0.005, page", page, fast)
+            await text("fast, min 0.005, page at 1600", smaller, fast)
+            let band = try #require(page.cropping(to: CGRect(x: 0, y: 0, width: page.width, height: 1_000)))
+            await text("accurate, detecting, top band", band, detecting)
+
+            let started = clock.now
+            do {
+                let found = try await RecognizeDocumentsRequest().perform(on: smaller, orientation: nil)
+                let words = found.map(\.document.text.transcript).joined(separator: " / ")
+                lines.append("documents, page at 1600 in \(clock.now - started): \"\(words)\"")
+            } catch {
+                lines.append("documents, page at 1600 in \(clock.now - started): \(error)")
+            }
+            Issue.record(Comment(rawValue: "PROBE\n" + lines.joined(separator: "\n")))
+        }
+
+        /// The image drawn in gray with its longer side `longestSide` pixels.
+        private static func scaled(_ image: CGImage, longestSide: Int) -> CGImage? {
+            let factor = Double(longestSide) / Double(max(image.width, image.height))
+            let width = max(1, Int((Double(image.width) * factor).rounded()))
+            let height = max(1, Int((Double(image.height) * factor).rounded()))
+            guard
+                let context = CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return nil }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return context.makeImage()
         }
 
         /// A one-page PDF whose page is a picture and nothing else.

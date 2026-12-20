@@ -30,8 +30,7 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          ls -d /Applications/Xcode*.app
-          xcode=$(ls -d /Applications/Xcode_${XCODE_MAJOR}*.app | grep -vi beta | sort -V | tail -n 1)
+          xcode=$(scripts/ci/select-xcode.sh "$XCODE_MAJOR")
           sudo xcode-select --switch "$xcode/Contents/Developer"
           xcodebuild -version
           sw_vers
@@ -43,8 +42,9 @@ jobs:
       - name: Check the project's rules
         run: |
           scripts/check-rules.sh
-          # And that the rules catch what they are for.
+          # And that the rules catch what they are for, and Xcode is chosen as it should be.
           scripts/check-rules-test.sh
+          scripts/ci/select-xcode-test.sh
 
       - name: Lint (swift-format)
         run: |
@@ -160,7 +160,7 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          xcode=$(ls -d /Applications/Xcode_${XCODE_MAJOR}*.app | grep -vi beta | sort -V | tail -n 1)
+          xcode=$(scripts/ci/select-xcode.sh "$XCODE_MAJOR")
           sudo xcode-select --switch "$xcode/Contents/Developer"
 
       - name: Build (Debug, so assertions are on)

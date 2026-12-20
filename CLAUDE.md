@@ -570,7 +570,7 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
-- 2026-12-20: **Phase 6, third batch.** Done:
+- 2026-12-20: **Phase 6, third batch, then stopped** for the user's word to continue. Done:
   - scanned pages are read on macOS 27 (6.3), with every test green there;
   - the look on 27 (6.3): checked in the screenshots, and every scene is now taken in Night and Dawn.
   - a stale line in Settings › General, found in the screenshots, is fixed.

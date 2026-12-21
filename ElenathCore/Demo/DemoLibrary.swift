@@ -54,7 +54,7 @@ public enum DemoLibrary {
     ) async throws {
         guard let physicsPath = ItemPath("Physics") else { return }
         let physics = try await catalog.url(for: physicsPath, in: uni, isDirectory: true)
-        let sheet = physics.appending(component: "Formula sheet.pdf", directoryHint: .notDirectory)
+        let sheet = physics.appending(component: DemoFiles.formulaSheetName, directoryHint: .notDirectory)
         try fileSystem.writeAtomically(DemoFiles.formulaSheet, to: sheet)
         try? FileManager.default.setAttributes(
             [.modificationDate: now.addingTimeInterval(-50 * 3600)], ofItemAtPath: sheet.path)

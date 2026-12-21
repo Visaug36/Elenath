@@ -213,6 +213,29 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Phase 6, fifth batch (2026-12-21): the benchmark's questions and rankings (6.4).**
+  - **The library:** the demo library plus 45 invented notes (`RetrievalBenchmark.notes`): physics lectures, a
+    lab report, problem sets, linear algebra, chemistry, biology and ideas in the spaces that mix, and 14 first
+    aid notes in the sealed space, so that most answers have neighbours that are almost about them. They are
+    written as plain Markdown files without front matter. The facts in them are checked (the first aid follows
+    common guidance: CPR 30:2, 5 to 6 cm, 100 to 120 a minute; burns under cool running water for 20 minutes;
+    112), since the demo is read by people.
+  - **103 questions:** 30 easy, 31 medium, 42 hard, 23 of them asked inside the sealed space; more hard ones than
+    a third, since they tell models apart. **20 unrelated questions**, chosen away from the library's subjects
+    too (no waves, oceans or deserts, which sit close to oscillations and heat).
+  - **The level rule** (`BenchmarkWords`, in the tests): stems of content words, a word being two or more
+    letters and digits that isn't a function word or a verb or noun that goes with anything; two stems match when
+    equal or when one of four letters or more starts the other. It errs towards calling a question easier. The
+    tests fail when a written level differs, when an answer is missing or on the wrong side of the seal, and when
+    an unrelated question shares a word with any note, title or folder.
+  - **The three rankings:** the embedder's own is `Retrieval.rankByMeaning`, public like every query, so
+    check-rules requires it in the leak tests, and it is there (shown to catch a ranking that ignores the
+    workplace). As search shows it is `searchByMeaning`; words alone is `search`. Each is read 50 deep. Equal
+    scores by meaning now keep the chunks' order, so a ranking comes out the same at every run.
+  - **The crash check's floor** is loose until the first run on the runner gives the baseline: with the defaults,
+    the embedder in use must put an answer among the first five as search shows it for 15% of the questions,
+    with at most 3 strays per unrelated question. It logs the questions its own ranking misses.
+  - The phase 5 `Score` is gone. The cost (time per 1,000 chunks, memory, size) comes next.
 - **How to work, from the user (2026-12-20):** "test everything on your end too before continuing to the next
   phase", and "once you finish a small task or 2 or 3 stop". Both are in "How to work" above. Before a phase
   ends, the local checks run in full: `scripts/dev/core-test.sh` (lint and every core test, with Swift 6.4.2),
@@ -588,6 +611,11 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-21: **Phase 6, fifth batch, then stopped** for the user's word to continue. Done:
+  - the benchmark's library and questions (6.4): 45 notes, 103 questions with their levels, 20 unrelated;
+  - its three rankings and report, in the diagnostics and the crash check;
+  - the first run of Apple's embedders on the new benchmark, on the runner: the score to beat.
+  - Next: the cost (time per 1,000 chunks, memory, size), then the candidates with Core AI (6.5).
 - 2026-12-20: **Phase 6, fourth batch, then stopped** for the user's word to continue. Done:
   - the app icon on 27 (6.3): not boxed, so no `.icon`; the Screenshots workflow keeps drawing it as macOS
     shows it;

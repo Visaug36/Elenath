@@ -1376,9 +1376,10 @@ points. Before any candidate is tried (6.4), `RetrievalBenchmark` grows to the b
 then chooses the model (6.5), tunes the chosen one's settings and Related (6.6), runs in the diagnostics on the
 user's Mac (6.7), and later in Nano bot's self-test.
 
-- **The library:** the demo library, about 40 invented notes added to its spaces for the benchmark (the
-  sealed one included), and the 240 filler notes. Every title is unique, so a question names its answers by
-  title. Nothing in it is the user's.
+- **The library:** the demo library, 45 invented notes added to its spaces for the benchmark
+  (`RetrievalBenchmark.notes`: lectures, coursework and ideas, and first aid in the sealed space), and the 240
+  filler notes. The added notes are written as plain Markdown files, as notes from elsewhere are. Every title is
+  unique, so a question names its answers by title. Nothing in it is the user's.
 - **At least 50 questions**, each with the notes or files that answer it (any one of them counts) and a level
   set by the words it shares with them:
   - **easy:** a paraphrase that shares two or more content words with an answer (stems, leaving out words such
@@ -1386,18 +1387,28 @@ user's Mac (6.7), and later in Nano bot's self-test.
   - **medium:** one shared word;
   - **hard:** none, the same thing in different words.
 
-  A test works each level out from the texts and fails when it differs from the one written down, so the mix
-  stays honest as notes change. About a third are hard. A few are asked inside the sealed space.
-- **20 unrelated questions**, about things neither the library nor the fillers touch; a test checks that they
-  share no content word with any note. Whatever search shows for them is a stray.
+  A word is a run of letters and digits, two or more long, that isn't a function word or a verb or noun that
+  goes with anything ("get", "thing"); its stem drops a plural, "-ing", "-ed", "-ly" and a final "e", and two
+  stems count as one word when one starts the other and has four letters or more ("talk" and "talkie"). The
+  rule errs towards calling a question easier. A test (`BenchmarkWords` in the tests) works each level out from
+  the texts and fails when it differs from the one written down, so the mix stays honest as notes change.
+
+  There are 103: 30 easy, 31 medium and 42 hard, since the hard ones tell models apart. 23 are asked inside the
+  sealed space.
+- **20 unrelated questions**, about things neither the library nor the fillers touch or come close to
+  (volcanoes, the Ming dynasty, caterpillars); a test checks that they share no content word with any note,
+  title or folder, by the rule above and by the stand-in embedder's words. Whatever search shows for them is a
+  stray.
 - **Scores** (`RankingScore`, pure, tested on Linux), each by level and over all questions:
   - for each question, the rank of its first answer;
   - **recall@1** and **recall@5:** the share of questions with an answer first, or among the first five;
   - **MRR:** the mean of 1 / that rank within the first ten, counting 0 below them;
   - **strays per unrelated question:** the mean number of results shown for one.
-- **Three rankings are scored:**
-  - **the embedder's own:** every note and file the workplace may read, by its closest chunk, with no
-    threshold. It shows what a model can do, compared fairly, and the table's recall and MRR come from it.
+- **Three rankings are scored**, each read 50 deep (`RetrievalBenchmark.depth`) and keyed by title:
+  - **the embedder's own** (`Retrieval.rankByMeaning`): every note and file the workplace may read, by its
+    closest chunk, with no threshold, compared as the settings say (centered or not). It shows what a model can
+    do, compared fairly, and the table's recall and MRR come from it. Like every query, it is asked from every
+    workplace in the leak tests.
   - **as search shows it:** `searchByMeaning` with the settings being tried, words and meaning fused and the
     relevance rule applied. This is what the user gets. The strays come from it, asked from everywhere and from
     inside the sealed space.
@@ -1449,9 +1460,47 @@ public struct RankingScore: Hashable, Sendable {
 }
 ```
 
-The question set, the three rankings and the report (`RetrievalBenchmark.Report`: the model's stamp, its
-settings, the three scores, the strays inside the sealed space, and the cost) come next, with the text the
-diagnostics and the CI summary print. The phase 5 `Score` goes when nothing reads it any more.
+```swift
+extension RetrievalBenchmark {
+    public struct Question: Hashable, Sendable {
+        public var text: String
+        public var level: Level
+        public var answers: Set<String>       // titles of notes, names of files: any one counts
+        public var insideSealed: Bool         // asked inside the sealed space instead of from everywhere
+    }
+
+    /// One embedder at one setting.
+    public struct Report: Hashable, Sendable {
+        public var model: EmbedderStamp?      // nil when the embedder had no model for the questions
+        public var settings: Retrieval.MeaningSettings
+        public var own: RankingScore          // its own ranking
+        public var shown: RankingScore        // as search shows it, with the strays from everywhere
+        public var shownInsideSealed: RankingScore   // only the strays, asked inside the sealed space
+        public var words: RankingScore        // words alone
+    }
+
+    public static let questions: [Question]
+    public static let unrelatedQuestions: [String]
+    public static let depth: Int              // 50
+    /// Writes the library into `folder`, indexes it, and reports with the default settings.
+    public static func run(
+        embedder: any Embedder, extractor: (any TextExtractor)?, in folder: URL, now: Date) async throws -> Report
+    /// One indexed copy, a report per setting.
+    public static func sweep(
+        settings: [Retrieval.MeaningSettings], embedder: any Embedder, extractor: (any TextExtractor)?,
+        in folder: URL, now: Date) async throws -> [Report]
+}
+
+extension Retrieval {
+    /// Every note and file the workplace may read, by its closest chunk to `text`, with no threshold.
+    public func rankByMeaning(_ text: String, from workplace: Workplace, limit: Int) async throws -> [SearchHit]
+}
+```
+
+The diagnostics report and the crash check print a report as lines (`Report.lines` in the app): recall@1,
+recall@5 and MRR for each ranking, recall@5 by level, and the strays. The crash check also logs the questions
+the embedder in use misses in its own first five. The cost (time, memory, size) comes next, before the
+candidates.
 
 ### PDFs, pictures and event files
 

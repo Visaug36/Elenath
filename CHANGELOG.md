@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **macOS 27 only.** Elenath is built and tested for macOS 27, and no longer opens on macOS 26.
+- **Search by meaning is measured on a larger benchmark.** Settings › Files › Run Diagnostics asks 103 invented
+  questions, easy, medium and hard, and 20 about nothing in the library, and reports how often the right note
+  comes first or among the first five, and how many results the unrelated questions get. This is what will
+  choose the model for search by meaning.
 
 ### Fixed
 

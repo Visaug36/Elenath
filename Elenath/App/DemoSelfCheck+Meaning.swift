@@ -88,18 +88,22 @@ extension DemoSelfCheck {
             try check(megabytes < 400, "Elenath uses \(megabytes) MB, more than the quality bar's 400 MB")
         }
 
-        // The diagnostics report, the retrieval benchmark included, runs on the demo and names no note.
+        // The diagnostics report, the retrieval benchmark included, runs on the demo and names no note: its part
+        // about meaning goes into the log.
         let report = await Diagnostics.run(model: model)
-        for line in report.split(separator: "\n")
-        where line.contains("benchmark") || line.contains("Files:") || line.contains("meaning alone") {
-            say("SELF-CHECK note: \(line.trimmingCharacters(in: .whitespaces))")
+        var aboutMeaning = false
+        for line in report.split(separator: "\n") {
+            aboutMeaning = aboutMeaning || line.hasPrefix("Search by meaning")
+            if aboutMeaning {
+                say("SELF-CHECK note: \(line)")
+            }
         }
         try await sweepRelevance()
     }
 
-    /// How each embedder does with each way of comparing on this runner: the questions found, and what meaning
-    /// alone adds for them and for unrelated questions, from everywhere and from small workplaces. What chose the
-    /// embedder `startMeaning` uses and `Retrieval.defaultSettings`.
+    /// How each embedder does on the retrieval benchmark with each way of comparing, on this runner: recall and MRR
+    /// in its own ranking, as search shows it and by words alone, and the strays (docs/ARCHITECTURE.md, "Measuring
+    /// search by meaning"). What chooses the embedder `startMeaning` uses and `Retrieval.defaultSettings`.
     private func sweepRelevance() async throws {
         // The default and its neighbours, to see whether a new model moves the balance; and the plain closeness
         // the default replaced, as the baseline.
@@ -121,22 +125,28 @@ extension DemoSelfCheck {
             let folder = FileManager.default.temporaryDirectory.appending(
                 component: "Elenath-sweep-\(UUID().uuidString)", directoryHint: .isDirectory)
             defer { try? FileManager.default.removeItem(at: folder) }
-            let scores = try await RetrievalBenchmark.sweep(
+            let reports = try await RetrievalBenchmark.sweep(
                 settings: rules, embedder: embedder, extractor: SystemTextExtractor(), in: folder)
-            for (settings, score) in scores {
-                say(
-                    "SELF-CHECK note: \(name) \(settings): \(score.found) of \(score.asked) found, \(score.shown) by meaning alone, noise \(score.noise), small noise \(score.smallNoise), missed \(score.missed.count)"
-                )
+            for report in reports {
+                say("SELF-CHECK note: \(name), \(report.settings):")
+                for line in report.lines(indent: "  ") {
+                    say("SELF-CHECK note: \(line)")
+                }
             }
-            // What chose the defaults, kept: the embedder in use still finds a good share of the questions' notes
-            // and adds little to unrelated questions (5 of 12, and 6, when they were chosen).
-            if let chosen = scores.first(where: { $0.settings == Retrieval.defaultSettings })?.score,
+            // The embedder in use is the score to beat: what its own ranking misses is logged, and search with the
+            // defaults must still find a share of the answers and show few strays. Loose until the new benchmark's
+            // first run on the runner sets the bar.
+            if let chosen = reports.first(where: { $0.settings == Retrieval.defaultSettings }),
                 ObjectIdentifier(type(of: embedder)) == ObjectIdentifier(type(of: MeaningEmbedders.inUse()))
             {
+                for question in chosen.missed(at: 5) {
+                    say("SELF-CHECK note: \(name) misses, \(question)")
+                }
+                let recall = chosen.shown.recall(at: 5)
                 try check(
-                    chosen.found >= 3, "search by meaning found \(chosen.found) of \(chosen.asked) questions' notes")
-                try check(
-                    chosen.noise <= 15, "search by meaning showed \(chosen.noise) results for unrelated questions")
+                    recall >= 0.15, "search by meaning found \(recall) of the questions' answers in the first five")
+                let strays = chosen.shown.straysPerUnrelatedQuestion
+                try check(strays <= 3, "search by meaning showed \(strays) results per unrelated question")
             }
         }
     }

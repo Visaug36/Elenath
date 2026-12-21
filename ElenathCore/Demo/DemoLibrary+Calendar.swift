@@ -82,16 +82,20 @@ extension DemoLibrary {
         }
 
         // A note for Thursday's lecture, in the subject's home.
-        if let thursday = occurrence("Physics Lecture", day: 3) {
-            let written = now.addingTimeInterval(-30 * 60)
+        if let thursday = occurrence("Physics Lecture", day: 3), let folder = ItemPath(lectureNote.folder) {
+            let written = now.addingTimeInterval(-lectureNote.hoursAgo * 3600)
             let note = try await notes.create(
-                title: "Lecture 9 notes", in: ItemPath("Physics")!, container: .space(uni.id),
-                body: "To read before the lecture: section 10.4, rolling motion.\n\n- [ ] Bring problem set 4\n",
+                title: lectureNote.title, in: folder, container: .space(uni.id), body: lectureNote.body,
                 created: written, event: EventLink(thursday))
             let url = try await catalog.url(for: note.ref.path, in: .space(uni.id), isDirectory: false)
             try? FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: url.path)
         }
     }
+
+    /// The note for Thursday's lecture, in Physics' home.
+    static let lectureNote = DemoNote(
+        place: "Uni", folder: "Physics", title: "Lecture 9 notes", hoursAgo: 0.5,
+        body: "To read before the lecture: section 10.4, rolling motion.\n\n- [ ] Bring problem set 4\n")
 
     /// Writes an Ithil 1.0.0 folder into `folder` (which must be empty or missing), to try "Bring in my
     /// Ithil calendar" with: a subject and two events the demo calendar doesn't have, one it has (by id),
@@ -182,17 +186,21 @@ private struct DemoWeek {
 enum DemoFiles {
     /// The formula sheet beside the Physics notes: two pages of text.
     static var formulaSheet: Data {
-        pdf(pages: [
-            [
-                "Formula sheet - rotation", "Torque: tau = r x F", "Angular momentum: L = I w",
-                "Rotational energy: E = I w^2 / 2",
-            ],
-            [
-                "Moments of inertia", "Rod about its centre: I = m L^2 / 12", "Hoop: I = m R^2",
-                "Solid disc: I = m R^2 / 2",
-            ],
-        ])
+        pdf(pages: formulaSheetPages)
     }
+
+    static let formulaSheetName = "Formula sheet.pdf"
+    /// The formula sheet's lines, page by page.
+    static let formulaSheetPages = [
+        [
+            "Formula sheet - rotation", "Torque: tau = r x F", "Angular momentum: L = I w",
+            "Rotational energy: E = I w^2 / 2",
+        ],
+        [
+            "Moments of inertia", "Rod about its centre: I = m L^2 / 12", "Hoop: I = m R^2",
+            "Solid disc: I = m R^2 / 2",
+        ],
+    ]
 
     /// The photo of the whiteboard in a lecture's attachments.
     static let whiteboardName = "Whiteboard - torque.png"

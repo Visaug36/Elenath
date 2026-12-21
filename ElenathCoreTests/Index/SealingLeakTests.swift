@@ -254,6 +254,10 @@ struct SealingLeakTests {
                         found += [hit.title, hit.snippet.text] + Library.describe(hit.item)
                     }
                 }
+                // The benchmark's ranking has no threshold: everything the workplace may read, and nothing else.
+                for hit in try await retrieval.rankByMeaning(text, from: workplace, limit: 200) {
+                    found += [hit.title, hit.snippet.text] + Library.describe(hit.item)
+                }
                 add(try await retrieval.titles(matching: text, from: workplace, limit: 200))
             }
             add(try await retrieval.recentNotes(from: workplace, limit: 200))

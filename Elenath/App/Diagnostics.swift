@@ -122,9 +122,9 @@ enum Diagnostics {
     // MARK: - Meaning and files' text
 
     /// The models search by meaning can use here, what reading files still has to do, and the retrieval
-    /// benchmark for each embedder: the demo library's questions asked on this Mac's models, in a copy made in a
+    /// benchmark for each embedder: its invented library's questions asked on this Mac's models, in a copy made in a
     /// temporary folder for it. Which embedder finds more is what chooses between them. Names no note or file of
-    /// the library, and no path.
+    /// the user's library, and no path.
     @MainActor
     private static func meaningReport(model: AppModel) async -> [String] {
         var lines = ["Search by meaning and the text of files"]
@@ -161,16 +161,9 @@ enum Diagnostics {
         let clock = ContinuousClock()
         let start = clock.now
         do {
-            let score = try await RetrievalBenchmark.run(
+            let report = try await RetrievalBenchmark.run(
                 embedder: embedder, extractor: SystemTextExtractor(), in: folder)
-            var lines = [
-                "    Retrieval benchmark: \(score.found) of \(score.asked) in the top \(RetrievalBenchmark.topCount), in \(format(clock.now - start))",
-                "    Found by meaning alone: \(score.shown) for the questions; for unrelated ones \(score.noise) from everywhere and \(score.smallNoise) from small spaces (should be none)",
-            ]
-            for question in score.missed {
-                lines.append("      Missed: \(question)")
-            }
-            return lines
+            return ["    Retrieval benchmark, in \(format(clock.now - start)):"] + report.lines(indent: "      ")
         } catch {
             return ["    Retrieval benchmark failed: \(describe(error))"]
         }

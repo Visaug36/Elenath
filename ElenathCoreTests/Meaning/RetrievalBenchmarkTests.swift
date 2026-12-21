@@ -5,55 +5,154 @@ import Testing
 
 @Suite("The retrieval benchmark")
 struct RetrievalBenchmarkTests {
-    @Test("Every question's answer is in the demo library, and the run scores every question")
+    /// Every note and file of the benchmark's library that a question may be about, with the space it is in and its
+    /// text: the demo's notes, the lecture's note from the calendar, the benchmark's notes, and the files' text.
+    static let library: [(space: String, title: String, text: String)] = {
+        var all = (DemoLibrary.notes + [DemoLibrary.lectureNote]).map { ($0.place, $0.title, $0.body) }
+        all += RetrievalBenchmark.notes.map { ($0.space, $0.title, $0.body) }
+        all.append(("Uni", DemoFiles.formulaSheetName, DemoFiles.formulaSheetPages.joined().joined(separator: "\n")))
+        all.append(("Uni", DemoFiles.whiteboardName, DemoFiles.whiteboardLines.joined(separator: "\n")))
+        return all
+    }()
+
+    static let sealedSpace = DemoLibrary.spaces.first(where: \.sealed)?.name
+
+    @Test("The questions are as many as the brief asks, in every level, and a few are asked inside the sealed space")
+    func size() {
+        let questions = RetrievalBenchmark.questions
+        #expect(questions.count >= 50)
+        #expect(RetrievalBenchmark.unrelatedQuestions.count == 20)
+        for level in RetrievalBenchmark.Level.allCases {
+            #expect(questions.filter { $0.level == level }.count >= 20, "\(level)")
+        }
+        #expect(questions.filter { $0.level == .hard }.count * 3 >= questions.count)
+        #expect(questions.filter(\.insideSealed).count >= 10)
+        #expect(Set(questions.map(\.text)).count == questions.count)
+        #expect(Set(RetrievalBenchmark.unrelatedQuestions).count == RetrievalBenchmark.unrelatedQuestions.count)
+        #expect(questions.allSatisfy { !$0.answers.isEmpty })
+        // Every title is unique, so a question can name its answers by title.
+        let titles = Self.library.map(\.title) + RetrievalBenchmark.fillerNotes().map(\.title)
+        #expect(Set(titles).count == titles.count)
+    }
+
+    @Test(
+        "Each answer is a note or file in the sealed space for the questions asked there, in a space that mixes for the rest"
+    )
+    func answers() throws {
+        let sealed = try #require(Self.sealedSpace)
+        let places = Dictionary(uniqueKeysWithValues: Self.library.map { ($0.title, $0.space) })
+        for question in RetrievalBenchmark.questions {
+            for answer in question.answers {
+                let place = try #require(places[answer], "\(answer)")
+                #expect((place == sealed) == question.insideSealed, "\(question.text): \(answer)")
+                #expect(place != "Inbox", "\(answer)")
+            }
+        }
+    }
+
+    @Test("Each question's level is the one the words it shares with its answers give")
+    func levels() {
+        let texts = Dictionary(uniqueKeysWithValues: Self.library.map { ($0.title, $0.title + "\n" + $0.text) })
+        for question in RetrievalBenchmark.questions {
+            let answers = question.answers.compactMap { texts[$0] }
+            let shared = answers.map { BenchmarkWords.shared(question.text, $0) }
+            #expect(
+                BenchmarkWords.level(of: question.text, answers: answers) == question.level,
+                "\(question.text): \(question.level), sharing \(shared)")
+        }
+    }
+
+    @Test("The unrelated questions share no word with anything in the library, the filler notes included")
+    func unrelated() {
+        var texts = Self.library.flatMap { [$0.space, $0.title, $0.text] }
+        texts += (DemoLibrary.notes + [DemoLibrary.lectureNote]).map(\.folder)
+        texts += RetrievalBenchmark.notes.map(\.folder)
+        texts += RetrievalBenchmark.fillerNotes().flatMap { [$0.title, $0.text] }
+        let stems = texts.reduce(into: Set<String>()) { $0.formUnion(BenchmarkWords.stems(in: $1)) }
+        // The stand-in embedder counts every word but a few function words, so it is checked on its own words too:
+        // the sweep's test expects nothing to stand out for these questions.
+        let words = Set(texts.flatMap(HashingEmbedder.words(in:)))
+        for question in RetrievalBenchmark.unrelatedQuestions {
+            let shared = BenchmarkWords.stems(in: question).filter { mine in
+                stems.contains { BenchmarkWords.matches(mine, $0) }
+            }
+            #expect(shared.isEmpty, "\(question): \(shared.sorted())")
+            #expect(Set(HashingEmbedder.words(in: question)).isDisjoint(with: words), "\(question)")
+        }
+    }
+
+    @Test("The level rule compares stems: plurals, -ing, -ed and the start of a longer word count as one word")
+    func wordRule() {
+        #expect(BenchmarkWords.stem("spinning") == "spin")
+        #expect(BenchmarkWords.stem("pulled") == BenchmarkWords.stem("pulls"))
+        #expect(Set(["studies", "studied", "study"].map(BenchmarkWords.stem)).count == 1)
+        #expect(BenchmarkWords.stem("matrices") == "matrix")
+        #expect(BenchmarkWords.stem("falling") == "fall")
+        #expect(BenchmarkWords.stem("bring") == "bring")
+        #expect(BenchmarkWords.matches("talk", "talki"))
+        #expect(!BenchmarkWords.matches("arm", "army"))
+        #expect(BenchmarkWords.words(in: "How do I get to the yo-yo?") == ["yo", "yo"])
+        #expect(
+            BenchmarkWords.shared("Why does a skater spin with arms pulled in?", "The skater pulls her arms in") == [
+                "arm", "pull", "skater",
+            ])
+        #expect(
+            BenchmarkWords.level(of: "Books still to finish", answers: ["Six Easy Pieces, chapters 1 to 3"]) == .hard)
+        #expect(BenchmarkWords.level(of: "A heavy box", answers: ["Pushing a heavy crate", "A box"]) == .medium)
+        #expect(BenchmarkWords.level(of: "A heavy box", answers: ["A heavy box"]) == .easy)
+    }
+
+    @Test(
+        "A run asks every question in the three rankings and every unrelated one, from everywhere and inside the seal")
     func run() async throws {
         let folder = try TempFolder()
         defer { folder.remove() }
-        let score = try await RetrievalBenchmark.run(
-            embedder: HashingEmbedder(), extractor: nil, in: folder.child("Benchmark"),
+        let embedder = HashingEmbedder()
+        let report = try await RetrievalBenchmark.run(
+            embedder: embedder, extractor: nil, in: folder.child("Benchmark"),
             now: Date(timeIntervalSince1970: 1_794_321_000))
-        #expect(score.asked == RetrievalBenchmark.questions.count)
-        #expect(score.found + score.missed.count == score.asked)
-        #expect(Set(score.missed).isSubset(of: RetrievalBenchmark.questions.map(\.text)))
-        // The questions avoid the words of what they should find, so the hashing embedder finds few or none; the
-        // real embedders are measured by the crash check on a Mac, and on the user's Mac by the diagnostics.
+        let count = RetrievalBenchmark.questions.count
+        #expect(report.model == (await embedder.models()).first?.stamp)
+        #expect(report.settings == Retrieval.defaultSettings)
+        for score in [report.own, report.shown, report.words] {
+            #expect(score.asked() == count)
+            #expect(zip(score.entries, RetrievalBenchmark.questions).allSatisfy { $0.level == $1.level })
+        }
+        #expect(report.shown.strays.count == RetrievalBenchmark.unrelatedQuestions.count)
+        #expect(report.shownInsideSealed.strays.count == RetrievalBenchmark.unrelatedQuestions.count)
+        #expect(report.shownInsideSealed.asked() == 0)
+        // The stand-in embedder knows words, not meaning: it ranks the answers of questions that share their words
+        // far better than those of questions that don't. The real embedders are measured on a Mac.
+        #expect(report.own.recall(at: 5, level: .easy) > report.own.recall(at: 5, level: .hard) + 0.3)
+        // Words alone need every word of a question, so they find few answers.
+        #expect(report.words.recall(at: 5) < report.own.recall(at: 5))
 
-        // Each expected title names a note or file the demo has: in the sealed space for the questions asked
-        // there, in a space that mixes for the others.
+        // The benchmark's notes are written where their questions say: the sealed space's in it, the rest in
+        // spaces that mix.
         let root = folder.child("Benchmark/Library")
-        var mixed: Set<String> = []
-        var sealed: Set<String> = []
-        let enumerator = FileManager.default.enumerator(atPath: root.path)
-        while let path = enumerator?.nextObject() as? String {
-            guard !path.hasPrefix("Inbox"), !path.hasPrefix("Calendar") else { continue }
-            let name = (path as NSString).lastPathComponent
-            let title = name.hasSuffix(".md") ? String(name.dropLast(3)) : name
-            if path.hasPrefix("Red Cross") {
-                sealed.insert(title)
-            } else {
-                mixed.insert(title)
-            }
+        for note in RetrievalBenchmark.notes {
+            let path = [note.space, note.folder, note.title + ".md"].filter { !$0.isEmpty }.joined(separator: "/")
+            #expect(FileManager.default.fileExists(atPath: root.appending(path: path).path), "\(path)")
         }
-        for question in RetrievalBenchmark.questions {
-            #expect((question.insideSealed ? sealed : mixed).contains(question.expected), "\(question.expected)")
-        }
-        #expect(RetrievalBenchmark.questions.contains { $0.insideSealed })
     }
 
-    @Test("A sweep scores each rule on one indexed copy; the minimum alone lets noise through, the default doesn't")
+    @Test(
+        "A sweep reports each setting on one indexed copy; the minimum alone lets strays through, the default doesn't")
     func sweep() async throws {
         let folder = try TempFolder()
         defer { folder.remove() }
         let rules = [Retrieval.MeaningSettings(relevance: .anyAboveMinimum), Retrieval.defaultSettings]
-        let scores = try await RetrievalBenchmark.sweep(
+        let reports = try await RetrievalBenchmark.sweep(
             settings: rules, embedder: HashingEmbedder(bias: 1.5), extractor: nil, in: folder.child("Sweep"),
             now: Date(timeIntervalSince1970: 1_794_321_000))
-        #expect(scores.map(\.settings) == rules)
-        let (open, cut) = (scores[0].score, scores[1].score)
-        #expect(open.noise > 0)
-        #expect(open.smallNoise > 0)
-        #expect(cut.noise == 0)
-        #expect(cut.smallNoise == 0)
+        #expect(reports.map(\.settings) == rules)
+        let (open, cut) = (reports[0], reports[1])
+        #expect(open.shown.straysPerUnrelatedQuestion > 0)
+        #expect(open.shownInsideSealed.straysPerUnrelatedQuestion > 0)
+        #expect(cut.shown.straysPerUnrelatedQuestion == 0)
+        #expect(cut.shownInsideSealed.straysPerUnrelatedQuestion == 0)
+        // The ranking by words doesn't depend on the settings.
+        #expect(open.words == cut.words)
     }
 
     @Test("The filler notes are many, made the same way every time, and about none of the questions")
@@ -62,11 +161,11 @@ struct RetrievalBenchmarkTests {
         #expect(fillers.count == RetrievalBenchmark.fillerCount)
         #expect(Set(fillers.map(\.title)).count == fillers.count)
         #expect(RetrievalBenchmark.fillerNotes().map(\.text) == fillers.map(\.text))
-        let words = ["volcano", "rome", "roman", "chess", "glacier", "pyramid", "spin", "inertia", "matrix", "star"]
-        let unrelated = Set(RetrievalBenchmark.unrelatedQuestions.flatMap(HashingEmbedder.words(in:)))
+        let words = [
+            "spin", "inertia", "matrix", "star", "pendulum", "acid", "enzyme", "bleeding", "burn", "telescope",
+        ]
         for (_, text) in fillers {
             #expect(!words.contains { text.lowercased().contains($0) }, "\(text)")
-            #expect(Set(HashingEmbedder.words(in: text)).isDisjoint(with: unrelated), "\(text)")
         }
     }
 

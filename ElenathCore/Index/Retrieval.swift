@@ -373,6 +373,29 @@ public actor Retrieval {
         return Retrieval.fused(keyword, scored.prefix(query.limit).map(\.hit), limit: query.limit)
     }
 
+    /// For the benchmark (`RetrievalBenchmark`): every note and file the workplace may read, by its closest chunk to
+    /// `text`, best first, with no threshold and no words: how the embedder alone ranks them, compared as `settings`
+    /// say (centered or not). Equal scores keep the title order. Empty without an embedder or a model for `text`.
+    public func rankByMeaning(_ text: String, from workplace: Workplace, limit: Int) async throws -> [SearchHit] {
+        guard let embedder, limit > 0, let model = embedder.model(for: text, among: await embedder.models()),
+            let vector = try await embedder.vectors(for: [text], with: model).first ?? nil
+        else { return [] }
+        let readable = try await readable(from: workplace)
+        let comparison = try await comparison(with: vector, model: model)
+        let matches = try bestChunks(
+            in: readable, model: model, comparing: comparison, threshold: .fixed(-.infinity), skipping: [:])
+        let homes = await eventHomes()
+        var scored: [(score: Float, hit: SearchHit)] = []
+        for index in readable {
+            scored += try Retrieval.hits(
+                for: matches[ObjectIdentifier(index)] ?? [], in: index, filter: IndexFilter(), limit: limit,
+                homes: homes)
+        }
+        return scored.sorted { first, second in
+            first.score != second.score ? first.score > second.score : first.hit.title < second.hit.title
+        }.prefix(limit).map(\.hit)
+    }
+
     /// Notes and files about the same things as `note`, best first: those with chunks close to the note's own (the
     /// mean of its chunks' vectors) that pass `relevance`, leaving out the note, the notes it links to or that link
     /// to it in any space the workplace reads, and the files it links to or embeds. Each hit's snippet is its
@@ -621,8 +644,11 @@ public actor Retrieval {
                 best[match.index, default: [:]][match.owner] = (match.chunk, match.score)
             }
         }
+        // Equal scores in the order of the chunks, so they come out the same way at every run.
         return best.mapValues { chunks in
-            chunks.map { (owner: $0.key, chunk: $0.value.chunk, score: $0.value.score) }.sorted { $0.score > $1.score }
+            chunks.map { (owner: $0.key, chunk: $0.value.chunk, score: $0.value.score) }.sorted {
+                $0.score != $1.score ? $0.score > $1.score : $0.chunk.chunk < $1.chunk.chunk
+            }
         }
     }
 

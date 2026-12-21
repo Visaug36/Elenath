@@ -157,6 +157,24 @@ struct MeaningSearchTests {
         #expect(byWords.first { $0.title == "Toy" }?.kind == .idea)
     }
 
+    @Test("The benchmark's own ranking: every note the workplace may read, closest first, with no threshold")
+    func ownRanking() async throws {
+        let library = try await Library()
+        defer { library.fixture.remove() }
+        let question = "spinning wheel toy"
+        let ranking = try await library.retrieval.rankByMeaning(question, from: .everywhere, limit: 20)
+        // All four notes, the bread too, which shares no word with the question and which search leaves out.
+        #expect(Set(ranking.map(\.title)) == ["Momentum", "Angular", "Bread", "Toy"])
+        #expect(ranking.first?.title == "Toy")
+        #expect(ranking.last?.title == "Bread")
+        #expect(try await !library.titles(question).contains("Bread"))
+        #expect(try await library.retrieval.rankByMeaning(question, from: .everywhere, limit: 2).count == 2)
+        // Nothing a workplace may not read, and nothing without an embedder.
+        #expect(try await library.retrieval.rankByMeaning(question, from: .inbox, limit: 20).isEmpty)
+        await library.retrieval.setEmbedder(nil)
+        #expect(try await library.retrieval.rankByMeaning(question, from: .everywhere, limit: 20).isEmpty)
+    }
+
     @Test("A filter narrows meaning search before its limit, so the one note it allows is found")
     func filterBeforeLimit() async throws {
         let fixture = try await LibraryFixture()

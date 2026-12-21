@@ -153,6 +153,9 @@ struct RetrievalBenchmarkTests {
         #expect(cut.shownInsideSealed.straysPerUnrelatedQuestion == 0)
         // The ranking by words doesn't depend on the settings.
         #expect(open.words == cut.words)
+        // A model is judged at settings that keep to the stray limit: here the default, never the open one.
+        #expect(open.strays > RetrievalBenchmark.strayLimit)
+        #expect(RetrievalBenchmark.best(of: reports) == cut)
     }
 
     @Test("The filler notes are many, made the same way every time, and about none of the questions")

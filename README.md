@@ -265,9 +265,11 @@ and turn off its Open at Login.
 
 **Search by meaning missed a note I expected.**
 Search by meaning uses the small models built into macOS, so it finds a share of what is phrased differently,
-not everything: on the questions Elenath measures itself with (phrased away from the words of the notes they
-should find, among 300 notes), it puts the right note in the first five for 5 of 12. Search by words always
-works and always comes first. Settings › Files › Run Diagnostics measures it on your Mac.
+not everything. Elenath measures itself with 103 questions, asked in other words than those of the notes they
+should find, among about 300 notes. It shows the right note in the first five for about a third of them,
+where search by words alone finds almost none. A question about nothing in your notes can still get a few
+results by meaning, below any found by words. Search by words always works and always comes first.
+Settings › Files › Run Diagnostics measures it on your Mac.
 
 **Does Elenath sync between Macs?**
 Not by itself. It's a folder of plain files, so a folder sync you already trust works. Use it on one Mac at a

@@ -232,9 +232,21 @@ Keep this section current. Newest first.
     check-rules requires it in the leak tests, and it is there (shown to catch a ranking that ignores the
     workplace). As search shows it is `searchByMeaning`; words alone is `search`. Each is read 50 deep. Equal
     scores by meaning now keep the chunks' order, so a ranking comes out the same at every run.
-  - **The crash check's floor** is loose until the first run on the runner gives the baseline: with the defaults,
-    the embedder in use must put an answer among the first five as search shows it for 15% of the questions,
-    with at most 3 strays per unrelated question. It logs the questions its own ranking misses.
+  - **The first run on the macOS 27 runner** (Xcode 27.2) is the score to beat. With the default settings, the
+    contextual embedder (in use) puts an answer in its own first five for 58% of the questions (recall@1 29%,
+    MRR 0.42; easy 73%, medium 42%, hard 60%), and search shows one there for 34%; words alone find 4%. Search
+    adds 4.0 results by meaning to an unrelated question from everywhere, and 0.1 inside the sealed space. The
+    old benchmark's 5 unrelated questions had shown about 1. The sentence embedder: 38% by its own ranking, 23%
+    as search shows it, 2.0 strays.
+  - **The crash check's floor**, set before any number, failed at that first run on the strays (at most 3). It
+    now sits just under the run: at least 50% by the embedder's own ranking and 30% as search shows it in the
+    first five, at most 5 strays. It is checked after both embedders' reports are in the log; before, a failure
+    on the first left the second unmeasured. It logs the questions the embedder's own ranking misses.
+  - **Models are judged at their own settings** (`RetrievalBenchmark.best(of:)`): the best recall@5 as search
+    shows it with at most one stray per unrelated question (`strayLimit`), from everywhere and inside the sealed
+    space alike; equal recall goes to the higher MRR, then to fewer strays. None of the first five settings kept
+    the contextual embedder to one stray (stand-out 2.5 came closest: 1.1, with 24% shown), so `settingsGrid`
+    adds stand-out 3 and a least closeness of 0.45 and 0.55.
   - The phase 5 `Score` is gone. The cost (time per 1,000 chunks, memory, size) comes next.
 - **How to work, from the user (2026-12-20):** "test everything on your end too before continuing to the next
   phase", and "once you finish a small task or 2 or 3 stop". Both are in "How to work" above. Before a phase
@@ -607,14 +619,16 @@ Keep this section current. Newest first.
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
 - Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their word to continue after each batch.
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
-- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); search by meaning beyond Apple's models (5 of 12).
+- In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); search by meaning beyond Apple's models (on the new benchmark, 34% shown in the first five, with 4.0 strays per unrelated question). Related shows nothing for Lecture 7 in the demo on the runner, in every crash check of this phase: tuned with the settings in 6.6.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
 - 2026-12-21: **Phase 6, fifth batch, then stopped** for the user's word to continue. Done:
   - the benchmark's library and questions (6.4): 45 notes, 103 questions with their levels, 20 unrelated;
   - its three rankings and report, in the diagnostics and the crash check;
-  - the first run of Apple's embedders on the new benchmark, on the runner: the score to beat.
+  - the first run of Apple's embedders on the new benchmark, on the runner: the score to beat. It failed the
+    crash check's first floor (4.0 strays per unrelated question, against at most 3); the floor now sits just
+    under the run, and the sweep finds the settings each model is judged at.
   - Next: the cost (time per 1,000 chunks, memory, size), then the candidates with Core AI (6.5).
 - 2026-12-20: **Phase 6, fourth batch, then stopped** for the user's word to continue. Done:
   - the app icon on 27 (6.3): not boxed, so no `.icon`; the Screenshots workflow keeps drawing it as macOS

@@ -124,10 +124,11 @@ with the reason it stays. Cover at least:
 ## 5a. Meaning and the text of files (from 0.3)
 
 - [ ] Settings › Files › Run Diagnostics: "Search by meaning and the text of files" names a model for Latin
-      (and for the other scripts you write in), and for both embedders the benchmark's score ("5 of 12 in the
-      top 5" was the runner's for the one in use) and what meaning alone adds for unrelated questions (few
-      from everywhere, none from small spaces). Copy the report and send it: it chooses between the two on
-      your Mac.
+      (and for the other scripts you write in), and for both embedders the retrieval benchmark's lines:
+      recall@1, recall@5 and MRR in its own ranking, as search shows it and by words alone, and the strays
+      per unrelated question. On the macOS 27 runner the one in use put an answer in its own first five for
+      58% of the questions and showed one there for 34%, with 4.0 strays from everywhere and 0.1 inside the
+      sealed space. Copy the report and send it: it chooses between the two on your Mac.
 - [ ] Search for a word that is only inside a PDF you have (a lecture's slides): the PDF is found, with the
       page. Search for a word on a photo of a whiteboard or a screenshot: the picture is found.
 - [ ] Search with words that aren't in a note but mean what it says ("why does a skater spin faster"): the

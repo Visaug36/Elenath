@@ -417,9 +417,10 @@ Sealing or unsealing takes effect at once and can be undone.
     and pictures on this Mac to find the text in them. Nothing leaves your Mac: when a language's model isn't
     here yet, macOS downloads it from Apple, and the request names only the script."
   - The diagnostics report adds, for each system embedder (the one in use first), its models by script with
-    their revisions and the retrieval benchmark: the demo library's questions asked on this Mac's model ("5 of
-    12 in the top 5") and what meaning alone adds for unrelated questions; and how many files were read, are
-    waiting or couldn't be read. Errors are named by kind and code, never by a message that could hold a path.
+    their revisions and the retrieval benchmark: its 103 questions and 20 unrelated ones asked on this Mac's
+    model, as recall@1, recall@5 and MRR for each ranking, recall@5 by level, and the strays per unrelated
+    question; and how many files were read, are waiting or couldn't be read. Errors are named by kind and code,
+    never by a message that could hold a path.
 
 - **Calendar** (`calendar`, from 0.2): **Default alert**, **First day of the week**, **Notifications**
   (status and the button that fits), **Show in menu bar**, and **Bring In Ithil Calendar…** (screen 13).

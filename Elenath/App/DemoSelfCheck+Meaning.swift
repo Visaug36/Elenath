@@ -101,22 +101,15 @@ extension DemoSelfCheck {
         try await sweepRelevance()
     }
 
-    /// How each embedder does on the retrieval benchmark with each way of comparing, on this runner: recall and MRR
-    /// in its own ranking, as search shows it and by words alone, and the strays (docs/ARCHITECTURE.md, "Measuring
-    /// search by meaning"). What chooses the embedder `startMeaning` uses and `Retrieval.defaultSettings`.
+    /// How each embedder does on the retrieval benchmark at each of `RetrievalBenchmark.settingsGrid`, on this runner:
+    /// recall and MRR in its own ranking, as search shows it and by words alone, the strays, and the settings it is
+    /// judged at (docs/ARCHITECTURE.md, "Measuring search by meaning"). What chooses the embedder `startMeaning` uses
+    /// and `Retrieval.defaultSettings`.
     private func sweepRelevance() async throws {
-        // The default and its neighbours, to see whether a new model moves the balance; and the plain closeness
-        // the default replaced, as the baseline.
-        let rules = [
-            Retrieval.defaultSettings,
-            Retrieval.MeaningSettings(relevance: .standOut(1.5), isCentered: true, minimum: 0.35),
-            Retrieval.MeaningSettings(relevance: .standOut(2.5), isCentered: true, minimum: 0.35),
-            Retrieval.MeaningSettings(relevance: .standOut(2), isCentered: true, minimum: 0.25),
-            Retrieval.MeaningSettings(relevance: .aboveBackground(0.05)),
-        ]
         let embedders: [(name: String, embedder: any Embedder)] = [
             ("contextual", ContextualEmbedder()), ("sentence", SentenceEmbedder()),
         ]
+        var inUse: RetrievalBenchmark.Report?
         for (name, embedder) in embedders {
             guard await !embedder.models().isEmpty else {
                 say("SELF-CHECK note: \(name): no model on this Mac")
@@ -126,29 +119,36 @@ extension DemoSelfCheck {
                 component: "Elenath-sweep-\(UUID().uuidString)", directoryHint: .isDirectory)
             defer { try? FileManager.default.removeItem(at: folder) }
             let reports = try await RetrievalBenchmark.sweep(
-                settings: rules, embedder: embedder, extractor: SystemTextExtractor(), in: folder)
+                settings: RetrievalBenchmark.settingsGrid, embedder: embedder, extractor: SystemTextExtractor(),
+                in: folder)
             for report in reports {
                 say("SELF-CHECK note: \(name), \(report.settings):")
                 for line in report.lines(indent: "  ") {
                     say("SELF-CHECK note: \(line)")
                 }
             }
-            // The embedder in use is the score to beat: what its own ranking misses is logged, and search with the
-            // defaults must still find a share of the answers and show few strays. Loose until the new benchmark's
-            // first run on the runner sets the bar.
-            if let chosen = reports.first(where: { $0.settings == Retrieval.defaultSettings }),
-                ObjectIdentifier(type(of: embedder)) == ObjectIdentifier(type(of: MeaningEmbedders.inUse()))
-            {
-                for question in chosen.missed(at: 5) {
-                    say("SELF-CHECK note: \(name) misses, \(question)")
-                }
-                let recall = chosen.shown.recall(at: 5)
-                try check(
-                    recall >= 0.15, "search by meaning found \(recall) of the questions' answers in the first five")
-                let strays = chosen.shown.straysPerUnrelatedQuestion
-                try check(strays <= 3, "search by meaning showed \(strays) results per unrelated question")
+            if let best = RetrievalBenchmark.best(of: reports) {
+                say("SELF-CHECK note: \(name) is judged at \(best.settings)")
+            } else {
+                say("SELF-CHECK note: \(name): no settings keep to \(RetrievalBenchmark.strayLimit) stray per question")
+            }
+            if ObjectIdentifier(type(of: embedder)) == ObjectIdentifier(type(of: MeaningEmbedders.inUse())) {
+                inUse = reports.first { $0.settings == Retrieval.defaultSettings }
             }
         }
+        // The embedder in use with the defaults, after every report is in the log: what its own ranking misses, and
+        // a floor just under this benchmark's first run on the macOS 27 runner (the contextual embedder: 58% by its
+        // own ranking and 34% as search shows it in the first five, 4.0 strays), so a change that makes search worse
+        // is seen. A new model or new settings move the floor with them.
+        guard let chosen = inUse else { return }
+        for question in chosen.missed(at: 5) {
+            say("SELF-CHECK note: misses, \(question)")
+        }
+        let own = chosen.own.recall(at: 5)
+        try check(own >= 0.5, "its own ranking put \(own) of the questions' answers in the first five")
+        let shown = chosen.shown.recall(at: 5)
+        try check(shown >= 0.3, "search by meaning showed \(shown) of the questions' answers in the first five")
+        try check(chosen.strays <= 5, "search by meaning showed \(chosen.strays) results per unrelated question")
     }
 
     /// The app's own memory, as Activity Monitor's Memory column shows it (the physical footprint); nil if it

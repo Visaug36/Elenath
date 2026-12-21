@@ -1334,13 +1334,11 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
 - **Keyword first:** questions of one or two characters, and questions no model can read, are keyword only,
   and keyword results never wait for vectors. The app shows keyword results at once and fuses the meaning
   results in when they arrive.
-- **Measured, not assumed** (phase 5; phase 6 rebuilds it, see "Measuring search by meaning" below):
-  `RetrievalBenchmark` holds 12 demo questions phrased away from the words of the
-  notes they should find (two asked inside the sealed space), 5 questions about things no note touches, and 240
-  filler notes about everyday things, so "in the first five" means something. Its score (questions whose note
-  is in the first five; results meaning alone adds for them; noise: what it adds for the unrelated questions,
-  from everywhere and from small workplaces) is in the diagnostics report for both system embedders, and
-  `sweep(settings:embedder:extractor:in:)` compares settings on one indexed copy. On the macOS 26 runner:
+- **Measured, not assumed:** phase 5 chose the settings with 12 demo questions phrased away from the words of
+  the notes they should find (two asked inside the sealed space), 5 questions about things no note touches,
+  and 240 filler notes about everyday things. It counted the questions whose note was in the first five, and
+  the noise: what meaning alone added for the unrelated questions, from everywhere and from small workplaces.
+  On the macOS 26 runner:
 
   | Contextual embedder | Found (of 12) | Noise, everywhere | Noise, small spaces |
   |---|---|---|---|
@@ -1350,8 +1348,8 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
   | centered, stand-out 2.5, at least 0.25 | 5 | 1 | 8 |
 
   The sentence embedder found at most 6, with more noise, so the contextual one is used
-  (`MeaningEmbedders.inUse()`). The crash check fails if the default finds fewer than 3 or adds more than 15
-  results to the unrelated questions, and prints the neighbours, so a new model's shift is seen.
+  (`MeaningEmbedders.inUse()`). Phase 6 replaced those questions with the benchmark below ("Measuring search
+  by meaning"), which also chooses the model.
 
 ### Related notes
 
@@ -1418,8 +1416,11 @@ user's Mac (6.7), and later in Nano bot's self-test.
   - the memory while indexing and while searching (the process's physical footprint, as Activity Monitor
     shows it, at its highest);
   - the size the model adds to the app.
-- **Each model's settings:** `sweep` tries a grid of settings on one indexed copy, and a model is judged at the
-  settings with the best recall@5 as search shows it, keeping at most one stray per unrelated question.
+- **Each model's settings:** `sweep` tries `settingsGrid` on one indexed copy: the default; standing out by 1.5,
+  2.5 and 3 deviations; at least 0.25, 0.45 and 0.55; and the plain closeness above the background sentences.
+  A model is judged at the settings `best(of:)` picks: the best recall@5 as search shows it, keeping at most one
+  stray per unrelated question (`strayLimit`) from everywhere and inside the sealed space alike. Equal recall
+  goes to the higher MRR as search shows it, then to fewer strays.
 - **Choosing** (6.5): a candidate replaces Apple's model only if it clearly beats it:
   - at least 10 points more recall@5 by its own ranking;
   - a higher MRR;
@@ -1489,6 +1490,17 @@ extension RetrievalBenchmark {
     public static func sweep(
         settings: [Retrieval.MeaningSettings], embedder: any Embedder, extractor: (any TextExtractor)?,
         in folder: URL, now: Date) async throws -> [Report]
+    /// What `sweep` tries for each model, the default first.
+    public static let settingsGrid: [Retrieval.MeaningSettings]
+    public static let strayLimit: Double      // 1: the most strays per unrelated question to be judged at
+    /// The best recall@5 as search shows it among `reports` that keep to `strayLimit`; then the higher MRR as
+    /// search shows it, fewer strays, the earlier. Nil when none keeps to it.
+    public static func best(of reports: [Report]) -> Report?
+}
+
+extension RetrievalBenchmark.Report {
+    /// The more of `shown`'s and `shownInsideSealed`'s strays per unrelated question.
+    public var strays: Double
 }
 
 extension Retrieval {
@@ -1497,10 +1509,15 @@ extension Retrieval {
 }
 ```
 
-The diagnostics report and the crash check print a report as lines (`Report.lines` in the app): recall@1,
-recall@5 and MRR for each ranking, recall@5 by level, and the strays. The crash check also logs the questions
-the embedder in use misses in its own first five. The cost (time, memory, size) comes next, before the
-candidates.
+The diagnostics report prints each system embedder's report with the default settings as lines
+(`Report.lines` in the app): recall@1, recall@5 and MRR for each ranking, recall@5 by level, and the strays.
+The crash check sweeps both embedders over `settingsGrid`, logs every report and the settings each is judged
+at, then the questions the embedder in use misses in its own first five with the defaults. Only then does it
+check that embedder against a floor just under the runner's first run: at least 50% by its own ranking and 30%
+as search shows it in the first five, at most 5 strays per unrelated question. A new model or new settings move
+the floor with them.
+
+The cost (time, memory, size) comes next, before the candidates.
 
 ### PDFs, pictures and event files
 

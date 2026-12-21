@@ -507,10 +507,11 @@ public actor Retrieval {
         }
     }
 
-    /// What search by meaning and Related use, chosen with `RetrievalBenchmark.sweep` on the macOS 26 runner's
-    /// contextual embedder (CLAUDE.md, "Phase 5 as built"): centered, standing out by two standard deviations, at
-    /// least 0.35. It found 5 of the 12 questions' notes in the first five, against 1 for the plain closeness above
-    /// the background sentences, with about one stray result per unrelated question.
+    /// What search by meaning and Related use, chosen in phase 5 with `RetrievalBenchmark.sweep` on the macOS 26
+    /// runner's contextual embedder (CLAUDE.md, "Phase 5 as built"): centered, standing out by two standard
+    /// deviations, at least 0.35. On phase 6's benchmark, on the macOS 27 runner, search shows an answer among the
+    /// first five for 34% of the questions, with 4 stray results per unrelated question. Tuned again with the model
+    /// phase 6 chooses.
     public static let defaultSettings = MeaningSettings(relevance: .standOut(2), isCentered: true, minimum: 0.35)
     private var settings = Retrieval.defaultSettings
     /// The background sentences' vectors, by model.

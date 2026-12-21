@@ -1424,9 +1424,13 @@ user's Mac (6.7), and later in Nano bot's self-test.
 - **Choosing** (6.5): a candidate replaces Apple's model only if it clearly beats it:
   - at least 10 points more recall@5 by its own ranking;
   - a higher MRR;
-  - no more strays at its settings.
+  - as search shows it, at least as much recall@5 at its best settings that show no more strays than Apple's
+    model does at its own.
 
-  The table and the pick go to the user either way, before anything switches.
+  The third point was first written "no more strays at its settings". Apple's model is judged at settings
+  that show 0.1 strays per unrelated question (below), so that would have turned down any candidate whose
+  best settings within one stray show more, however much better it ranks. Comparing at equal noise keeps
+  what it meant. The table and the pick go to the user either way, before anything switches.
 
 ```swift
 extension RetrievalBenchmark {
@@ -1516,6 +1520,35 @@ at, then the questions the embedder in use misses in its own first five with the
 check that embedder against a floor just under the runner's first run: at least 50% by its own ranking and 30%
 as search shows it in the first five, at most 5 strays per unrelated question. A new model or new settings move
 the floor with them.
+
+**The score to beat:** Apple's two embedders on the macOS 27 runner (Xcode 27.2), the first run of this
+benchmark (2026-12-21). By each one's own ranking ("plain": not centered):
+
+| Embedder | recall@1 | recall@5 | MRR | recall@5 easy / medium / hard |
+|---|---|---|---|---|
+| contextual (in use), centered | 29% | 58% | 0.42 | 73% / 42% / 60% |
+| contextual, plain | 26% | 49% | 0.36 | 73% / 32% / 43% |
+| sentence, centered | 16% | 38% | 0.26 | 40% / 35% / 38% |
+| sentence, plain | 13% | 27% | 0.19 | 33% / 32% / 19% |
+
+As search shows it: recall@5, then the strays per unrelated question from everywhere / inside the sealed
+space. In bold, the settings each embedder is judged at. Words alone find 4%.
+
+| Settings (centered unless plain) | Contextual | Sentence |
+|---|---|---|
+| stand-out 2, at least 0.35 (the default) | 34%; 4.0 / 0.1 | 23%; 2.0 / 0.2 |
+| stand-out 1.5, at least 0.35 | 49%; 13.8 / 0.2 | 26%; 5.8 / 0.5 |
+| stand-out 2.5, at least 0.35 | 24%; 1.1 / 0.1 | 14%; 0.1 / 0.1 |
+| stand-out 3, at least 0.35 | 11%; 0.3 / 0.0 | 6%; 0.1 / 0.0 |
+| stand-out 2, at least 0.25 | 34%; 4.8 / 0.2 | 24%; 3.5 / 0.5 |
+| stand-out 2, at least 0.45 | 32%; 2.5 / 0.0 | **17%; 0.0 / 0.1** |
+| stand-out 2, at least 0.55 | **25%; 0.1 / 0.0** | 6%; 0.0 / 0.0 |
+| plain, above the background sentences by 0.05 | 23%; 3.5 / 0.1 | 16%; 2.2 / 0.0 |
+
+So a candidate has to beat the contextual embedder: at least 68% in its own first five, an MRR above 0.42,
+and at least 25% as search shows it with no more than 0.1 strays. A higher least closeness cuts strays at
+less cost than standing out more. The default lets 4 strays through per unrelated question; it is tuned
+again with the model that is chosen (6.6).
 
 The cost (time, memory, size) comes next, before the candidates.
 

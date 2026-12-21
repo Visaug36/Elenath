@@ -246,7 +246,15 @@ Keep this section current. Newest first.
     shows it with at most one stray per unrelated question (`strayLimit`), from everywhere and inside the sealed
     space alike; equal recall goes to the higher MRR, then to fewer strays. None of the first five settings kept
     the contextual embedder to one stray (stand-out 2.5 came closest: 1.1, with 24% shown), so `settingsGrid`
-    adds stand-out 3 and a least closeness of 0.45 and 0.55.
+    adds stand-out 3 and a least closeness of 0.45 and 0.55. With them, on the runner: the contextual embedder
+    is judged at stand-out 2 with at least 0.55 (25% shown, 0.1 strays), the sentence one at least 0.45 (17%,
+    0.1). A higher least closeness cuts strays at less cost than standing out more. The table is in
+    docs/ARCHITECTURE.md ("The score to beat").
+  - **The choosing rule's third point, read on these numbers** (to be shown to the user with the table): "no
+    more strays at its settings" would turn down any candidate whose best settings show more than Apple's 0.1,
+    however much better it ranks. It now reads: as search shows it, at least as much recall@5 at its best
+    settings that show no more strays than Apple's model does at its own. The other two points stand: a
+    candidate needs at least 68% in its own first five and an MRR above 0.42.
   - The phase 5 `Score` is gone. The cost (time per 1,000 chunks, memory, size) comes next.
 - **How to work, from the user (2026-12-20):** "test everything on your end too before continuing to the next
   phase", and "once you finish a small task or 2 or 3 stop". Both are in "How to work" above. Before a phase
@@ -628,7 +636,8 @@ Keep this section current. Newest first.
   - its three rankings and report, in the diagnostics and the crash check;
   - the first run of Apple's embedders on the new benchmark, on the runner: the score to beat. It failed the
     crash check's first floor (4.0 strays per unrelated question, against at most 3); the floor now sits just
-    under the run, and the sweep finds the settings each model is judged at.
+    under the run, and the sweep finds the settings each model is judged at. CI is green on it (61f3f2c: build
+    and test, crash check, screenshots).
   - Next: the cost (time per 1,000 chunks, memory, size), then the candidates with Core AI (6.5).
 - 2026-12-20: **Phase 6, fourth batch, then stopped** for the user's word to continue. Done:
   - the app icon on 27 (6.3): not boxed, so no `.icon`; the Screenshots workflow keeps drawing it as macOS

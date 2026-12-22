@@ -419,8 +419,9 @@ Sealing or unsealing takes effect at once and can be undone.
   - The diagnostics report adds, for each system embedder (the one in use first), its models by script with
     their revisions and the retrieval benchmark: its 103 questions and 20 unrelated ones asked on this Mac's
     model, as recall@1, recall@5 and MRR for each ranking, recall@5 by level, and the strays per unrelated
-    question; and how many files were read, are waiting or couldn't be read. Errors are named by kind and code,
-    never by a message that could hold a path.
+    question, then its cost: the time to make vectors for 1,000 passages, and Elenath's memory before indexing,
+    while indexing and while searching; and how many files were read, are waiting or couldn't be read. Errors
+    are named by kind and code, never by a message that could hold a path.
 
 - **Calendar** (`calendar`, from 0.2): **Default alert**, **First day of the week**, **Notifications**
   (status and the button that fits), **Show in menu bar**, and **Bring In Ithil Calendar…** (screen 13).

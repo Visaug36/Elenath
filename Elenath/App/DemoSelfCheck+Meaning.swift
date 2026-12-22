@@ -82,7 +82,7 @@ extension DemoSelfCheck {
         try await waitForIndexer("resume") { !$0.isPaused }
 
         // The app's own memory after reading the files and making the vectors: the quality bar is 400 MB.
-        if let footprint = DemoSelfCheck.memoryFootprint() {
+        if let footprint = MemoryFootprint.current() {
             let megabytes = footprint / 1_048_576
             say("SELF-CHECK note: memory after reading files and finding meaning: \(megabytes) MB")
             try check(megabytes < 400, "Elenath uses \(megabytes) MB, more than the quality bar's 400 MB")
@@ -102,9 +102,9 @@ extension DemoSelfCheck {
     }
 
     /// How each embedder does on the retrieval benchmark at each of `RetrievalBenchmark.settingsGrid`, on this runner:
-    /// recall and MRR in its own ranking, as search shows it and by words alone, the strays, and the settings it is
-    /// judged at (docs/ARCHITECTURE.md, "Measuring search by meaning"). What chooses the embedder `startMeaning` uses
-    /// and `Retrieval.defaultSettings`.
+    /// recall and MRR in its own ranking, as search shows it and by words alone, the strays, its cost, and the
+    /// settings it is judged at (docs/ARCHITECTURE.md, "Measuring search by meaning"). What chooses the embedder
+    /// `startMeaning` uses and `Retrieval.defaultSettings`.
     private func sweepRelevance() async throws {
         let embedders: [(name: String, embedder: any Embedder)] = [
             ("contextual", ContextualEmbedder()), ("sentence", SentenceEmbedder()),
@@ -126,6 +126,11 @@ extension DemoSelfCheck {
                 for line in report.lines(indent: "  ") {
                     say("SELF-CHECK note: \(line)")
                 }
+            }
+            // One indexing per embedder: its time and memory once, with the most any setting's questions used.
+            if var merged = reports.first {
+                merged.cost?.memorySearching = reports.compactMap { $0.cost?.memorySearching }.max()
+                say("SELF-CHECK note: \(name), \(merged.costLine())")
             }
             if let best = RetrievalBenchmark.best(of: reports) {
                 say("SELF-CHECK note: \(name) is judged at \(best.settings)")
@@ -149,20 +154,11 @@ extension DemoSelfCheck {
         let shown = chosen.shown.recall(at: 5)
         try check(shown >= 0.3, "search by meaning showed \(shown) of the questions' answers in the first five")
         try check(chosen.strays <= 5, "search by meaning showed \(chosen.strays) results per unrelated question")
-    }
-
-    /// The app's own memory, as Activity Monitor's Memory column shows it (the physical footprint); nil if it
-    /// can't be read.
-    static func memoryFootprint() -> UInt64? {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let task = task_self_trap()
-        let status = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(task, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
+        // The quality bar: under 400 MB with the embedding model loaded, while indexing and while searching.
+        for (what, bytes) in [("indexing", chosen.cost?.memoryIndexing), ("searching", chosen.cost?.memorySearching)] {
+            guard let bytes else { continue }
+            try check(bytes < 400 * 1_048_576, "Elenath used \(bytes / 1_048_576) MB while \(what), more than 400 MB")
         }
-        return status == KERN_SUCCESS ? info.phys_footprint : nil
     }
 
     private static func container(of item: SearchHit.Item) -> Container {

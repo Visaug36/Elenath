@@ -43,6 +43,9 @@ public enum RetrievalBenchmark {
         public var shownInsideSealed = RankingScore()
         /// Words alone: the baseline that meaning adds to.
         public var words = RankingScore()
+        /// What the embedder cost while the report was made; nil when it had no model for the questions, and in
+        /// reports made by hand.
+        public var cost: Cost?
     }
 
     /// How far down each ranking is read: past MRR's ten, and far enough for strays to show when a setting lets
@@ -78,6 +81,8 @@ public enum RetrievalBenchmark {
         var retrieval: Retrieval
         var sealed: Workplace
         var model: EmbedderStamp?
+        /// The time and the memory of indexing; each report adds its own searching.
+        var cost: Cost?
     }
 
     private static func prepare(
@@ -105,14 +110,27 @@ public enum RetrievalBenchmark {
         await indexer.setEmbedder(embedder)
         await indexer.refreshAll()
         await indexer.readAllFiles()
-        await indexer.embedAll()
+        let models = await embedder.models()
+        let model = questions.first.flatMap { embedder.model(for: $0.text, among: models) }
+        // The memory while the library's passages get their vectors and the timed passages are made: the
+        // embedder's model is loaded for both.
+        let memoryBefore = readMemory()
+        let (time, memoryIndexing) = try await PeakMemory.measure(every: memoryInterval, reading: readMemory) {
+            await indexer.embedAll()
+            guard let model else { return Duration?.none }
+            return try await timeEmbedding(with: embedder, model: model)
+        }
         let retrieval = Retrieval(indexDirectory: index, spaces: { await catalog.spaces() })
         await retrieval.setEmbedder(embedder)
         let sealed = snapshot.spaces.first(where: \.isSealed).map { Workplace.space($0.id) } ?? .inbox
-        let models = await embedder.models()
-        let model = questions.first.flatMap { embedder.model(for: $0.text, among: models) }
-        return Prepared(retrieval: retrieval, sealed: sealed, model: model?.stamp)
+        let cost = time.map {
+            Cost(embeddingTime: $0, memoryBefore: memoryBefore, memoryIndexing: memoryIndexing)
+        }
+        return Prepared(retrieval: retrieval, sealed: sealed, model: model?.stamp, cost: cost)
     }
+
+    /// Elenath's memory now, as the cost reads it.
+    static let readMemory: @Sendable () -> UInt64? = { MemoryFootprint.current() }
 
     /// Writes each note as `<space>/<folder>/<title>.md`, plain Markdown, the folders made as needed.
     static func write(_ notes: [Note], in root: URL, fileSystem: any FileSystem) throws {
@@ -128,10 +146,21 @@ public enum RetrievalBenchmark {
         }
     }
 
-    /// Every question asked in the three rankings, and every unrelated one as search shows it, with `settings`.
+    /// Every question asked in the three rankings, and every unrelated one as search shows it, with `settings`, and
+    /// the cost with the memory while they were asked.
     private static func report(_ library: Prepared, settings: Retrieval.MeaningSettings) async throws -> Report {
+        await library.retrieval.setMeaningSettings(settings)
+        let asked = try await PeakMemory.measure(every: memoryInterval, reading: readMemory) {
+            try await ask(library, settings: settings)
+        }
+        var report = asked.result
+        report.cost = library.cost
+        report.cost?.memorySearching = asked.highest
+        return report
+    }
+
+    private static func ask(_ library: Prepared, settings: Retrieval.MeaningSettings) async throws -> Report {
         let retrieval = library.retrieval
-        await retrieval.setMeaningSettings(settings)
         var report = Report(model: library.model, settings: settings)
         for question in questions {
             let workplace = question.insideSealed ? library.sealed : .everywhere

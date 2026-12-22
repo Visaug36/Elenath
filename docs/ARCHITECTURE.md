@@ -1411,11 +1411,18 @@ user's Mac (6.7), and later in Nano bot's self-test.
     relevance rule applied. This is what the user gets. The strays come from it, asked from everywhere and from
     inside the sealed space.
   - **words alone:** `search`, the baseline that meaning has to add to.
-- **Cost:**
-  - the time to embed 1,000 chunks (the benchmark's own chunks, in the indexer's batches of 16);
-  - the memory while indexing and while searching (the process's physical footprint, as Activity Monitor
-    shows it, at its highest);
-  - the size the model adds to the app.
+- **Cost** (`RetrievalBenchmark.Cost`, in every report):
+  - **the time to embed 1,000 passages** (`timedPassages`), in the indexer's batches of 16, after one batch to
+    load the model. The benchmark's notes have a heading every sentence or two, so their own chunks are short:
+    the timed passages are their paragraphs, headings and tags left out, cut by the chunker into passages of
+    its usual length (about 1,000 characters), and repeated to make 1,000 (`timingPassages()`). That is what
+    indexing a library of real notes costs;
+  - **memory** (the process's physical footprint, as Activity Monitor's Memory column shows it): when the
+    library's passages start getting their vectors, the most while they get them and the 1,000 are timed, and
+    the most while the questions are asked. A background task reads it every 10 ms (`PeakMemory`); nil where it
+    can't be read (Linux, the tests);
+  - **the size the model adds to the app:** none for Apple's models, which are part of macOS. A bundled model
+    adds its files; the candidates' sizes come from their exported files (6.5).
 - **Each model's settings:** `sweep` tries `settingsGrid` on one indexed copy: the default; standing out by 1.5,
   2.5 and 3 deviations; at least 0.25, 0.45 and 0.55; and the plain closeness above the background sentences.
   A model is judged at the settings `best(of:)` picks: the best recall@5 as search shows it, keeping at most one
@@ -1482,7 +1489,20 @@ extension RetrievalBenchmark {
         public var shown: RankingScore        // as search shows it, with the strays from everywhere
         public var shownInsideSealed: RankingScore   // only the strays, asked inside the sealed space
         public var words: RankingScore        // words alone
+        public var cost: Cost?                // nil only in reports made by hand (tests)
     }
+
+    /// What the embedder cost on this Mac while the report was made.
+    public struct Cost: Hashable, Sendable {
+        public var embeddingTime: Duration    // for `timedPassages` passages, after a batch to load the model
+        public var memoryBefore: UInt64?      // bytes when the library's passages started getting vectors
+        public var memoryIndexing: UInt64?    // the most while they got them and the timed passages were made
+        public var memorySearching: UInt64?   // the most while the questions were asked
+    }
+    public static let timedPassages: Int      // 1,000
+    /// The benchmark's notes' paragraphs cut into passages of the chunker's usual length, repeated to
+    /// `timedPassages`.
+    static func timingPassages() -> [String]
 
     public static let questions: [Question]
     public static let unrelatedQuestions: [String]
@@ -1511,10 +1531,29 @@ extension Retrieval {
     /// Every note and file the workplace may read, by its closest chunk to `text`, with no threshold.
     public func rankByMeaning(_ text: String, from workplace: Workplace, limit: Int) async throws -> [SearchHit]
 }
+
+/// Elenath's own memory as Activity Monitor's Memory column shows it: `task_info`'s `phys_footprint`, behind
+/// `#if canImport(Darwin)`; nil elsewhere. The crash check's reading after the files and vectors uses it too.
+public enum MemoryFootprint {
+    public static func current() -> UInt64?
+}
+
+/// The highest of a series of memory readings. Its arithmetic is pure and tested on Linux.
+struct PeakMemory: Hashable, Sendable {
+    private(set) var highest: UInt64?         // nil until a reading that isn't nil
+    mutating func record(_ reading: UInt64?)
+    /// Runs `work`, reading `read` before it, every `interval` while it runs (a task beside it), and after it.
+    static func measure<T>(
+        every interval: Duration, reading read: @escaping @Sendable () -> UInt64?,
+        during work: () async throws -> T) async rethrows -> (result: T, highest: UInt64?)
+}
 ```
 
 The diagnostics report prints each system embedder's report with the default settings as lines
-(`Report.lines` in the app): recall@1, recall@5 and MRR for each ranking, recall@5 by level, and the strays.
+(`Report.lines` in the app): recall@1, recall@5 and MRR for each ranking, recall@5 by level, and the strays,
+then its cost (`Report.costLine`): the time for the 1,000 passages and the three memory readings. The crash
+check logs each embedder's cost once, from its first report, and checks that the embedder in use keeps
+Elenath under the quality bar's 400 MB while indexing and while searching.
 The crash check sweeps both embedders over `settingsGrid`, logs every report and the settings each is judged
 at, then the questions the embedder in use misses in its own first five with the defaults. Only then does it
 check that embedder against a floor just under the runner's first run: at least 50% by its own ranking and 30%

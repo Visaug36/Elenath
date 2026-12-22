@@ -126,6 +126,15 @@ struct RetrievalBenchmarkTests {
         #expect(report.own.recall(at: 5, level: .easy) > report.own.recall(at: 5, level: .hard) + 0.3)
         // Words alone need every word of a question, so they find few answers.
         #expect(report.words.recall(at: 5) < report.own.recall(at: 5))
+        // What it cost: the timed passages, and memory where it can be read.
+        let cost = try #require(report.cost)
+        #expect(cost.embeddingTime > .zero)
+        let memory = [cost.memoryBefore, cost.memoryIndexing, cost.memorySearching]
+        #if canImport(Darwin)
+            #expect(memory.allSatisfy { ($0 ?? 0) > 1_048_576 })
+        #else
+            #expect(memory.allSatisfy { $0 == nil })
+        #endif
 
         // The benchmark's notes are written where their questions say: the sealed space's in it, the rest in
         // spaces that mix.
@@ -156,6 +165,24 @@ struct RetrievalBenchmarkTests {
         // A model is judged at settings that keep to the stray limit: here the default, never the open one.
         #expect(open.strays > RetrievalBenchmark.strayLimit)
         #expect(RetrievalBenchmark.best(of: reports) == cut)
+        // One indexing, so one time and one reading of its memory; each setting's questions read their own.
+        let (first, second) = (try #require(open.cost), try #require(cut.cost))
+        #expect(first.embeddingTime == second.embeddingTime)
+        #expect(first.memoryBefore == second.memoryBefore && first.memoryIndexing == second.memoryIndexing)
+        #if canImport(Darwin)
+            #expect(first.memorySearching != nil && second.memorySearching != nil)
+        #endif
+    }
+
+    @Test("An embedder without a model for the questions has no cost to report")
+    func withoutModel() async throws {
+        let folder = try TempFolder()
+        defer { folder.remove() }
+        let report = try await RetrievalBenchmark.run(
+            embedder: HashingEmbedder(scripts: []), extractor: nil, in: folder.child("Benchmark"),
+            now: Date(timeIntervalSince1970: 1_794_321_000))
+        #expect(report.model == nil)
+        #expect(report.cost == nil)
     }
 
     @Test("The filler notes are many, made the same way every time, and about none of the questions")

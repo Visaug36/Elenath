@@ -164,6 +164,7 @@ enum Diagnostics {
             let report = try await RetrievalBenchmark.run(
                 embedder: embedder, extractor: SystemTextExtractor(), in: folder)
             return ["    Retrieval benchmark, in \(format(clock.now - start)):"] + report.lines(indent: "      ")
+                + [report.costLine(indent: "      ")]
         } catch {
             return ["    Retrieval benchmark failed: \(describe(error))"]
         }

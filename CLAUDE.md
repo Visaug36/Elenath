@@ -213,6 +213,15 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Facts read on 2026-12-22 (not decisions), for 6.5:**
+  - Apple's export tools are on PyPI: `coreai-torch` 0.4.4 (pure Python) and `coreai-core` 1.0.0, which has
+    wheels for Linux x86_64 as well as macOS arm64. So candidates can be exported, and even run, on Linux.
+  - bge-small-en-v1.5, wrapped so that the model pools and normalizes by itself (inputs `input_ids` and
+    `attention_mask`, int32, batch 1 to 64, length 2 to 512; output `embedding`), exported in seconds: 127 MB in
+    float32, 64 MB in float16. On Linux its float32 vectors matched sentence-transformers' (cosine at least
+    0.999999). float16's check didn't finish on the Linux CPU, and nothing has run on macOS yet.
+  - The scripts are `scripts/embedding/export-candidate.py` and `check-export.py`; HANDOFF.md has the steps, the
+    pinned revisions and each model file's SHA-256.
 - **Phase 6, sixth batch (2026-12-22): each model's cost (6.4), and the candidates' tokenizer (6.5).**
   - **The cost:** every report carries the time to make vectors for 1,000 passages and Elenath's memory
     (physical footprint) before indexing, at most while indexing and at most while searching. The benchmark's
@@ -661,6 +670,12 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-22: **Stopped at the user's request, just after 6.5 began; HANDOFF.md written.** A new session reads
+  HANDOFF.md first: what works, what is half done, the bge-small export and how to rerun it, and the next steps
+  in order.
+  - Nothing of 6.5 is in Swift yet: the Core AI embedder's contract, a text's role on `Embedder`, the candidates
+    exported in CI and measured, the table for the user.
+  - The crash check hasn't run on `5afb92e` (no runner). The commit carrying HANDOFF.md starts a new run.
 - 2026-12-22: **Phase 6, sixth batch, then stopped** for the user's word to continue. Done:
   - each model's cost in the benchmark (6.4): the time for 1,000 passages and Elenath's memory while indexing
     and while searching, in the diagnostics and the crash check, with Apple's two measured on the runner;

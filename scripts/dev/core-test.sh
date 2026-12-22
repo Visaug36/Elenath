@@ -46,7 +46,7 @@ let package = Package(
         .target(name: "ElenathCore", dependencies: [$sqlite_dependency], path: "Sources/ElenathCore"),
         .testTarget(
             name: "ElenathCoreTests", dependencies: ["ElenathCore", $sqlite_dependency],
-            path: "Tests/ElenathCoreTests"),
+            path: "Tests/ElenathCoreTests", exclude: ["Fixtures"]),
     ],
     swiftLanguageModes: [.v6]
 )

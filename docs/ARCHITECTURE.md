@@ -1589,7 +1589,69 @@ and at least 25% as search shows it with no more than 0.1 strays. A higher least
 less cost than standing out more. The default lets 4 strays through per unrelated question; it is tuned
 again with the model that is chosen (6.6).
 
-The cost (time, memory, size) comes next, before the candidates.
+The cost (time, memory, size) of Apple's two comes from the next run on the runner; the candidates follow.
+
+### The candidates' tokenizer (phase 6)
+
+A bundled model reads token ids, so Elenath turns text into them itself, in Swift. The four candidates share
+one tokenizer: their `tokenizer.json` files have the same normalizer (`BertNormalizer`: clean the text, space
+Chinese characters, strip accents, lowercase), pre-tokenizer (`BertPreTokenizer`), WordPiece model (`##` inside
+a word, 100 characters at most, `[UNK]`) and template (`[CLS] … [SEP]`), and the same `vocab.txt`: BERT's
+uncased vocabulary, 30,522 pieces, SHA-256 `07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3`
+(Google's BERT, Apache-2.0). They differ only in prefixes, pooling and length (6.5). So one `WordPieceTokenizer`
+serves them all.
+
+The reference is Hugging Face's `tokenizers` 0.23.3, the last 0.x release (1.0 changed its Python API).
+Compared with Swift's Unicode data (17.0) over every assigned character, it:
+
+- **reads Unicode as of 8.0:** a character assigned later is never punctuation, an accent, a control or a
+  format character, and isn't decomposed. For older characters Swift's categories agree with it, except seven
+  that changed since and keep their old category: U+1734 and U+1171E (nonspacing marks then), U+1885, U+1886
+  (letters then), U+A9BD (a spacing mark then), U+111C9 and U+166D (punctuation then).
+- **removes** U+0000, U+FFFD, and every control, format and private-use character but tab, newline and return,
+  before turning whitespace into a space (so U+0085, U+000B and U+000C go, rather than becoming a space).
+  Unassigned characters stay.
+- **spaces Chinese characters** in U+4E00–9FFF, 3400–4DBF, 20000–2A6DF, 2A700–2B73F, 2B740–2B81F,
+  2B920–2CEAF, F900–FAFF and 2F800–2FA1F. The sixth range starts at 2B920 in the reference, not at 2B820 as in
+  Google's original.
+- **decomposes** (NFD), drops nonspacing marks, then **lowercases one character at a time:** Σ is always σ,
+  never ς at the end of a word, and İ is i.
+- **splits words** at whitespace, and stands punctuation alone: ASCII's (`$`, `+`, `<`, `=`, `>`, `^`, `|`, `~`
+  and the backtick included) and Unicode's. Other symbols (€, °, emoji) stay in their word, so "great🥰" is
+  one word that no pieces make up: `[UNK]`.
+- **cuts each word** into the longest pieces first, `##` after the first; a word of over 100 characters (Unicode
+  scalars, after normalizing), or one with a part no piece matches, is one `[UNK]`. The longest piece is 18
+  characters, so no longer match is looked for.
+- **cuts a long text** to the model's length by dropping pieces at the end, keeping `[SEP]`.
+
+Text is data: `[SEP]` written in a note is read as its characters, never as the token (the reference is run with
+`encode_special_tokens`).
+
+```swift
+/// BERT's uncased WordPiece tokenizer, as the reference reads it (internal: the bundled model's embedder uses it).
+struct WordPieceTokenizer: Sendable {
+    enum LoadError: Error, Equatable {
+        case missingPiece(String)           // "[CLS]", "[SEP]", "[UNK]" or "[PAD]" isn't in the vocabulary
+    }
+    init(vocabulary: String) throws         // one piece a line, its id its line number from 0
+    let classID: Int32, separatorID: Int32, unknownID: Int32, paddingID: Int32
+    static let maximumWordLength: Int       // 100
+    /// `[CLS]`, the text's pieces, `[SEP]`: at most `maximumLength` ids (2 or more).
+    func ids(for text: String, maximumLength: Int) -> [Int32]
+    /// For the tests: the text as the normalizer leaves it, and its words.
+    static func normalized(_ text: String) -> String
+    static func words(in normalized: String) -> [String]
+}
+```
+
+**Checked against the reference:** `ElenathCoreTests/Fixtures/Tokenizer` holds the candidates' `vocab.txt`, with
+its license, and `reference.json`: the ids the reference gives for 50 or more texts (accents, punctuation,
+symbols, emoji, Chinese, Japanese, Korean, Arabic, Hebrew, Devanagari, Thai, Greek, Turkish, control and format
+characters, the characters that changed since Unicode 8.0, words of 100 and 101 characters, a text of over 512
+pieces, the candidates' prefixes, a note in Markdown). `scripts/embedding/tokenizer-reference.py` makes it again
+from a `tokenizer.json`. The tests read the fixture through `#filePath` (the core's tests have no resources) and
+compare every text, whole and cut short. Once, while writing it, 20,000 random texts made of the characters that
+matter were compared too.
 
 ### PDFs, pictures and event files
 

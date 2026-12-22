@@ -213,6 +213,36 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Phase 6, sixth batch (2026-12-22): each model's cost (6.4), and the candidates' tokenizer (6.5).**
+  - **The cost:** every report carries the time to make vectors for 1,000 passages and Elenath's memory
+    (physical footprint) before indexing, at most while indexing and at most while searching. The benchmark's
+    notes have a heading every sentence or two, so their own chunks are short: the timed passages are their
+    paragraphs cut by the chunker to its usual length (20 passages of 756 to 994 characters, each used 50
+    times), in the indexer's batches of 16 after one that loads the model. Memory is read every 10 ms beside
+    the work (`PeakMemory`); `MemoryFootprint` moved from the crash check into the core. The crash check logs
+    each embedder's cost and holds the one in use under 400 MB. Apple's models add nothing to the app's size.
+    On the runner (two runs in one crash check): the contextual embedder takes 73 to 78 s for 1,000 passages,
+    with Elenath at most 305 to 326 MB while indexing and 282 to 326 MB while searching; the sentence embedder
+    139 to 144 s, at most 226 to 252 MB and 126 to 220 MB. The runner is a virtual machine; the diagnostics
+    measure the user's Mac.
+  - **The crash check measures once:** timing every embedder twice (in the diagnostics it runs, and in its sweep)
+    took the self-check from 4 to 11 minutes, at its limit of 600 s. The self-check now runs the diagnostics
+    without the benchmark (`Diagnostics.run(model:includingBenchmark:)`), since the sweep runs the same one at
+    every setting, and its limit is 900 s.
+  - **One tokenizer for the four candidates:** their `vocab.txt` files are the same (SHA-256 `07eced37…`, BERT's
+    uncased vocabulary, Google, Apache-2.0), and so are their normalizer, pre-tokenizer, WordPiece model and
+    `[CLS] … [SEP]`. They differ in prefixes (bge and arctic: "Represent this sentence for searching relevant
+    passages: " before a query; e5: "query: " and "passage: "; MiniLM: none), pooling (CLS for bge and arctic,
+    mean for e5 and MiniLM) and length (512; MiniLM 256).
+  - **The reference** is Hugging Face's `tokenizers` 0.23.3, the last 0.x (1.0 changed its Python API). Compared
+    with Swift's Unicode data (17.0) over every assigned character, it reads Unicode as of 8.0 for categories
+    and decomposition, except seven characters whose category changed since; it removes U+FFFD, spaces Chinese
+    from U+2B920 (not 2B820) and lowercases by scalar (Σ is σ). `WordPieceTokenizer` does the same: the 53
+    texts in its fixture, and 20,000 random texts compared once (about a million ids), give the reference's
+    ids. A special token written in a note is read as text.
+  - **What is committed:** the vocabulary, as a test fixture with its Apache-2.0 license, and the script that
+    makes the reference ids. The user's "only the model you pick" is about weights; the vocabulary is the same
+    for all four and ships with whichever is picked. The candidates' weights are never committed.
 - **Phase 6, fifth batch (2026-12-21): the benchmark's questions and rankings (6.4).**
   - **The library:** the demo library plus 45 invented notes (`RetrievalBenchmark.notes`): physics lectures, a
     lab report, problem sets, linear algebra, chemistry, biology and ideas in the spaces that mix, and 14 first
@@ -631,6 +661,17 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-22: **Phase 6, sixth batch, then stopped** for the user's word to continue. Done:
+  - each model's cost in the benchmark (6.4): the time for 1,000 passages and Elenath's memory while indexing
+    and while searching, in the diagnostics and the crash check, with Apple's two measured on the runner;
+  - the candidates' tokenizer in Swift (6.5, first part), the same as Hugging Face's on the 53 texts in its
+    tests and on 20,000 random texts compared once;
+  - the crash check times each embedder once again, with a limit of 900 s.
+  - CI was green on cee349e (build and test with 718 tests on macOS 27, crash check, screenshots); the commit
+    after it carries the self-check's change and these notes.
+  - Next: the candidates with Core AI (6.5): the embedder's contract first (query or passage, prefixes, pooling,
+    the model's file and its check), then each candidate exported in CI and run on the benchmark, then the
+    table and the pick, shown to the user before anything is switched.
 - 2026-12-21: **Phase 6, fifth batch, then stopped** for the user's word to continue. Done:
   - the benchmark's library and questions (6.4): 45 notes, 103 questions with their levels, 20 unrelated;
   - its three rankings and report, in the diagnostics and the crash check;

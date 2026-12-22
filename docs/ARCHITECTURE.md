@@ -1552,8 +1552,10 @@ struct PeakMemory: Hashable, Sendable {
 The diagnostics report prints each system embedder's report with the default settings as lines
 (`Report.lines` in the app): recall@1, recall@5 and MRR for each ranking, recall@5 by level, and the strays,
 then its cost (`Report.costLine`): the time for the 1,000 passages and the three memory readings. The crash
-check logs each embedder's cost once, from its first report, and checks that the embedder in use keeps
-Elenath under the quality bar's 400 MB while indexing and while searching.
+check runs the diagnostics without the benchmark (`includingBenchmark: false`), since its sweep runs the same one
+at every setting: timing each embedder twice took the self-check to its limit. It logs each embedder's cost
+once, from the sweep, and checks that the embedder in use keeps Elenath under the quality bar's 400 MB while
+indexing and while searching.
 The crash check sweeps both embedders over `settingsGrid`, logs every report and the settings each is judged
 at, then the questions the embedder in use misses in its own first five with the defaults. Only then does it
 check that embedder against a floor just under the runner's first run: at least 50% by its own ranking and 30%
@@ -1589,7 +1591,17 @@ and at least 25% as search shows it with no more than 0.1 strays. A higher least
 less cost than standing out more. The default lets 4 strays through per unrelated question; it is tuned
 again with the model that is chosen (6.6).
 
-The cost (time, memory, size) of Apple's two comes from the next run on the runner; the candidates follow.
+Their cost on the runner (2026-12-22), from two runs in one crash check (the diagnostics' and the sweep's). The
+memory is Elenath's whole footprint, the demo app and its own index included:
+
+| Embedder | 1,000 passages | at most while indexing | at most while searching | app size added |
+|---|---|---|---|---|
+| contextual (in use) | 73 to 78 s | 305 to 326 MB | 282 to 326 MB | none: part of macOS |
+| sentence | 139 to 144 s | 226 to 252 MB | 126 to 220 MB | none: part of macOS |
+
+The runner is a virtual machine, so the user's Mac may well be faster; the diagnostics report measures it there.
+With the contextual embedder loaded, Elenath stays 74 MB under the quality bar's 400 MB: a bundled model has to
+fit in what Apple's leaves.
 
 ### The candidates' tokenizer (phase 6)
 
@@ -1801,7 +1813,8 @@ chunks(..., note, file, page, ...)   -- a chunk is a note's or a file's
 - **Diagnostics** runs `RetrievalBenchmark` with both system embedders and the real extractor on a copy of the
   demo library in a temporary folder, and reports the models by script and the file counts; errors are named by
   type, case and code only (`ErrorSummary`), never by a message that could hold a path. The crash check runs it
-  too, and reports the app's memory footprint after reading files and making vectors (failing over 400 MB).
+  too, without the benchmark (its sweep runs that), and reports the app's memory footprint after reading files and
+  making vectors (failing over 400 MB).
 
 ## Later phases
 

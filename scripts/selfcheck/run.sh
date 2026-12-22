@@ -14,7 +14,8 @@ log="$out/selfcheck.log"
 reports="$HOME/Library/Logs/DiagnosticReports"
 marker="$out/started"
 touch "$marker"
-limit=600
+# The retrieval benchmark times 1,000 passages per embedder: about seven minutes on the runner for Apple's two.
+limit=900
 
 pkill -x Elenath 2> /dev/null || true
 sleep 1

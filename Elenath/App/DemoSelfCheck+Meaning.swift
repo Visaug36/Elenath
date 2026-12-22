@@ -88,9 +88,10 @@ extension DemoSelfCheck {
             try check(megabytes < 400, "Elenath uses \(megabytes) MB, more than the quality bar's 400 MB")
         }
 
-        // The diagnostics report, the retrieval benchmark included, runs on the demo and names no note: its part
-        // about meaning goes into the log.
-        let report = await Diagnostics.run(model: model)
+        // The diagnostics report runs on the demo and names no note: its part about meaning goes into the log. Its
+        // benchmark is left out: the sweep below runs the same one for each embedder at every setting, and timing
+        // 1,000 passages twice per embedder took the self-check to its limit.
+        let report = await Diagnostics.run(model: model, includingBenchmark: false)
         var aboutMeaning = false
         for line in report.split(separator: "\n") {
             aboutMeaning = aboutMeaning || line.hasPrefix("Search by meaning")

@@ -10,8 +10,10 @@ import NaturalLanguage
 ///
 /// The report names no note, title or file: it can be copied and sent as it is.
 enum Diagnostics {
+    /// `includingBenchmark` false leaves out the retrieval benchmark, the part that takes minutes: the crash check
+    /// runs the benchmark itself, at every setting.
     @MainActor
-    static func run(model: AppModel) async -> String {
+    static func run(model: AppModel, includingBenchmark: Bool = true) async -> String {
         var lines: [String] = []
         lines.append("Elenath diagnostics, \(Date.now.formatted(.iso8601))")
         lines.append("")
@@ -40,7 +42,7 @@ enum Diagnostics {
         lines.append("")
         lines += await embeddingReport()
         lines.append("")
-        lines += await meaningReport(model: model)
+        lines += await meaningReport(model: model, includingBenchmark: includingBenchmark)
         return lines.joined(separator: "\n")
     }
 
@@ -126,7 +128,7 @@ enum Diagnostics {
     /// temporary folder for it. Which embedder finds more is what chooses between them. Names no note or file of
     /// the user's library, and no path.
     @MainActor
-    private static func meaningReport(model: AppModel) async -> [String] {
+    private static func meaningReport(model: AppModel, includingBenchmark: Bool) async -> [String] {
         var lines = ["Search by meaning and the text of files"]
         if let services = model.services {
             let backlog = await services.indexer.backlog()
@@ -148,7 +150,9 @@ enum Diagnostics {
             for embedding in models {
                 lines.append("    \(embedding.script): \(embedding.stamp.key), \(embedding.dimension) dimensions")
             }
-            lines += await benchmark(candidate.embedder)
+            if includingBenchmark {
+                lines += await benchmark(candidate.embedder)
+            }
         }
         return lines
     }

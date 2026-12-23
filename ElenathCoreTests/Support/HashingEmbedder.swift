@@ -22,7 +22,8 @@ struct HashingEmbedder: Embedder {
         }
     }
 
-    func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?] {
+    /// Questions and passages alike.
+    func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?] {
         texts.map { text in
             var vector = [Float](repeating: 0, count: model.dimension)
             for word in Self.words(in: text) {

@@ -78,7 +78,10 @@
             }
         }
 
-        public func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?] {
+        /// Questions and passages alike: the model has no prefixes.
+        public func vectors(
+            for texts: [String], as role: TextRole, with model: EmbeddingModel
+        ) async throws -> [[Float]?] {
             guard let embedding = embedding(for: model.script), embedding.hasAvailableAssets,
                 embedding.modelIdentifier == model.stamp.identifier, embedding.revision == model.stamp.revision
             else { return texts.map { _ in nil } }

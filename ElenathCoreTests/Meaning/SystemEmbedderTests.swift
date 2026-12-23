@@ -12,14 +12,14 @@
             // Margins of seconds: the runners are busy, and a sleep there can take much longer than asked.
             let embedder = ContextualEmbedder(idleBeforeUnloading: .seconds(3))
             guard let model = await embedder.models().first(where: { $0.script == Script.latin }) else { return }
-            _ = try await embedder.vectors(for: ["Torque turns a wheel."], with: model)
+            _ = try await embedder.vectors(for: ["Torque turns a wheel."], as: .passage, with: model)
             #expect(await embedder.loadedScripts == [Script.latin])
             // Indexing is done: the models may rest, but not at once.
             await embedder.rest()
             #expect(await embedder.loadedScripts == [Script.latin])
             // Used again before the time is up: the wait starts over.
             try await Task.sleep(for: .seconds(2))
-            _ = try await embedder.vectors(for: ["Momentum is conserved."], with: model)
+            _ = try await embedder.vectors(for: ["Momentum is conserved."], as: .passage, with: model)
             try await Task.sleep(for: .seconds(2))
             #expect(await embedder.loadedScripts == [Script.latin])
             // Then idle long enough.

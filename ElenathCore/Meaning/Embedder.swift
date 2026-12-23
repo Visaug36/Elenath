@@ -30,14 +30,24 @@ public struct EmbeddingModel: Hashable, Codable, Sendable {
     }
 }
 
+/// What a text is to the model. Some models read a question and the passages that answer it differently, each
+/// with a prefix of its own (docs/ARCHITECTURE.md, "The bundled model"); the others read both alike.
+public enum TextRole: Hashable, Sendable {
+    /// A question: what is searched for.
+    case query
+    /// A chunk of a note or a file, or a background sentence: what is searched among.
+    case passage
+}
+
 /// Turns text into vectors that are close when the texts mean similar things (docs/ARCHITECTURE.md,
 /// "Meaning › The embedder"). The real one is `ContextualEmbedder`; tests use a fake.
 public protocol Embedder: Sendable {
     /// The models this embedder has on this Mac right now. Asked at run time, never assumed: a script
     /// without a model, or whose model isn't on the Mac yet, is left to keyword search.
     func models() async -> [EmbeddingModel]
-    /// One normalized vector per text, or nil for a text the model couldn't read.
-    func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?]
+    /// One normalized vector per text, or nil for a text the model couldn't read. `role` says what the texts are
+    /// to the model; one that reads questions and passages alike leaves it aside.
+    func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?]
     /// Asks the system for the model of `script` (ISO 15924), for text in it that has none yet. Its assets
     /// arrive in the background; `models()` lists it once they are on the Mac.
     func requestModel(for script: String) async

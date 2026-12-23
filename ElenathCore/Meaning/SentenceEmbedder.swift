@@ -20,7 +20,10 @@
             ]
         }
 
-        public func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?] {
+        /// Questions and passages alike: the model has no prefixes.
+        public func vectors(
+            for texts: [String], as role: TextRole, with model: EmbeddingModel
+        ) async throws -> [[Float]?] {
             guard model.script == Script.latin, let embedding = englishEmbedding(),
                 embedding.revision == model.stamp.revision, embedding.dimension == model.dimension
             else { return texts.map { _ in nil } }

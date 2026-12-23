@@ -175,7 +175,7 @@ public actor Indexer {
             guard let work, let embedder else { break }
             var read: [[[Float]?]] = []
             for group in work.groups {
-                read.append(try await embedder.vectors(for: group.chunks.map(\.text), with: group.model))
+                read.append(try await embedder.vectors(for: group.chunks.map(\.text), as: .passage, with: group.model))
             }
             let vectors = read
             let report = try await serialized(container) {

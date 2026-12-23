@@ -24,9 +24,9 @@ struct MeaningIndexTests {
 
         func models() async -> [EmbeddingModel] { await base.models() }
 
-        func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?] {
+        func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?] {
             await recorder.count(texts.count)
-            return try await base.vectors(for: texts, with: model)
+            return try await base.vectors(for: texts, as: role, with: model)
         }
 
         func requestModel(for script: String) async { await recorder.request(script) }
@@ -217,10 +217,10 @@ struct GatedEmbedder: Embedder {
 
     func models() async -> [EmbeddingModel] { await base.models() }
 
-    func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?] {
+    func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?] {
         await gate.enter()
         await gate.waitUntilOpen()
-        return try await base.vectors(for: texts, with: model)
+        return try await base.vectors(for: texts, as: role, with: model)
     }
 }
 

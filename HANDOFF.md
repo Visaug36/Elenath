@@ -1,9 +1,10 @@
 # Handoff
 
 Written on 2026-12-22 for a new session that knows nothing of the one before it, and brought up to date on
-2026-12-23. Every statement here was checked against the code, git or GitHub's API on the day it was written; what
-couldn't be checked says **UNVERIFIED**. CLAUDE.md (the user's brief and the decisions log, loaded into every
-session) stays the authority. This file says where the work stopped and how to pick it up.
+2026-12-23 (twice: after the exports, and after the first Swift of 6.5). Every statement here was checked against
+the code, git or GitHub's API on the day it was written; what couldn't be checked says **UNVERIFIED**. CLAUDE.md
+(the user's brief and the decisions log, loaded into every session) stays the authority. This file says where the
+work stopped and how to pick it up.
 
 ## In short
 
@@ -13,7 +14,8 @@ Versions up to 0.3.0 are released. Phase 6 (to be released as 0.3.1) is in progr
 `claude/new-session-fplgmb`. It covers macOS 27 only, a bundled sentence-embedding model for search by meaning,
 diagnostics, iCloud Drive and small fixes. Step 6.5 ("the candidate models with Core AI") is under way: all four
 candidates were exported to Core AI and checked on Linux (2026-12-23), and the Core AI embedder's contract is in
-docs/ARCHITECTURE.md ("The bundled model"). None of 6.5 is in Swift yet.
+docs/ARCHITECTURE.md ("The bundled model"). In Swift so far: a text's role on `Embedder`, `SentenceModel` and
+`SentenceBatches`, tested on Linux. `CoreAIEmbedder` and the candidates' benchmark are next.
 
 The user works in small batches: two or three small tasks, then push, stop and wait for their "continue".
 
@@ -26,8 +28,9 @@ The user works in small batches: two or three small tasks, then push, stop and w
 - **Releases:** v0.0.1, v0.1.0, v0.1.1, v0.2.0 and v0.3.0, each a prerelease with `Elenath-x.y.z.zip` and its
   `.sha256`. The latest is v0.3.0 (2026-12-01).
 - **Version:** `MARKETING_VERSION` is still 0.3.0. CHANGELOG's `[Unreleased]` section holds phase 6 so far.
-- **The handoff's commits** add HANDOFF.md, the export scripts in `scripts/embedding/`, the contract in
-  docs/ARCHITECTURE.md and entries in CLAUDE.md. They change no Swift: the Swift is as it was at `5afb92e`.
+- **The handoff's commits** (`b0a00b8`, `d2714d6`) add HANDOFF.md, the export scripts in `scripts/embedding/`,
+  the contract in docs/ARCHITECTURE.md and entries in CLAUDE.md. They change no Swift. The commit after them
+  (6.5's first Swift) adds a text's role, `SentenceModel` and `SentenceBatches`, with their tests.
 
 ## What works
 
@@ -78,6 +81,15 @@ Phase 6 so far. All of it is on the branch and green on CI, except the crash che
   - docs/ARCHITECTURE.md, "The score to beat", has the full table.
 - **6.5, first part:** `WordPieceTokenizer`, in Swift, is the tokenizer the four candidates share. It gives the
   same ids as Hugging Face's `tokenizers` 0.23.3 on the 53 texts of its fixture.
+- **6.5, the first Swift for the candidates** (tested on Linux; the macOS runner hadn't run it when this was
+  written, **UNVERIFIED** there):
+  - `Embedder.vectors(for:as:with:)` takes a `TextRole`. The indexer and the background sentences give passages,
+    `searchByMeaning` and `rankByMeaning` give queries; `TextRoleTests` fails when any of them is flipped
+    (checked by flipping each).
+  - `SentenceModel` (`ElenathCore/Meaning/SentenceModel.swift`): the four candidates with their revisions,
+    licenses, prefixes from their model cards, lengths and the stamp rule.
+  - `SentenceBatches` (`ElenathCore/Meaning/SentenceBatches.swift`): a call's texts as padded, length-sorted
+    batches of at most 16, and the model's output back in the call's order, each row checked.
 
 ## The candidates' exports (experiments, 2026-12-22 and 23)
 
@@ -207,19 +219,20 @@ Full revisions, and the SHA-256 of each `model.safetensors` (each file downloade
 
 1. **The crash check hasn't run since `cee349e`.**
    - At `5afb92e`, "Crash check" and "Take screenshots" were cancelled: "The job was not acquired by Runner of type
-     hosted even after multiple attempts". At `b0a00b8` (the first handoff), "Build and test" and "Crash check"
-     were cancelled the same way.
+     hosted even after multiple attempts". At `b0a00b8` and `d2714d6` (the handoff's commits), "Build and test"
+     and "Crash check" were cancelled the same way. The `xcode-27` label is still in `actions/runner-images`'
+     README (checked 2026-12-23): GitHub had no runner free, the label didn't change.
    - That commit changed the self-check. The diagnostics now run without their benchmark
      (`Diagnostics.run(model:includingBenchmark: false)`), and the limit in `scripts/selfcheck/run.sh` went from
      600 to 900 s.
    - Whether the self-check now fits its limit is **UNVERIFIED**.
    - Each new commit starts a new CI run (ci.yml runs on every push), so read its result first.
    - This environment can't re-run a job: the API answered 403 when one was tried on 2026-12-22.
-2. **6.5 is under way.** Done: the four exports, checked on Linux, and the contract (docs/ARCHITECTURE.md, "The
-   bundled model (phase 6: the contract, not built yet)"). Not in the repo yet:
-   - a text's role (query or passage) on `Embedder`. There is none: `vectors(for:with:)` takes only texts and a
-     model;
-   - `SentenceModel` and `CoreAIEmbedder`;
+2. **6.5 is under way.** Done: the four exports, checked on Linux; the contract (docs/ARCHITECTURE.md, "The
+   bundled model (phase 6: being built)"); a text's role, `SentenceModel` and `SentenceBatches`. Not in the repo
+   yet:
+   - `CoreAIEmbedder` (Core AI's calls, behind `#if canImport(CoreAI)`, compiled only on the runner);
+   - a script for a model file's digest (the rule is in the contract);
    - the `candidates.yml` workflow, its pinned `requirements.txt` and `CandidateBenchmarkTests`;
    - the table and the pick, for the user.
 3. **6.6 to 6.10 aren't started** (see the next steps).
@@ -392,15 +405,12 @@ GitHub from this environment (observed this session):
    jobs".
 3. Go on with 6.5 in batches (two or three tasks, push, stop for "continue"), following the contract in
    docs/ARCHITECTURE.md, "The bundled model":
-   1. **Teach `Embedder.vectors(for:with:)` a text's role** (`TextRole`), with tests that run on Linux.
-      - The calls are in `Indexer.swift` (chunks: passage) and `Retrieval.swift`: `searchByMeaning` and
-        `rankByMeaning` (queries), and the background sentences (passages, suggested).
-      - The cost timing in `RetrievalBenchmark+Cost.swift` reads passages.
-      - The tests' embedder is `ElenathCoreTests/Support/HashingEmbedder.swift`. `MeaningIndexTests.swift` and
-        `RetrievalBenchmarkTests.swift` wrap it, and `SystemEmbedderTests.swift` calls Apple's two.
-      - Apple's two embedders ignore the role.
-   2. **`SentenceModel` and `CoreAIEmbedder`:** the model's description and its tests on Linux; the embedder
-      behind `#if canImport(CoreAI)`, compiled only on the runner.
+   1. Done: a text's role (`TextRole`), `SentenceModel` and `SentenceBatches`, with tests on Linux.
+   2. **`CoreAIEmbedder`**, behind `#if canImport(CoreAI)`, compiled only on the runner: loading (`.default`,
+      then `.cpuOnly`), the descriptor check, running `SentenceBatches`' batches, unloading after a minute, and
+      its load state for the diagnostics. Apple's Core AI pages are JSON at
+      `https://developer.apple.com/tutorials/data/documentation/coreai/<page>.json`; read them before coding. Also
+      a script for a model file's digest (`scripts/embedding/`), with the rule in the contract.
    3. **Measure the candidates on the runner:** `candidates.yml` with a pinned `scripts/embedding/requirements.txt`
       (with hashes), exporting each candidate in float32 and float16 from the revisions and SHA-256s above, and
       `CandidateBenchmarkTests` running the benchmark (`sweep`, `best(of:)`) on each, with Apple's contextual

@@ -70,7 +70,7 @@ struct EmbedderTests {
                 "torque and angular momentum", "angular momentum is conserved without torque", "a recipe for bread",
                 "!!",
             ],
-            with: model)
+            as: .passage, with: model)
         let torque = try #require(vectors[0])
         let momentum = try #require(vectors[1])
         let bread = try #require(vectors[2])

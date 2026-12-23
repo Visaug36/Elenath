@@ -350,7 +350,7 @@ public actor Retrieval {
         let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count >= 3, let embedder else { return keyword }
         guard let model = embedder.model(for: text, among: await embedder.models()),
-            let vector = try await embedder.vectors(for: [text], with: model).first ?? nil
+            let vector = try await embedder.vectors(for: [text], as: .query, with: model).first ?? nil
         else { return keyword }
         var searched: [(index: SpaceIndex, filter: IndexFilter)] = []
         for index in try await readable(from: workplace) {
@@ -378,7 +378,7 @@ public actor Retrieval {
     /// say (centered or not). Equal scores keep the title order. Empty without an embedder or a model for `text`.
     public func rankByMeaning(_ text: String, from workplace: Workplace, limit: Int) async throws -> [SearchHit] {
         guard let embedder, limit > 0, let model = embedder.model(for: text, among: await embedder.models()),
-            let vector = try await embedder.vectors(for: [text], with: model).first ?? nil
+            let vector = try await embedder.vectors(for: [text], as: .query, with: model).first ?? nil
         else { return [] }
         let readable = try await readable(from: workplace)
         let comparison = try await comparison(with: vector, model: model)
@@ -602,8 +602,9 @@ public actor Retrieval {
             return cached
         }
         guard let embedder else { return [] }
-        let made = try await embedder.vectors(for: Retrieval.backgroundSentences, with: model).compactMap { $0 }
-            .filter { $0.count == model.dimension }
+        // As passages: they stand for what the index holds, and centering takes their mean from both sides.
+        let made = try await embedder.vectors(for: Retrieval.backgroundSentences, as: .passage, with: model)
+            .compactMap { $0 }.filter { $0.count == model.dimension }
         backgrounds[model.stamp.key] = made
         return made
     }

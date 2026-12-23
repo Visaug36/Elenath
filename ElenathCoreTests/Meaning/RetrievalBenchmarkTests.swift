@@ -251,7 +251,7 @@ private final class LateEmbedder: Embedder, @unchecked Sendable {
         lock.withLock { hasArrived } ? await inner.models() : []
     }
 
-    func vectors(for texts: [String], with model: EmbeddingModel) async throws -> [[Float]?] {
-        try await inner.vectors(for: texts, with: model)
+    func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?] {
+        try await inner.vectors(for: texts, as: role, with: model)
     }
 }

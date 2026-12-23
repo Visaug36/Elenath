@@ -1665,11 +1665,13 @@ from a `tokenizer.json`. The tests read the fixture through `#filePath` (the cor
 compare every text, whole and cut short. Once, while writing it, 20,000 random texts made of the characters that
 matter were compared too.
 
-### The bundled model (phase 6: the contract, not built yet)
+### The bundled model (phase 6: being built)
 
 A small open-source sentence-embedding model, run with Core AI, takes over search by meaning for English if it
 clearly beats Apple's contextual embedder on the benchmark. 6.5 measures the four candidates; the user sees the
 table and the pick before anything is switched; 6.6 bundles the one picked. Until then none of this is in the app.
+Built so far, in ElenathCore and tested on Linux: a text's role, `SentenceModel` and `SentenceBatches`. Not built:
+`CoreAIEmbedder`, the candidates' workflow and their benchmark.
 
 **The candidates**, from Hugging Face, each at a pinned revision whose `model.safetensors` is checked by its
 SHA-256 before it is read (HANDOFF.md has the full hashes). All four are BERT encoders with 384-dimensional
@@ -1705,7 +1707,8 @@ names each block of weights with a hash seeded anew at every run (its own commen
 never rebuilt to be compared. The one picked is committed (6.6), with its license beside it, and the build checks
 its SHA-256.
 
-**A text's role.** Three of the four read a question differently from a passage, so the embedder is told which:
+**A text's role** (built). Three of the four read a question differently from a passage, so the embedder is told
+which:
 
 ```swift
 /// What a text is to the model: some read a question and the passages that answer it with different prefixes.
@@ -1713,15 +1716,16 @@ public enum TextRole: Hashable, Sendable {
     case query      // a question: what is searched for
     case passage    // a chunk of a note or file; the background sentences
 }
-// Embedder: the one requirement that changes. Every caller says which role its texts have.
+// Embedder: the one requirement that changed. Every caller says which role its texts have.
 func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?]
 ```
 
 - The indexer embeds passages. `searchByMeaning` and `rankByMeaning` embed the question as a query. The
-  background sentences (for centering) and the benchmark's timed passages are passages.
+  background sentences (for centering) and the benchmark's timed passages are passages. `TextRoleTests` holds
+  each caller to its role.
 - Apple's embedders and `HashingEmbedder` read both roles alike.
 
-**What Elenath knows of a model** (`ElenathCore/Meaning`, pure, tested on Linux):
+**What Elenath knows of a model** (`ElenathCore/Meaning/SentenceModel.swift`, built; pure, tested on Linux):
 
 ```swift
 public struct SentenceModel: Hashable, Sendable {
@@ -1734,11 +1738,18 @@ public struct SentenceModel: Hashable, Sendable {
     public var passagePrefix: String
     public var maximumTokens: Int        // 512; 256 for all-MiniLM-L6-v2
     public var dimension: Int            // 384
-    public static let candidates: [SentenceModel]   // the four, as in the table
+    public static let candidates: [SentenceModel]   // bgeSmall, arcticEmbedSmall, e5Small, miniLM, as in the table
     /// The text as the model reads it in `role`: its prefix, then the text.
     public func text(_ text: String, as role: TextRole) -> String
+    /// `<name>-<weights>-<the digest's first 12 hex digits>`, at `stampRevision` (1).
+    public func stamp(weights: Weights, digest: String) -> EmbedderStamp
+    public static let stampRevision: Int
 }
 ```
+
+The prefixes are the ones each model card asks for: bge's and arctic's instruction before a question (arctic's
+sentence-transformers configuration names it; bge's card suggests it for finding passages), e5's "query: " and
+"passage: ". A prefix counts towards the model's length: the end of a long text is left out, never the prefix.
 
 **The embedder** (`CoreAIEmbedder`, behind `#if canImport(CoreAI)`):
 
@@ -1772,14 +1783,18 @@ public actor CoreAIEmbedder: Embedder {
   - If that fails too, the failure is kept until Elenath quits. `models()` is then empty, so passages wait
     (counted as "for a model not on this Mac yet"), and search keeps to words and to what was already embedded.
     The diagnostics report names the failure by type, case and code only.
-- **Reading:**
-  - each text gets its role's prefix and becomes ids (`WordPieceTokenizer`, cut to `maximumTokens`); an empty
-    text gives nil;
-  - texts run in batches of at most 16 (the indexer's batch), sorted by length within a call so that a batch
-    pads little, and the vectors come back in the caller's order;
+- **Reading** (`SentenceBatches`, built; pure, tested on Linux, plans the batches and checks what comes back;
+  `CoreAIEmbedder` runs them):
+  - each text gets its role's prefix and becomes ids (`WordPieceTokenizer`, cut to `maximumTokens`); a text that
+    is empty or only white space is in no batch and gives nil;
+  - texts run in batches of at most 16 (the indexer's batch), sorted by length within a call (texts of one length
+    keep the call's order, so the same texts make the same batches), each padded with `[PAD]` and a mask of 0 to
+    its longest row; the vectors come back in the caller's order;
   - inputs are made with `NDArray(scalars:shape:)`, and the output is read with `view(as: Float.self)`;
   - a vector with a value that isn't finite, or whose length is outside 0.99 to 1.01, is nil (its chunk is then
-    one the model can't read). The others are normalized again.
+    one the model can't read). The others are normalized again;
+  - output that doesn't fit its batches (another count of batches or of floats) throws
+    `SentenceBatches.Mismatch`: the call fails, and the indexer tries those passages again in a later pass.
 - **Unloading:** the model and its function are let go after `idleBeforeUnloading` without use, whoever used it
   last: every call starts the wait again, and so does `rest()`. The next call loads it from the cache, without
   specializing it again.

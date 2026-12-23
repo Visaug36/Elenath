@@ -213,6 +213,22 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Phase 6, eighth batch (2026-12-23): a text's role, `SentenceModel` and `SentenceBatches` (6.5).**
+  - **`Embedder.vectors(for:as:with:)`** takes a `TextRole`. The indexer's chunks, the background sentences and
+    the benchmark's timed passages are passages; `searchByMeaning` and `rankByMeaning` ask with a query. The
+    background sentences are passages because they stand for what the index holds, and centering takes their mean
+    from both sides. `TextRoleTests` fails when any of the three is flipped (checked by flipping each).
+  - **`SentenceModel`** holds the four candidates: revisions, licenses, lengths, and the prefixes their model
+    cards ask for (read at the pinned revisions): bge's card suggests its instruction before a question for
+    finding passages, arctic's sentence-transformers configuration names the same one, e5's card asks for
+    "query: " and "passage: ". A prefix counts towards the model's length. The stamp is
+    `<name>-<weights>-<the digest's first 12 hex digits>` at `stampRevision` 1.
+  - **`SentenceBatches`** plans a call's batches and checks what comes back, so the part of the Core AI embedder
+    that isn't Core AI is tested on Linux. A text that is empty or only white space gets nil. Texts are sorted by
+    length, those of one length in the call's order, so the same texts make the same batches. Output that doesn't
+    fit the batches throws, and the indexer tries those passages again later, instead of marking them as
+    unreadable for good.
+  - The digest script goes with `candidates.yml` in the next batch.
 - **Phase 6, seventh batch (2026-12-23): the four candidates exported, and the bundled model's contract (6.5).**
   - **Exported and checked on Linux:** all four in float32, and bge in float16. With coreai-core's runtime, each
     float32 export gives sentence-transformers' vectors (cosine 1.000000 to six places) for 40 short texts and 4 at
@@ -698,6 +714,14 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-23: **Phase 6, eighth batch, then stopped** for the user's word to continue. Done, with tests on Linux:
+  - a text's role on `Embedder`, passed by every caller;
+  - `SentenceModel`, the four candidates;
+  - `SentenceBatches`, the Core AI embedder's batches and checks.
+  - CI got no runner at `d2714d6` either (the third commit in a row for the crash check). The `xcode-27` label is
+    unchanged; this batch's commit starts a new run.
+  - Next: `CoreAIEmbedder` and the digest script, then `candidates.yml` and the candidates' benchmark on the
+    runner, then the table and the pick for the user.
 - 2026-12-23: **6.5 resumed at the user's word ("pick the research run back up where it stopped"), one batch, then
   stopped** for the user's word to continue. Done:
   - the four candidates exported to Core AI and checked on Linux, float16 settled there as far as Linux can;

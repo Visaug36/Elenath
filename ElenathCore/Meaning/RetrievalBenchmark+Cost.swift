@@ -52,13 +52,13 @@ extension RetrievalBenchmark {
     static func timeEmbedding(with embedder: any Embedder, model: EmbeddingModel) async throws -> Duration {
         let passages = timingPassages()
         let batch = Indexer.embeddingBatch
-        _ = try await embedder.vectors(for: Array(passages.prefix(batch)), with: model)
+        _ = try await embedder.vectors(for: Array(passages.prefix(batch)), as: .passage, with: model)
         let clock = ContinuousClock()
         let start = clock.now
         for first in stride(from: 0, to: passages.count, by: batch) {
             try Task.checkCancellation()
             _ = try await embedder.vectors(
-                for: Array(passages[first..<min(first + batch, passages.count)]), with: model)
+                for: Array(passages[first..<min(first + batch, passages.count)]), as: .passage, with: model)
         }
         return clock.now - start
     }

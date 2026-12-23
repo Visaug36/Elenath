@@ -18,6 +18,11 @@ enum CalendarMessages {
                 String(localized: "The calendar file is damaged, and there's no backup Elenath can restore it from."),
                 String(localized: "Elenath left the file as it was."))
         }
+        if isUnavailable(error) {
+            return joined(
+                String(localized: "Elenath couldn't read the calendar file just now."),
+                String(localized: "Nothing was changed. To try again, quit Elenath and open it again."))
+        }
         return joined(String(localized: "Elenath couldn't open the calendar."), error.localizedDescription)
     }
 
@@ -34,11 +39,30 @@ enum CalendarMessages {
                 String(localized: "Elenath can't find its folder. Your changes are still open in Elenath."),
                 String(localized: "Reconnect the drive or put the folder back, then try again."))
         }
+        if isUnavailable(error) {
+            return joined(
+                String(
+                    localized:
+                        "Elenath couldn't read the calendar file just now. Your changes are still open in Elenath."),
+                String(localized: "Try again in a moment."))
+        }
         return joined(String(localized: "Elenath couldn't save your latest changes."), error.localizedDescription)
     }
 
     static func settingsSaveFailed(_ error: any Error) -> String {
-        joined(String(localized: "Elenath couldn't save the calendar's settings."), error.localizedDescription)
+        // These settings are in library.json.
+        let reason =
+            isUnavailable(error)
+            ? String(localized: "Elenath couldn't read the library file just now.") : error.localizedDescription
+        return joined(String(localized: "Elenath couldn't save the calendar's settings."), reason)
+    }
+
+    /// Whether the file couldn't be read just now. It may be fine, so nothing calls it damaged.
+    private static func isUnavailable(_ error: any Error) -> Bool {
+        if let storeError = error as? DocumentStoreError, case .unavailable = storeError {
+            return true
+        }
+        return false
     }
 
     // MARK: - Recovery

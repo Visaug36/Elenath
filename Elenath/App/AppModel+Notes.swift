@@ -250,8 +250,6 @@ extension AppModel {
             })
     }
 
-    /// Saves a space's settings and, when it changed, its name. Sealing and unsealing take effect at
-    /// once.
     /// The spaces onboarding makes. Not undoable: there is nothing before them to go back to.
     func createFirstSpaces(_ drafts: [Space]) async {
         guard let services, canEdit else { return }
@@ -268,9 +266,13 @@ extension AppModel {
         await containerChanged(Set(spaces.map { Container.space($0.id) }))
     }
 
-    func updateSpace(_ edited: Space) {
-        guard let current = space(edited.id), current != edited else { return }
-        run(String(localized: "Edit Space", comment: "Undo action name"), AppModel.updateSpaceStep(edited))
+    /// Changes a space's settings and its name: what differs between `shown`, the space as the user saw it, and
+    /// `edited`, what they made of it. Sealing and unsealing take effect at once.
+    func updateSpace(from shown: Space, to edited: Space) {
+        guard edited != shown, space(shown.id) != nil else { return }
+        run(
+            String(localized: "Edit Space", comment: "Undo action name"),
+            AppModel.updateSpaceStep(from: shown, to: edited))
     }
 
     func trashSpace(_ id: SpaceID) {
@@ -485,30 +487,35 @@ extension AppModel {
 
     // MARK: - Steps: spaces
 
-    private static func updateSpaceStep(_ edited: Space) -> UndoableStep {
+    /// Makes the change from `shown` to `edited` in the space as it is when the step runs: the library can have read
+    /// the space again since the user saw it, or its settings only then.
+    private static func updateSpaceStep(from shown: Space, to edited: Space) -> UndoableStep {
         UndoableStep { model in
-            guard let services = model.services, let current = model.space(edited.id) else { return nil }
-            var saved = edited
+            guard let services = model.services, let current = model.space(shown.id) else { return nil }
+            let wanted = current.applying(changesFrom: shown, to: edited)
+            var saved = current
             var changed: [NoteRef] = []
-            if edited.name != current.name {
-                let container = Container.space(edited.id)
+            if wanted.name != current.name {
+                let container = Container.space(current.id)
                 let workplace = Reach.workplace(of: container)
                 let context = try await services.retrieval.linkContext(for: container, from: workplace)
                 let linking = try await services.retrieval.notesLinking(
                     throughFolderNamed: current.name, from: workplace)
-                saved = try await services.catalog.renameSpace(edited.id, to: edited.name)
-                saved.color = edited.color
-                saved.symbol = edited.symbol
-                saved.isSealed = edited.isSealed
-                saved.description = edited.description
-                saved.keywords = edited.keywords
+                saved = try await services.catalog.renameSpace(current.id, to: wanted.name)
                 changed = await model.rewriteLinks(
-                    moves: [:], linking: linking, before: context, after: context.renaming(edited.id, to: saved.name))
+                    moves: [:], linking: linking, before: context, after: context.renaming(current.id, to: saved.name))
             }
-            try await services.catalog.update(saved)
+            do {
+                saved = try await services.catalog.update(edited, changedFrom: shown)
+            } catch {
+                // Once the folder has its new name the step goes on, so that Undo brings the old one back.
+                guard saved.name != current.name else { throw error }
+                model.report(error)
+            }
             await model.reloadSpaces()
             await model.noteChanged(changed)
-            return updateSpaceStep(current)
+            // What was changed, as it was before. The rest stays as saved: it can come from settings read only now.
+            return updateSpaceStep(from: saved, to: saved.applying(changesFrom: wanted, to: current))
         }
     }
 

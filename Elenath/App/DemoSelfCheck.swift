@@ -188,19 +188,19 @@ final class DemoSelfCheck {
 
     private func changeSpaces() async throws {
         try await act("make a space") { self.model.createSpace(Space(name: "Self Check", keywords: ["selfcheck"])) }
-        guard var space = model.spaces.first(where: { $0.name == "Self Check" }) else {
+        guard let space = model.spaces.first(where: { $0.name == "Self Check" }) else {
             throw Failure(description: "the new space isn't listed")
         }
         try await visit(.folder(.space(space.id), .root))
-        space.name = "Self Check Sealed"
-        space.isSealed = true
-        let sealed = space
-        try await act("rename and seal it") { self.model.updateSpace(sealed) }
+        var edited = space
+        edited.name = "Self Check Sealed"
+        edited.isSealed = true
+        let sealed = edited
+        try await act("rename and seal it") { self.model.updateSpace(from: space, to: sealed) }
         try await undo("Edit Space")
-        try check(
-            model.spaces.contains { $0.id == sealed.id && $0.name == "Self Check" },
-            "undoing the edit didn't give the space its name back")
+        try check(model.spaces.contains(space), "undoing the edit didn't give the space its name and seal back")
         try await redo("Edit Space")
+        try check(model.spaces.contains(sealed), "redoing the edit didn't rename and seal the space")
         try await act("move it to the Trash") { self.model.trashSpace(sealed.id) }
         try await undoMoveToTrash()
     }

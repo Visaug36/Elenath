@@ -17,6 +17,10 @@ The line under a chunk is a hint for the helper that builds it. Line numbers are
 names are the explorers' files of 2026-12-23. They aren't in the repo: the user has them as
 `elenath-notes-2026-12-23.zip`, so ask for it when they are needed and gone.
 
+The job of a coming chunk is worked out in `plan/`, one file per chunk (`plan/03.md`): the fault, what must hold, the
+tests. It wins over the hint, and it is deleted by the commit that finishes the chunk. Chunks without a file get theirs
+when it is nearly their turn.
+
 ### For the helper that builds a chunk
 
 1. Work only in the worktree you were given, and only on what your chunk needs. Never commit, push or touch GitHub.
@@ -40,8 +44,11 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 
 - [x] **1.** This plan is saved in the repo, so any new session can carry on from it. (here)
   - Coordinator, docs only: `HANDOFF.md`, `CLAUDE.md` (status). No absolute paths, nothing personal.
-- [ ] **2.** A settings or calendar file that can't be read for a moment is left alone. No older copy takes its place. (here)
-  - `ElenathCore/Storage/DocumentStore.swift` load (146-179) and checkEventsFileBeforeFirstSave (283-302); `ElenathCoreTests/Storage/DocumentStoreTests.swift`; `docs/ARCHITECTURE.md` (Storage). Only bytes that were read and don't decode are damage; a read error throws the existing `.unreadable`, sets nothing aside, writes nothing. Look at what LibraryCatalog.loadSpace and CalendarStore.load do with it: the space comes out sealed, nothing is written. Notes: icloud-storage 6 step 1, calendar 3.1, docs-backlog 8.1.
+- [x] **2.** A settings or calendar file that can't be read for a moment is left alone. No older copy takes its place. (here)
+- [ ] **2a.** A space brought back from a backup is sealed on disk at once, and a space that can't be read never takes another's identity. (here)
+  - Found by the check of chunk 2. The job: `plan/02a.md`.
+- [ ] **2b.** Nothing is written over a settings or calendar file that changed and hasn't been read yet, and a seal takes effect at once even then. (here, Mac)
+  - Found by the check of chunk 2. The job: `plan/02b.md`.
 - [ ] **3.** If the library folder can't be read for a moment, Elenath says so and forgets no space. (here, Mac)
   - `ElenathCore/Storage/LibraryCatalog.swift` (491, 656-678) throws; `ElenathCoreTests/Storage/LibraryCatalogTests.swift`; `Elenath/App/AppModel.swift` apply (573-579) removes no index. Notes: links-rename 6.2, icloud-storage 6 step 2, app-core A4b.
 - [ ] **4.** A sealed space that arrives without its settings stays closed until you decide. (here)
@@ -169,7 +176,7 @@ A first estimate on this machine: Apple's model puts the right note in its first
 - [ ] **56.** A banner offers "Update Links". (Mac)
   - links-rename 6.9b, app-core A8b; a crash-check step.
 - [ ] **57.** Moving or renaming a folder in Elenath updates every link that points into it. (here, Mac)
-  - links-rename 6.5 and 6.6, notes-import N6.
+  - links-rename 6.5 and 6.6, notes-import N6. Also: undoing a rename and a seal made in one step leaves `[[Space/Title]]` links in other spaces on the new name (unseal before renaming back).
 - [ ] **58.** Giving a note a title another note already has doesn't change where links lead. (here)
   - links-rename 6.7.
 - [ ] **59.** Two copies of the same note can't be mixed up after a rename in Finder. (here)

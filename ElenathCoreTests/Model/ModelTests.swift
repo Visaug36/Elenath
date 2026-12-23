@@ -79,6 +79,30 @@ struct ModelTests {
         #expect(ItemPath.root.url(under: base, isDirectory: true) == base)
     }
 
+    /// The user changed a space as they saw it, and it has other settings by now.
+    @Test(arguments: [false, true])
+    func aChangeToASpaceTakesOnlyWhatWasChanged(isSealedByNow: Bool) {
+        let shown = Space(name: "Uni", isSealed: true)
+        let now = Space(
+            name: "University", color: .palette(.clay), symbol: "graduationcap", isSealed: isSealedByNow,
+            description: "Courses.", keywords: ["uni"])
+        // Nothing the user can change is different here.
+        let unchanged = Space(name: "Uni", isSealed: true, isReadOnly: true)
+        #expect(now.applying(changesFrom: shown, to: unchanged) == now)
+
+        let changes: [(inout Space) -> Void] = [
+            { $0.name = "Studies" }, { $0.color = .palette(.iris) }, { $0.symbol = "book" }, { $0.isSealed = false },
+            { $0.description = "Lectures." }, { $0.keywords = ["lecture"] },
+        ]
+        for change in changes {
+            var edited = shown
+            change(&edited)
+            var expected = now
+            change(&expected)
+            #expect(now.applying(changesFrom: shown, to: edited) == expected)
+        }
+    }
+
     @Test func keywordsAreNormalized() {
         let space = Space(name: "Uni", keywords: [" Uni ", "lecture", "UNI", "", "Exam"])
         #expect(space.keywords == ["uni", "lecture", "exam"])

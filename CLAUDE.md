@@ -213,6 +213,15 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2: a file that can't be read isn't a damaged one (2026-12-23).**
+  - `DocumentStoreError.unavailable` means a read failed, or that nobody can tell whether the file is there. Nothing is
+    set aside, restored or written then. Damage is only what was read and makes no sense, or something in the file's
+    place that isn't a file (a link is never followed).
+  - A space whose settings can't be read is shown sealed, as a stand-in. A change to it reads the settings first and
+    changes only what the user changed (`Space.applying(changesFrom:to:)`), and Undo works the same way.
+  - space.json keeps the keys Elenath doesn't know, like a note's front matter.
+  - The check found six more faults. They are chunks 2a and 2b in PLAN.md, so that what was done could be saved first.
+    From now on a check's findings become the next small chunks when the chunk already stands on its own.
 - **The plan for 0.3.1 (user, 2026-12-23): 85 small chunks, in PLAN.md.** Fourteen helpers read the whole repo first,
   and changed nothing. The user approved the plan and its choices (listed at its end), and then:
   - Work goes straight down the list instead of stopping after every two or three tasks. The stops are the user's: an
@@ -729,6 +738,8 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux). The jobs of chunks 2a to 18 are worked out in `plan/`.
+  Next: 2a.
 - 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this
   log keeps what was decided on the way. Chunks 31, 38 and 39 were already done in the eighth batch. Next: chunk 2.
 - 2026-12-23: **Phase 6, eighth batch, then stopped** for the user's word to continue. Done, with tests on Linux:

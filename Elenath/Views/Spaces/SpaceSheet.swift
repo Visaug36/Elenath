@@ -9,6 +9,9 @@ struct SpaceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var draft = Space(name: "")
+    /// The space as the sheet found it. The library can read it again while the sheet is open, so only what the
+    /// user changed is saved.
+    @State private var shown: Space?
     @State private var keywords = ""
     @State private var customColor = Color(.sRGB, red: 0.55, green: 0.6, blue: 0.75)
     @State private var hasLoaded = false
@@ -155,6 +158,7 @@ struct SpaceSheet: View {
         guard !hasLoaded else { return }
         hasLoaded = true
         if case .edit(let id) = request, let space = model.space(id) {
+            shown = space
             draft = space
             keywords = space.keywords.joined(separator: ", ")
             if case .custom(let red, let green, let blue) = space.color {
@@ -170,8 +174,8 @@ struct SpaceSheet: View {
         draft.keywords = Space.normalizedKeywords(keywords.split(separator: ",").map(String.init))
         if isNew {
             model.createSpace(draft)
-        } else {
-            model.updateSpace(draft)
+        } else if let shown {
+            model.updateSpace(from: shown, to: draft)
         }
         dismiss()
     }

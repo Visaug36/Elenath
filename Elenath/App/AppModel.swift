@@ -14,7 +14,7 @@ enum LibraryState: Equatable {
     case folderMissing(path: String)
     /// The folder exists but has no library.json and nothing to recover it from.
     case noLibrary(path: String)
-    /// library.json is damaged and couldn't be recovered.
+    /// library.json is damaged and couldn't be recovered, or it can't be read just now.
     case unreadable(path: String, message: String)
 }
 
@@ -808,6 +808,10 @@ final class AppModel {
             }.value
             guard generation == loadGeneration else { return }
             state = exists ? .noLibrary(path: root.path) : .folderMissing(path: root.path)
+        } catch DocumentStoreError.unavailable(let detail) {
+            guard generation == loadGeneration else { return }
+            AppModel.log.error("The library file can't be read just now", private: detail)
+            state = .unreadable(path: root.path, message: LibraryMessages.unavailable)
         } catch let error as DocumentStoreError {
             guard generation == loadGeneration else { return }
             AppModel.log.error("The library can't be opened", private: String(describing: error))

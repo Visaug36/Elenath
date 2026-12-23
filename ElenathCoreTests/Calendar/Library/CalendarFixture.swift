@@ -100,11 +100,13 @@ func calendarErrorIsUnreadable(_ error: (any Error)?) -> Bool {
 }
 
 extension LibraryFixture {
-    /// The library's calendar store, as the app makes it.
-    func calendarStore(knownCalendarID: UUID? = nil, libraryID: LibraryID = LibraryID()) -> CalendarStore {
+    /// The library's calendar store, as the app makes it; over another view of the same files with `fileSystem`.
+    func calendarStore(
+        knownCalendarID: UUID? = nil, libraryID: LibraryID = LibraryID(), fileSystem: (any FileSystem)? = nil
+    ) -> CalendarStore {
         CalendarStore(
             libraryRoot: root, libraryID: libraryID, safetyDirectory: safety, knownCalendarID: knownCalendarID,
-            fileSystem: fileSystem, timeSource: clock, backupInterval: 60 * 60, maxBackups: 10)
+            fileSystem: fileSystem ?? self.fileSystem, timeSource: clock, backupInterval: 60 * 60, maxBackups: 10)
     }
 }
 
@@ -138,25 +140,8 @@ struct IthilFolderFixture {
         try data.write(to: file)
     }
 
-    /// Every item in the folder, hidden ones included, by path inside it: the bytes of each file, and
-    /// nil for each folder. Equal before and after means the folder was left untouched.
+    /// Every item in the folder (`TestFiles.snapshot(of:)`). Equal before and after means it was left untouched.
     func snapshot() -> [String: Data?] {
-        var result: [String: Data?] = [:]
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
-        guard
-            let walker = FileManager.default.enumerator(
-                at: url, includingPropertiesForKeys: keys, options: [], errorHandler: nil)
-        else { return result }
-        let base = url.resolvingSymlinksInPath().path + "/"
-        for case let item as URL in walker {
-            let path = String(item.resolvingSymlinksInPath().path.dropFirst(base.count))
-            let values = try? item.resourceValues(forKeys: Set(keys))
-            if values?.isDirectory == true || values?.isSymbolicLink == true {
-                result[path.isEmpty ? item.lastPathComponent : path] = .some(nil)
-            } else {
-                result[path] = try? Data(contentsOf: item)
-            }
-        }
-        return result
+        TestFiles.snapshot(of: url)
     }
 }

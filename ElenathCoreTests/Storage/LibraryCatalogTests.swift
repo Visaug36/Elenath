@@ -17,11 +17,14 @@ struct LibraryCatalogTests {
             fileSystem = TrashingFileSystem(trashIn: folder.url)
         }
 
-        /// A catalog as a fresh launch would make it.
-        func catalog(knownLibraryID: LibraryID? = nil) -> LibraryCatalog {
+        /// A catalog as a fresh launch would make it; over another view of the same files with `fileSystem`, and
+        /// on another Mac with `safety`.
+        func catalog(
+            knownLibraryID: LibraryID? = nil, fileSystem: (any FileSystem)? = nil, safety: URL? = nil
+        ) -> LibraryCatalog {
             LibraryCatalog(
-                root: root, safetyDirectory: safety, knownLibraryID: knownLibraryID, fileSystem: fileSystem,
-                timeSource: clock)
+                root: root, safetyDirectory: safety ?? self.safety, knownLibraryID: knownLibraryID,
+                fileSystem: fileSystem ?? self.fileSystem, timeSource: clock)
         }
 
         func space(_ name: String) -> URL {
@@ -436,5 +439,505 @@ struct LibraryCatalogTests {
         #expect(snapshot.spaces.first?.isSealed == true)
         #expect(snapshot.sealedByDefault == [ideas.id])
         #expect(snapshot.recoveries.count == 1)
+    }
+
+    // MARK: - Keys Elenath doesn't know
+
+    @Test func everyChangeKeepsTheKeysElenathDoesNotKnow() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture)
+        try FileManager.default.copyItem(at: fixture.space("Uni"), to: fixture.space("Uni copy"))
+        let catalog = fixture.catalog()
+        // The copy made in Finder has a new id written into its settings.
+        let copy = try #require(try await catalog.open().spaces.first { $0.name == "Uni copy" })
+        #expect(copy.id != uni.id)
+        try Self.expectSettings(of: copy, at: fixture.spaceFile("Uni copy"))
+
+        uni.color = .palette(.iris)
+        #expect(try await catalog.update(uni) == uni)
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+        // Settings that came back from a backup seal the space, and still have them.
+        try Data("{".utf8).write(to: fixture.spaceFile("Uni"))
+        uni = try #require(try await catalog.open().spaces.first { $0.id == uni.id })
+        #expect(uni.isSealed)
+        uni.isSealed = false
+        #expect(try await catalog.update(uni) == uni)
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+        uni.name = "University"
+        #expect(try await catalog.renameSpace(uni.id, to: uni.name) == uni)
+        uni.isSealed = true
+        #expect(try await catalog.update(uni) == uni)
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("University"))
+        #expect(await catalog.spaces().first == uni)
+    }
+
+    /// The app renames the folder first and then saves the settings, with the name as it was typed.
+    @Test func savingSettingsAfterARenameKeepsTheFoldersName() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let catalog = fixture.catalog()
+        _ = try await catalog.create()
+        let uni = try await catalog.createSpace(named: "Uni")
+        var edited = uni
+        edited.name = " Uni/2026 "
+        edited.color = .palette(.iris)
+        let folderName = try await catalog.renameSpace(uni.id, to: edited.name).name
+        #expect(folderName != edited.name)
+        #expect(LocalFileSystem().isDirectory(at: fixture.space(folderName)))
+        let saved = try await catalog.update(edited, changedFrom: uni)
+        #expect(saved.name == folderName)
+        #expect(saved.color == edited.color)
+        #expect(await catalog.spaces() == [saved])
+    }
+
+    // MARK: - Settings that can't be read just now
+
+    private static let uniSettings = "Uni/.space/space.json"
+
+    /// A library with "Uni", which has a value for every setting and a key this version of Elenath doesn't know.
+    private static func makeUni(
+        in fixture: Fixture, sealed: Bool = false, isPlain: Bool = false
+    ) async throws -> Space {
+        let catalog = fixture.catalog()
+        _ = try await catalog.create()
+        let uni =
+            isPlain
+            ? try await catalog.createSpace(named: "Uni", sealed: sealed)
+            : try await catalog.createSpace(
+                named: "Uni", color: .palette(.clay), symbol: "graduationcap", sealed: sealed, description: "Courses.",
+                keywords: ["uni", "exam"])
+        var object = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.spaceFile("Uni"))) as? [String: Any])
+        object["mascot"] = ["name": "owl", "eggs": 3]
+        try JSONSerialization.data(withJSONObject: object).write(to: fixture.spaceFile("Uni"))
+        return uni
+    }
+
+    /// Checks that a space.json holds exactly `space`'s settings and the unknown key `makeUni` wrote.
+    private static func expectSettings(
+        of space: Space, at file: URL, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        let data = try Data(contentsOf: file)
+        let written = try DocumentCodec.decode(SpaceDocument.self, from: data).document
+        #expect(written.id == space.id, sourceLocation: sourceLocation)
+        #expect(written.color == space.color, sourceLocation: sourceLocation)
+        #expect(written.symbol == space.symbol, sourceLocation: sourceLocation)
+        #expect(written.sealed == space.isSealed, sourceLocation: sourceLocation)
+        #expect(written.description == space.description, sourceLocation: sourceLocation)
+        #expect(written.keywords == space.keywords, sourceLocation: sourceLocation)
+        let object = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        let mascot: JSONValue = .object(["name": .string("owl"), "eggs": .number(3)])
+        #expect(object["mascot"] == mascot, sourceLocation: sourceLocation)
+    }
+
+    @Test func aSpaceWhoseSettingsCannotBeReadIsSealedAndKeepsThemWhenDecided() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        let catalog = fixture.catalog(fileSystem: files)
+        let opened = try await catalog.open()
+        #expect(opened.spaces.map(\.id) == [uni.id])
+        #expect(opened.spaces.first?.isSealed == true)
+        #expect(opened.sealedByDefault == [uni.id])
+        #expect(opened.recoveries.isEmpty)
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        // The user decides that it mixes. That can't be written down while the settings can't be read.
+        var decided = try #require(opened.spaces.first)
+        decided.isSealed = false
+        let caught = await #expect(throws: DocumentStoreError.self) { try await catalog.update(decided) }
+        #expect(storeErrorIsUnavailable(caught))
+        #expect(await catalog.spaces() == opened.spaces)
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        files.allow(Self.uniSettings)
+        try await catalog.update(decided)
+        #expect(await catalog.spaces() == [uni])
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+        #expect(TestFiles.names(in: fixture.space("Uni").appending(path: ".space")) == ["space.json", "backups"])
+
+        // From here on it is a space like any other.
+        var changed = uni
+        changed.description = ""
+        changed.isSealed = true
+        try await catalog.update(changed)
+        let again = try await fixture.catalog().open()
+        #expect(again.spaces == [changed])
+        #expect(again.sealedByDefault.isEmpty)
+        #expect(again.recoveries.isEmpty)
+    }
+
+    /// The stand-in for a space whose settings can't be read is sealed. That isn't the user's choice, so another
+    /// change leaves the sealing as the file has it.
+    @Test(arguments: [false, true])
+    func aChangeToASpaceThatWasNotReadChangesNothingElse(sealed: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture, sealed: sealed)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let catalog = fixture.catalog(fileSystem: files)
+        var shown = try #require(try await catalog.open().spaces.first)
+        files.allow(Self.uniSettings)
+
+        shown.color = .palette(.iris)
+        shown.keywords = ["Lecture", "lecture "]
+        try await catalog.update(shown)
+        uni.color = .palette(.iris)
+        uni.keywords = ["lecture"]
+        #expect(await catalog.spaces() == [uni])
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+    }
+
+    @Test func renamingASpaceThatWasNotReadKeepsItsSettings() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture)
+        let bytes = try Data(contentsOf: fixture.spaceFile("Uni"))
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.open()
+
+        var renamed = try await catalog.renameSpace(uni.id, to: "University")
+        // The app saves the settings after every rename. None changed, so that needs no file and writes none.
+        files.forbid("University/.space/space.json")
+        try await catalog.update(renamed)
+        #expect(await catalog.spaces() == [renamed])
+        #expect(try Data(contentsOf: fixture.spaceFile("University")) == bytes)
+
+        files.allow("University/.space/space.json")
+        renamed.isSealed = false
+        try await catalog.update(renamed)
+        uni.name = "University"
+        #expect(await catalog.spaces() == [uni])
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("University"))
+    }
+
+    /// On a Mac that has never opened the library, the stand-in can't know the space's id.
+    @Test func aSpaceThatWasNotReadTakesTheIDInItsFile() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        _ = try await fixture.catalog().open()
+        try fixture.write("x", to: "Ideas/a.md")
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let otherMac = fixture.folder.child("OtherMac")
+        let catalog = fixture.catalog(fileSystem: files, safety: otherMac)
+        var shown = try #require(try await catalog.open().spaces.first { $0.name == "Uni" })
+        #expect(shown.isSealed)
+        files.allow(Self.uniSettings)
+
+        shown.isSealed = false
+        try await catalog.update(shown)
+        // In its place in the sidebar again, once.
+        let spaces = await catalog.spaces()
+        #expect(spaces.map(\.name) == ["Uni", "Ideas"])
+        #expect(spaces.first == uni)
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+        // The id is remembered for the folder, so the space is recognized without its settings.
+        files.forbid(Self.uniSettings)
+        let again = try await fixture.catalog(fileSystem: files, safety: otherMac).open()
+        #expect(again.spaces.first?.id == uni.id)
+    }
+
+    @Test func aCopyThatWasNotReadGetsAnIDOfItsOwn() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture, sealed: true)
+        try FileManager.default.copyItem(at: fixture.space("Uni"), to: fixture.space("Uni copy"))
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid("Uni copy/.space/space.json")
+        let catalog = fixture.catalog(fileSystem: files)
+        var copy = try #require(try await catalog.open().spaces.first { $0.name == "Uni copy" })
+        #expect(copy.id != uni.id)
+        files.allow("Uni copy/.space/space.json")
+
+        copy.description = "Last year's."
+        try await catalog.update(copy)
+        var expected = uni
+        expected.id = copy.id
+        expected.name = "Uni copy"
+        expected.description = "Last year's."
+        #expect(await catalog.spaces() == [uni, expected])
+        try Self.expectSettings(of: expected, at: fixture.spaceFile("Uni copy"))
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+        #expect(try await fixture.catalog().open().spaces == [uni, expected])
+    }
+
+    /// Two folders known as one space, as after a change to Elenath's record of them: the one that can't be read
+    /// gets a new id, in memory only, even when its file can be read again a moment later.
+    @Test(arguments: [false, true])
+    func aNewIDIsNeverWrittenOverSettingsThatWereNotRead(readableAMomentLater: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture)
+        let library = try #require(TestFiles.names(in: fixture.safety).first { !$0.hasSuffix(".json") })
+        try FileManager.default.copyItem(at: fixture.space("Uni"), to: fixture.space("Archive"))
+        try JSONEncoder().encode(["archive": uni.id, "uni": uni.id])
+            .write(to: fixture.safety.appending(components: library, "folders.json"))
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        if readableAMomentLater {
+            files.forbidOnce(Self.uniSettings)
+        } else {
+            files.forbid(Self.uniSettings)
+        }
+        let before = TestFiles.snapshot(of: fixture.root)
+
+        let catalog = fixture.catalog(fileSystem: files)
+        let opened = try await catalog.open()
+        #expect(TestFiles.snapshot(of: fixture.root) == before)
+        var shown = try #require(opened.spaces.first { $0.name == "Uni" })
+        #expect(shown.isSealed && shown.id != uni.id)
+        #expect(opened.sealedByDefault == [shown.id])
+
+        files.allow(Self.uniSettings)
+        shown.isSealed = false
+        try await catalog.update(shown)
+        uni.id = shown.id
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+    }
+
+    /// The file turns out to be damaged, and only an old backup is left. It may be older than the last sealing,
+    /// so the space mixes only if the user has just said so.
+    @Test(arguments: [false, true])
+    func settingsRestoredByAChangeStaySealedUnlessDecided(decides: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture)
+        fixture.clock.advance(by: 3600)
+        let first = fixture.catalog()
+        _ = try await first.open()
+        uni.isSealed = true
+        // Sealing backs up the settings of before and of after; the one of after is lost.
+        try await first.update(uni)
+        let backups = fixture.space("Uni").appending(path: ".space/backups")
+        #expect(TestFiles.names(in: backups) == ["space-20261110-153000.json", "space-20261110-153000-2.json"])
+        try FileManager.default.removeItem(at: backups.appending(component: "space-20261110-153000-2.json"))
+
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let catalog = fixture.catalog(fileSystem: files, safety: fixture.folder.child("OtherMac"))
+        var shown = try #require(try await catalog.open().spaces.first)
+        files.allow(Self.uniSettings)
+        try fixture.write("{ damaged", to: Self.uniSettings)
+
+        shown.description = "Restored."
+        if decides { shown.isSealed = false }
+        try await catalog.update(shown)
+        uni.description = "Restored."
+        uni.isSealed = !decides
+        #expect(await catalog.spaces() == [uni])
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+        // The user hears of it: the app opens the library again after every change to a space.
+        let opened = try await catalog.open()
+        #expect(opened.recoveries.count == 1)
+        #expect(opened.recoveries.first?.damagedFileMovedTo != nil)
+        #expect(try await catalog.open().recoveries.isEmpty)
+    }
+
+    /// Gone for good while it couldn't be read: the user's choice is written, as for any space without settings.
+    @Test func decidingOnSettingsThatAreLostWritesThem() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let catalog = fixture.catalog(fileSystem: files)
+        var shown = try #require(try await catalog.open().spaces.first)
+        try FileManager.default.removeItem(at: fixture.space("Uni").appending(path: ".space"))
+        try FileManager.default.removeItem(at: fixture.safety)
+
+        shown.isSealed = false
+        shown.symbol = "books.vertical"
+        try await catalog.update(shown)
+        let opened = try await fixture.catalog().open()
+        #expect(opened.spaces == [shown])
+        #expect(opened.spaces.first?.id == uni.id)
+    }
+
+    /// Undo puts back what the user changed, the seal. What else the stand-in showed was never the space's.
+    @Test(arguments: [false, true])
+    func undoingADecisionSealsTheSpaceAgainAndKeepsItsSettings(onAnotherMac: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let catalog = fixture.catalog(
+            fileSystem: files, safety: onAnotherMac ? fixture.folder.child("OtherMac") : nil)
+        let shown = try #require(try await catalog.open().spaces.first)
+        // Only the Mac that has opened the library before knows the space's id without its settings.
+        #expect((shown.id == uni.id) == !onAnotherMac)
+        files.allow(Self.uniSettings)
+
+        var decided = shown
+        decided.isSealed = false
+        let saved = try await catalog.update(decided)
+        #expect(saved == uni)
+        let undone = saved.applying(changesFrom: decided, to: shown)
+        uni.isSealed = true
+        #expect(try await catalog.update(undone) == uni)
+        #expect(await catalog.spaces() == [uni])
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+    }
+
+    /// A rename needs no settings, so they can still be unread after it, and read by the time it is undone.
+    @Test func undoingARenameKeepsTheSettingsReadSince() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        // Whatever the space is called.
+        let settings = ".space/space.json"
+        files.forbid(settings)
+        let catalog = fixture.catalog(fileSystem: files)
+        let shown = try #require(try await catalog.open().spaces.first)
+
+        var edited = shown
+        edited.name = "University"
+        #expect(try await catalog.renameSpace(shown.id, to: "University") == edited)
+        let saved = try await catalog.update(edited, changedFrom: shown)
+        #expect(saved == edited)
+        #expect(try await catalog.open().spaces == [saved])
+        // The app opens the library again after every change, and when something changes on disk.
+        files.allow(settings)
+        #expect(try await catalog.open().spaces.first?.color == uni.color)
+
+        let undone = saved.applying(changesFrom: edited, to: shown)
+        #expect(undone.name == "Uni")
+        _ = try await catalog.renameSpace(undone.id, to: undone.name)
+        #expect(try await catalog.update(undone, changedFrom: saved) == uni)
+        #expect(await catalog.spaces() == [uni])
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+    }
+
+    /// The library opens again by itself while the sheet is open that showed the stand-in.
+    @Test func aChangeMadeToAStandInChangesNothingElseOnceTheSettingsAreRead() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let catalog = fixture.catalog(fileSystem: files)
+        let shown = try #require(try await catalog.open().spaces.first)
+        files.allow(Self.uniSettings)
+        #expect(try await catalog.open().spaces == [uni])
+
+        var edited = shown
+        edited.color = .palette(.iris)
+        uni.color = .palette(.iris)
+        #expect(try await catalog.update(edited, changedFrom: shown) == uni)
+        #expect(await catalog.spaces() == [uni])
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+    }
+
+    /// The stand-in is sealed already, and a plain space looks just like it. That must not hide that undoing an
+    /// unsealing has to seal the space itself.
+    @Test(arguments: [false, true])
+    func undoingAnUnsealingSealsASpaceThatIsUnreadByThen(isPlain: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture, sealed: true, isPlain: isPlain)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.open()
+        var unsealed = uni
+        unsealed.isSealed = false
+        let saved = try await catalog.update(unsealed, changedFrom: uni)
+        #expect(saved == unsealed)
+        files.forbid(Self.uniSettings)
+        #expect(try await catalog.open().spaces.first?.isSealed == true)
+
+        let undone = saved.applying(changesFrom: unsealed, to: uni)
+        #expect(undone == uni)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        let caught = await #expect(throws: DocumentStoreError.self) {
+            try await catalog.update(undone, changedFrom: saved)
+        }
+        #expect(storeErrorIsUnavailable(caught))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        files.allow(Self.uniSettings)
+        #expect(try await catalog.update(undone, changedFrom: saved) == uni)
+        try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
+        // Backed up at once, so that the newest backup isn't an open one.
+        let folder = fixture.space("Uni").appending(path: ".space/backups")
+        let backups = try TestFiles.names(in: folder).map { try Data(contentsOf: folder.appending(component: $0)) }
+        #expect(backups.contains(try Data(contentsOf: fixture.spaceFile("Uni"))))
+    }
+
+    @Test func settingsFromANewerElenathAreNotChangedOnceTheyCanBeRead() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        _ = try await Self.makeUni(in: fixture)
+        var object = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.spaceFile("Uni"))) as? [String: Any])
+        object["schemaVersion"] = 9
+        try JSONSerialization.data(withJSONObject: object).write(to: fixture.spaceFile("Uni"))
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        files.forbid(Self.uniSettings)
+        let catalog = fixture.catalog(fileSystem: files)
+        var shown = try #require(try await catalog.open().spaces.first)
+        files.allow(Self.uniSettings)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        shown.isSealed = false
+        await #expect(throws: LibraryCatalogError.readOnly) { try await catalog.update(shown) }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        #expect(await catalog.spaces().first?.isSealed == true)
+    }
+
+    /// A folder from another Mac: that its settings can't be seen doesn't make it a new folder, which would mix.
+    @Test func aFolderWhoseSettingsCannotBeSeenIsSealedAndNotTakenForANewOne() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture, sealed: true)
+        let folders = UnlistableFileSystem(base: fixture.fileSystem)
+        folders.forbid(".space")
+        let files = UnreadableFileSystem(base: folders)
+        files.hide(Self.uniSettings)
+        let before = TestFiles.snapshot(of: fixture.root)
+
+        let catalog = fixture.catalog(fileSystem: files, safety: fixture.folder.child("OtherMac"))
+        let opened = try await catalog.open()
+        #expect(opened.spaces.first?.isSealed == true)
+        #expect(opened.sealedByDefault == opened.spaces.map(\.id))
+        #expect(TestFiles.snapshot(of: fixture.root) == before)
+
+        files.allow(Self.uniSettings)
+        folders.allow(".space")
+        #expect(try await catalog.open().spaces == [uni])
+    }
+
+    @Test func aLibraryFileThatCannotBeReadIsLeftAlone() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.open()
+        files.forbid(".elenath/library.json")
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        // The library as it was stays open, and nothing is saved over the file.
+        for attempt in [catalog, fixture.catalog(fileSystem: files)] {
+            let caught = await #expect(throws: DocumentStoreError.self) { try await attempt.open() }
+            #expect(storeErrorIsUnavailable(caught))
+        }
+        #expect(await catalog.spaces() == [uni])
+        await #expect(throws: DocumentStoreError.self) { try await catalog.reorderSpaces([uni.id]) }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        files.allow(".elenath/library.json")
+        try await catalog.reorderSpaces([uni.id])
+        let opened = try await catalog.open()
+        #expect(opened.spaces == [uni])
+        #expect(opened.recoveries.isEmpty)
     }
 }

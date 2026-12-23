@@ -15,6 +15,9 @@ public enum DocumentCodec {
     /// has a limit of its own: `CalendarDocument.maximumByteCount`.)
     public static let maximumByteCount = 8 * 1024 * 1024
 
+    /// The keys the codec writes beside every document's own.
+    static let envelopeKeys: Set<String> = [SchemaMigrator.versionKey, "savedAt"]
+
     /// Whether `data` is small enough and shallow enough to hand to a JSON parser: one pass over the
     /// bytes, counting brackets outside strings.
     public static func isSafeToParse(_ data: Data, maximumByteCount: Int = DocumentCodec.maximumByteCount) -> Bool {

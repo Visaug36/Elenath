@@ -68,6 +68,8 @@ public struct SpaceDocument: VersionedDocument {
     public var sealed: Bool
     public var description: String
     public var keywords: [String]
+    /// Keys of the file that this version of Elenath doesn't know, written back as they were.
+    public var unknownKeys: [String: JSONValue] = [:]
 
     public init(
         id: SpaceID = SpaceID(),
@@ -108,5 +110,22 @@ public struct SpaceDocument: VersionedDocument {
         sealed = try container.decodeIfPresent(Bool.self, forKey: .sealed) ?? false
         description = (try? container.decodeIfPresent(String.self, forKey: .description)) ?? ""
         keywords = Space.normalizedKeywords((try? container.decodeIfPresent([String].self, forKey: .keywords)) ?? [])
+        // Nothing among them may make the space unreadable, such as a number too large to hold.
+        let everything = (try? [String: JSONValue](from: decoder)) ?? [:]
+        unknownKeys = everything.filter { key, _ in
+            CodingKeys(stringValue: key) == nil && !DocumentCodec.envelopeKeys.contains(key)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        // First, so that Elenath's own keys win.
+        try unknownKeys.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(color, forKey: .color)
+        try container.encode(symbol, forKey: .symbol)
+        try container.encode(sealed, forKey: .sealed)
+        try container.encode(description, forKey: .description)
+        try container.encode(keywords, forKey: .keywords)
     }
 }

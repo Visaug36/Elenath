@@ -9,6 +9,10 @@ public enum DocumentStoreError: Error, Equatable, Sendable {
     /// The file is damaged and no backup or safety copy could be loaded. The text is a technical
     /// detail for logs, not for display.
     case unreadable(String)
+    /// The file is there, or may be, and couldn't be read just now: a disk error, no permission, a file iCloud
+    /// can't deliver. What it holds isn't known, so nothing was recovered, set aside or written, and trying
+    /// again can work. The text is a technical detail for logs, not for display.
+    case unavailable(String)
     /// `save(_:)` after loading a file from a newer Elenath.
     case readOnly
 }
@@ -68,6 +72,10 @@ public struct DocumentLoad<Document: VersionedDocument>: Hashable, Sendable {
 /// never overwrite a file from a newer Elenath or destroy a damaged one. Nothing is written outside
 /// `owner` except the safety copy, and nothing is written at all if `owner` is missing (a moved folder
 /// or an unplugged drive).
+///
+/// Damage is bytes that were read and don't decode, or something else in the file's place: a link, a folder, a
+/// pipe. A file is only missing when its folder was listed without it. When the disk can't say what is there,
+/// everything throws `unavailable` and changes nothing.
 public actor DocumentStore<Document: VersionedDocument> {
     /// The folder the document belongs to: the library folder, or a space's folder.
     public nonisolated let owner: URL
@@ -132,8 +140,9 @@ public actor DocumentStore<Document: VersionedDocument> {
     /// written back as the file, and the result carries a `RecoveryReport`.
     ///
     /// Throws `missing` when there's nothing to load (or `owner` is missing), `unreadable` when
-    /// the file is damaged and nothing could be recovered (it is then left untouched), and
-    /// `newerSchema` for a file from a newer Elenath, after which the store is read-only.
+    /// the file is damaged and nothing could be recovered (it is then left untouched), `newerSchema` for a
+    /// file from a newer Elenath, after which the store is read-only, and `unavailable` when the file, or
+    /// whether there is one, can't be read just now: nothing is recovered or written then.
     public func load() throws -> DocumentLoad<Document> {
         isReadOnly = false
         hasCheckedEventsFile = false
@@ -143,15 +152,17 @@ public actor DocumentStore<Document: VersionedDocument> {
             throw DocumentStoreError.missing
         }
 
-        let fileExists = fileSystem.fileExists(at: file)
+        let fileExists = try isFileThere()
         var damage: DocumentStoreError?
         if fileExists {
             do {
-                let data = try fileSystem.readData(at: file)
-                let decoded = try DocumentCodec.decode(Document.self, from: data)
+                let decoded = try DocumentCodec.decode(Document.self, from: readFile())
                 adopt(decoded)
                 return DocumentLoad(document: decoded.document, recovery: nil)
             } catch let error as DocumentStoreError {
+                if case .unavailable = error {
+                    throw error
+                }
                 if case .newerSchema = error {
                     isReadOnly = true
                     log.notice("The file is from a newer Elenath; opening read-only")
@@ -159,7 +170,7 @@ public actor DocumentStore<Document: VersionedDocument> {
                 }
                 damage = error
             } catch {
-                damage = .unreadable("the file could not be read: \(error.localizedDescription)")
+                damage = .unreadable("the file could not be decoded: \(error.localizedDescription)")
             }
             log.error("The file is damaged; looking for a backup")
         }
@@ -195,14 +206,14 @@ public actor DocumentStore<Document: VersionedDocument> {
 
     // MARK: - Writing
 
-    /// Writes a brand-new document. Refuses (throws) if `owner` is missing or the file already exists, so
-    /// an existing document is never replaced by an empty one.
+    /// Writes a brand-new document. Refuses (throws) if `owner` is missing, the file already exists or, with
+    /// `unavailable`, that can't be told just now, so an existing document is never replaced by an empty one.
     public func create(_ document: Document) throws {
         try requireContainedFolders()
         guard fileSystem.isDirectory(at: owner) else {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: owner])
         }
-        guard !fileSystem.fileExists(at: file) else {
+        guard try !isFileThere() else {
             throw CocoaError(.fileWriteFileExists, userInfo: [NSURLErrorKey: file])
         }
         let data = try DocumentCodec.encode(document, savedAt: timeSource.now)
@@ -224,7 +235,8 @@ public actor DocumentStore<Document: VersionedDocument> {
     ///
     /// Throws `readOnly` without touching anything after loading a file from a newer Elenath. Without a
     /// successful `load()` or `create(_:)` first, the existing file is checked: one from a newer
-    /// Elenath makes the store read-only, and a damaged one is set aside like in `load()`.
+    /// Elenath makes the store read-only, a damaged one is set aside like in `load()`, and with one that can't
+    /// be read just now the save throws `unavailable` and changes nothing. The next save checks again.
     public func save(_ document: Document) throws {
         try save(document, backingUpNewVersion: false)
     }
@@ -277,17 +289,64 @@ public actor DocumentStore<Document: VersionedDocument> {
         return destination
     }
 
+    /// Whether the file is there. It only counts as missing when that is certain: the folder it would be in was
+    /// listed without it or, when that folder can't be listed, `owner` was listed without that folder. A file
+    /// that merely can't be looked at would otherwise be replaced by an older copy or a new one. Throws
+    /// `unavailable` when the disk can't say.
+    private func isFileThere() throws -> Bool {
+        if fileSystem.fileExists(at: file) {
+            return true
+        }
+        do {
+            return try lists(file, in: metadataFolder)
+        } catch {
+            // The usual reason is that the folder isn't there either.
+            if let hasFolder = try? lists(metadataFolder, in: owner), !hasFolder {
+                return false
+            }
+            log.error("Can't tell whether the file is there; leaving it alone", private: String(describing: error))
+            throw DocumentStoreError.unavailable("its folder could not be listed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Whether listing `folder` names `item`, compared as the file system compares names.
+    private func lists(_ item: URL, in folder: URL) throws -> Bool {
+        let key = NameSanitizer.key(item.lastPathComponent)
+        return try fileSystem.contentsOfDirectory(at: folder).contains {
+            NameSanitizer.key($0.lastPathComponent) == key
+        }
+    }
+
+    /// The file's bytes. Throws `unreadable` when what is in its place isn't a file, which is damage: a link is never
+    /// followed. Throws `unavailable` when a file can't be read: what it holds isn't known then, so it must not be
+    /// taken for a damaged one.
+    private func readFile() throws -> Data {
+        if let info = fileSystem.info(at: file), info.isDirectory || info.isSymbolicLink || info.isSpecial {
+            throw DocumentStoreError.unreadable("what is in the file's place isn't a file")
+        }
+        do {
+            return try fileSystem.readData(at: file)
+        } catch {
+            log.error("The file can't be read just now; leaving it alone", private: String(describing: error))
+            throw DocumentStoreError.unavailable("the file could not be read: \(error.localizedDescription)")
+        }
+    }
+
     /// For a save that no successful `load()` or `create(_:)` preceded: refuses to replace a file from a
-    /// newer Elenath (the store becomes read-only) and sets a damaged file aside instead of overwriting it.
+    /// newer Elenath (the store becomes read-only) or one that can't be read just now, and sets a damaged file
+    /// aside instead of overwriting it.
     private func checkEventsFileBeforeFirstSave() throws {
-        guard fileSystem.fileExists(at: file) else {
+        guard try isFileThere() else {
             hasCheckedEventsFile = true
             return
         }
         do {
-            let decoded = try DocumentCodec.decode(Document.self, from: fileSystem.readData(at: file))
+            let decoded = try DocumentCodec.decode(Document.self, from: readFile())
             loadedSchemaVersion = decoded.schemaVersion
         } catch let error as DocumentStoreError {
+            if case .unavailable = error {
+                throw error
+            }
             if case .newerSchema = error {
                 isReadOnly = true
                 log.notice("The file is from a newer Elenath; not saving over it")

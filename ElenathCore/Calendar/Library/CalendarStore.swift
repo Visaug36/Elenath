@@ -103,7 +103,9 @@ public actor CalendarStore {
     ///
     /// Throws `CalendarStoreError.nameTakenBySpace` while a space from Elenath 0.1 is called "Calendar",
     /// `.notAFolder` for a link or a file, `DocumentStoreError.missing` when the library folder is gone,
-    /// and `DocumentStoreError.unreadable` when events.json is damaged and nothing could be recovered.
+    /// `DocumentStoreError.unreadable` when events.json is damaged and nothing could be recovered, and
+    /// `DocumentStoreError.unavailable` when it can't be read just now: no calendar is made, recovered or
+    /// written then, and trying again can work.
     public func load(readOnly: Bool = false) async throws -> CalendarLoad {
         isReadOnly = readOnly
         guard fileSystem.isDirectory(at: libraryRoot) else { throw DocumentStoreError.missing }
@@ -143,7 +145,8 @@ public actor CalendarStore {
     }
 
     /// Saves the calendar (`DocumentStore.save(_:)`). Throws `DocumentStoreError.readOnly` when it was
-    /// opened read-only.
+    /// opened read-only, and `.unavailable`, changing nothing, while events.json can't be read after a `load`
+    /// that failed.
     public func save(_ document: CalendarDocument) async throws {
         guard !isReadOnly else { throw DocumentStoreError.readOnly }
         try await store.save(document)
@@ -171,7 +174,8 @@ public actor CalendarStore {
 
     /// events.json read as it is, without recovering or writing anything: for a read-only library, and
     /// for a file from a newer version (read as far as this version understands it). Missing reads as an
-    /// empty calendar; a file that can't be read at all throws `unreadable`.
+    /// empty calendar. A file that can't be read just now throws `unavailable`, and one that makes no sense, or
+    /// something in its place that isn't a file, `unreadable`.
     private func readAsItIs() throws -> CalendarLoad {
         let metadata = LibraryLayout.calendarMetadataFolder(in: libraryRoot)
         // `.ithil` must be the calendar's own folder, as the writing path requires: never read through a link.
@@ -179,12 +183,21 @@ public actor CalendarStore {
             throw CalendarStoreError.notAFolder
         }
         let file = metadata.appending(component: CalendarDocument.fileName, directoryHint: .notDirectory)
+        if let info = fileSystem.info(at: file), info.isDirectory || info.isSymbolicLink || info.isSpecial {
+            throw DocumentStoreError.unreadable("what is in the place of events.json isn't a file")
+        }
         guard fileSystem.fileExists(at: file) else {
             return CalendarLoad(
                 document: CalendarDocument(id: knownCalendarID ?? UUID()), recovery: nil, isReadOnly: true,
                 isNew: false, startedOverLostFile: false)
         }
-        let data = try fileSystem.readData(at: file)
+        let data: Data
+        do {
+            data = try fileSystem.readData(at: file)
+        } catch {
+            log.error("events.json can't be read just now", private: String(describing: error))
+            throw DocumentStoreError.unavailable("events.json could not be read: \(error.localizedDescription)")
+        }
         let document: CalendarDocument
         do {
             document = try DocumentCodec.decode(CalendarDocument.self, from: data).document

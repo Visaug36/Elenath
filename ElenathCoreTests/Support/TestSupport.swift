@@ -202,6 +202,98 @@ struct UnlistableFileSystem: FileSystem {
     func info(at url: URL) -> FileInfo? { base.info(at: url) }
 }
 
+/// A real file system on which some files can't be read just now, as when the disk fails, the user may not open
+/// them or iCloud can't deliver them. A file is named by the end of its path, such as "Uni/.space/space.json".
+struct UnreadableFileSystem: FileSystem {
+    private final class Paths: @unchecked Sendable {
+        let lock = NSLock()
+        var unreadable: Set<String> = []
+        var unreadableOnce: Set<String> = []
+        var unseen: Set<String> = []
+    }
+
+    private let paths = Paths()
+    let base: any FileSystem
+
+    init(base: any FileSystem) {
+        self.base = base
+    }
+
+    /// Reading the file fails from now on.
+    func forbid(_ path: String) {
+        paths.lock.withLock { _ = paths.unreadable.insert(path) }
+    }
+
+    /// Reading the file fails the next time, and works again after that.
+    func forbidOnce(_ path: String) {
+        paths.lock.withLock { _ = paths.unreadableOnce.insert(path) }
+    }
+
+    /// The file can't be looked at either from now on: it seems not to be there, except where its folder is
+    /// listed.
+    func hide(_ path: String) {
+        paths.lock.withLock { _ = paths.unseen.insert(path) }
+    }
+
+    /// The file can be seen and read again.
+    func allow(_ path: String) {
+        paths.lock.withLock {
+            paths.unreadable.remove(path)
+            paths.unreadableOnce.remove(path)
+            paths.unseen.remove(path)
+        }
+    }
+
+    private func isUnseen(_ url: URL) -> Bool {
+        paths.lock.withLock { paths.unseen.contains { url.path.hasSuffix("/" + $0) } }
+    }
+
+    private func checkReadable(_ url: URL) throws {
+        if isUnseen(url) {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        let fails = paths.lock.withLock {
+            if let path = paths.unreadableOnce.first(where: { url.path.hasSuffix("/" + $0) }) {
+                paths.unreadableOnce.remove(path)
+                return true
+            }
+            return paths.unreadable.contains { url.path.hasSuffix("/" + $0) }
+        }
+        if fails {
+            throw CocoaError(.fileReadNoPermission)
+        }
+    }
+
+    func readData(at url: URL) throws -> Data {
+        try checkReadable(url)
+        return try base.readData(at: url)
+    }
+
+    func readData(at url: URL, upTo maximumByteCount: Int) throws -> Data {
+        try checkReadable(url)
+        return try base.readData(at: url, upTo: maximumByteCount)
+    }
+
+    func fileExists(at url: URL) -> Bool { !isUnseen(url) && base.fileExists(at: url) }
+    func info(at url: URL) -> FileInfo? { isUnseen(url) ? nil : base.info(at: url) }
+    func modificationDate(at url: URL) -> Date? { isUnseen(url) ? nil : base.modificationDate(at: url) }
+    func isDirectory(at url: URL) -> Bool { base.isDirectory(at: url) }
+    func contentsOfDirectory(at url: URL) throws -> [URL] { try base.contentsOfDirectory(at: url) }
+    func createDirectory(at url: URL) throws { try base.createDirectory(at: url) }
+    func writeAtomically(_ data: Data, to url: URL) throws { try base.writeAtomically(data, to: url) }
+    func copyItem(at source: URL, to destination: URL) throws { try base.copyItem(at: source, to: destination) }
+    func moveItem(at source: URL, to destination: URL) throws { try base.moveItem(at: source, to: destination) }
+    func removeItem(at url: URL) throws { try base.removeItem(at: url) }
+    func trashItem(at url: URL) throws { try base.trashItem(at: url) }
+    func trashItemReturningURL(at url: URL) throws -> URL? { try base.trashItemReturningURL(at: url) }
+}
+
+/// Whether `error` is `DocumentStoreError.unavailable`, whatever its message.
+func storeErrorIsUnavailable(_ error: (any Error)?) -> Bool {
+    guard let storeError = error as? DocumentStoreError, case .unavailable = storeError else { return false }
+    return true
+}
+
 /// Small helpers for looking at what a test left on disk.
 enum TestFiles {
     /// The names of the items in a folder, hidden ones included; empty if it doesn't exist.
@@ -212,5 +304,27 @@ enum TestFiles {
 
     static func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// Every item under a folder, hidden ones included, by path inside it: the bytes of each file, and nil for
+    /// each folder or link. Equal before and after means the folder was left untouched.
+    static func snapshot(of folder: URL) -> [String: Data?] {
+        var result: [String: Data?] = [:]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+        guard
+            let walker = FileManager.default.enumerator(
+                at: folder, includingPropertiesForKeys: keys, options: [], errorHandler: nil)
+        else { return result }
+        let base = folder.resolvingSymlinksInPath().path + "/"
+        for case let item as URL in walker {
+            let path = String(item.resolvingSymlinksInPath().path.dropFirst(base.count))
+            let values = try? item.resourceValues(forKeys: Set(keys))
+            if values?.isDirectory == true || values?.isSymbolicLink == true {
+                result[path.isEmpty ? item.lastPathComponent : path] = .some(nil)
+            } else {
+                result[path] = try? Data(contentsOf: item)
+            }
+        }
+        return result
     }
 }

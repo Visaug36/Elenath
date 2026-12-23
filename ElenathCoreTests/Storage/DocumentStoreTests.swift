@@ -277,6 +277,64 @@ struct DocumentStoreTests {
         #expect(TestFiles.names(in: fixture.metadata) == ["library.json"])
     }
 
+    /// What certainly isn't a settings file.
+    enum Impostor: CaseIterable {
+        case link, brokenLink, folder, pipe
+
+        func take(_ place: URL, pointingAt target: URL) throws {
+            switch self {
+            case .link:
+                try FileManager.default.createSymbolicLink(at: place, withDestinationURL: target)
+            case .brokenLink:
+                try FileManager.default.createSymbolicLink(
+                    at: place, withDestinationURL: target.deletingLastPathComponent().appending(component: "gone.json"))
+            case .folder:
+                try FileManager.default.createDirectory(at: place, withIntermediateDirectories: false)
+                try FileManager.default.copyItem(at: target, to: place.appending(component: "keep me"))
+            case .pipe:
+                try FileSafetyTests.makePipe(at: place)
+            }
+        }
+    }
+
+    /// It is damage and no matter of trying again. A link isn't followed, even to a good library file.
+    @Test(arguments: Impostor.allCases)
+    func somethingElseInTheFilesPlaceIsSetAside(_ impostor: Impostor) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let store = fixture.store(backupInterval: 0)
+        var document = Self.sample(spaces: 1)
+        let original = document
+        try await store.create(document)
+        fixture.clock.advance(by: 60)
+        document.spaces.append(SpaceID())
+        try await store.save(document)  // backs up the one-space version
+        try FileManager.default.removeItem(at: fixture.safety)
+        let elsewhere = try fixture.folder.makeDirectory("Elsewhere")
+        let target = elsewhere.appending(component: "library.json", directoryHint: .notDirectory)
+        try DocumentCodec.encode(LibraryDocument(), savedAt: fixture.clock.now).write(to: target)
+        let outside = TestFiles.snapshot(of: elsewhere)
+        try FileManager.default.removeItem(at: fixture.file)
+        try impostor.take(fixture.file, pointingAt: target)
+
+        let loaded = try await fixture.store().load()
+        #expect(loaded.document == original)
+        let aside = try #require(loaded.recovery?.damagedFileMovedTo)
+        #expect(aside.lastPathComponent == "library.corrupt-20261110-143100.json")
+        #expect(try await fixture.store().load().recovery == nil)
+        #expect(LocalFileSystem().info(at: aside)?.isSymbolicLink == (impostor == .link || impostor == .brokenLink))
+        #expect(TestFiles.names(in: aside) == (impostor == .folder ? ["keep me"] : []))
+
+        // The same before the first save of a store that hasn't loaded.
+        fixture.clock.advance(by: 60)
+        try FileManager.default.removeItem(at: fixture.file)
+        try impostor.take(fixture.file, pointingAt: target)
+        try await fixture.store().save(document)
+        #expect(try await fixture.store().load().document == document)
+        #expect(TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") }.count == 2)
+        #expect(TestFiles.snapshot(of: elsewhere) == outside)
+    }
+
     // MARK: - Newer schema
 
     @Test func aNewerSchemaOpensReadOnlyAndIsNeverOverwritten() async throws {
@@ -344,6 +402,145 @@ struct DocumentStoreTests {
         #expect(try await fixture.store().load().document == document)
         #expect(!TestFiles.exists(fixture.safetyCopy(of: document)))
     }
+
+    // MARK: - A file that can't be read just now
+
+    /// A document with an older backup and a safety copy, as after some days of use.
+    private static func makeDocument(in fixture: Fixture) async throws -> LibraryDocument {
+        let store = fixture.store()
+        var document = sample()
+        try await store.create(document)
+        fixture.clock.advance(by: 7200)
+        document.spaces.append(SpaceID())
+        try await store.save(document)
+        fixture.clock.advance(by: 7200)
+        #expect(fixture.backupNames.count == 1)
+        return document
+    }
+
+    @Test func aFileThatCannotBeReadIsLeftAlone() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        let files = UnreadableFileSystem(base: LocalFileSystem())
+        files.forbid("library.json")
+
+        let store = fixture.store(knownID: document.documentID, fileSystem: files)
+        let caught = await #expect(throws: DocumentStoreError.self) { try await store.load() }
+        #expect(storeErrorIsUnavailable(caught))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        files.allow("library.json")
+        let loaded = try await store.load()
+        #expect(loaded.document == document)
+        #expect(loaded.recovery == nil)
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+    }
+
+    /// The calendar saves again after a reload that failed, so a store never refuses for good.
+    @Test(arguments: [false, true])
+    func aSaveOverAFileThatCannotBeReadFailsUntilItCan(afterALoad: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let current = try Data(contentsOf: fixture.file)
+        let files = UnreadableFileSystem(base: LocalFileSystem())
+        let store = fixture.store(knownID: document.documentID, fileSystem: files)
+        if afterALoad {
+            _ = try await store.load()
+        }
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        files.forbid("library.json")
+        if afterALoad {
+            _ = try? await store.load()
+        }
+        document.spaces.append(SpaceID())
+        for _ in 0..<2 {
+            let caught = await #expect(throws: DocumentStoreError.self) { try await store.save(document) }
+            #expect(storeErrorIsUnavailable(caught))
+            #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        }
+
+        files.allow("library.json")
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+        // The file it replaced was backed up as usual, and nothing was set aside.
+        #expect(TestFiles.names(in: fixture.metadata) == ["library.json", "backups"])
+        let newest = try #require(fixture.backupNames.last)
+        #expect(try Data(contentsOf: fixture.backups.appending(component: newest)) == current)
+    }
+
+    /// What the disk says about a file that is there but can't be looked at.
+    enum HalfSeen: CaseIterable {
+        /// Its folder is listed with it.
+        case listed
+        /// Its folder can't be listed.
+        case folderNotListed
+        /// Neither its folder nor the folder that one is in can be listed.
+        case nothingListed
+
+        func hide(_ files: UnreadableFileSystem, _ folders: UnlistableFileSystem) {
+            files.hide("library.json")
+            if self != .listed { folders.forbid(".elenath") }
+            if self == .nothingListed { folders.forbid("Library") }
+        }
+    }
+
+    @Test(arguments: HalfSeen.allCases)
+    func aFileThatMayBeThereIsNeverTakenForMissing(seen: HalfSeen) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        let folders = UnlistableFileSystem(base: LocalFileSystem())
+        let files = UnreadableFileSystem(base: folders)
+        seen.hide(files, folders)
+
+        // Not recovered from the safety copy, which the known id finds, and not reported as missing.
+        let load = await #expect(throws: DocumentStoreError.self) {
+            try await fixture.store(knownID: document.documentID, fileSystem: files).load()
+        }
+        #expect(storeErrorIsUnavailable(load))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        // Not overwritten, neither by a new document nor by a save.
+        await #expect(throws: (any Error).self) {
+            try await fixture.store(fileSystem: files).create(LibraryDocument())
+        }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        let save = await #expect(throws: DocumentStoreError.self) {
+            try await fixture.store(fileSystem: files).save(LibraryDocument())
+        }
+        #expect(storeErrorIsUnavailable(save))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+    }
+
+    @Test func aNewDocumentIsNotWrittenWhereOneMayBe() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let folders = UnlistableFileSystem(base: LocalFileSystem())
+        folders.forbid("Library")
+        let store = fixture.store(fileSystem: folders)
+        let caught = await #expect(throws: DocumentStoreError.self) { try await store.create(Self.sample()) }
+        #expect(storeErrorIsUnavailable(caught))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == ["Library": nil])
+
+        // Listed without it, the file is missing for certain.
+        folders.allow("Library")
+        try await store.create(Self.sample())
+        #expect(try await store.load().document.id == Self.sample().id)
+    }
+
+    @Test func aFileMissingForCertainIsRecoveredFromTheSafetyCopy() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        // Its folder can't be listed, because it's gone: the library's listing says so.
+        try FileManager.default.removeItem(at: fixture.metadata)
+        let loaded = try await fixture.store(knownID: document.documentID).load()
+        #expect(loaded.document == document)
+        #expect(loaded.recovery != nil)
+    }
 }
 
 struct DocumentCodecTests {
@@ -381,6 +578,20 @@ struct DocumentCodecTests {
         #expect(space.symbol == "folder")
         #expect(space.keywords == ["uni", "lecture"])
         #expect(space.description.isEmpty)
+    }
+
+    @Test func aSpacesUnknownKeysAreKept() throws {
+        let json = #"""
+            {"schemaVersion": 1, "savedAt": "2026-11-10T14:30:00Z", "id": "0E6C3E2F-6F0B-4C55-9A1E-1D6A2B7C8D90",
+             "color": "clay", "symbol": "graduationcap", "sealed": true, "description": "Courses.",
+             "keywords": ["uni"], "mascot": {"name": "owl", "eggs": [1, null, false]}, "shelf": 3}
+            """#
+        let space = try DocumentCodec.decode(SpaceDocument.self, from: Data(json.utf8)).document
+        let savedAt = Date(timeIntervalSince1970: 1_794_321_000)
+        let written = try DocumentCodec.encode(space, savedAt: savedAt)
+        let before = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        #expect(try JSONDecoder().decode(JSONValue.self, from: written) == before)
+        #expect(try DocumentCodec.decode(SpaceDocument.self, from: written).document == space)
     }
 
     @Test func aSealedValueThatIsNotABooleanMakesTheFileDamaged() {

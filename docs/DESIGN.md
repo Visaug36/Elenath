@@ -466,7 +466,9 @@ As in Ithil, on the starry window background with the app icon, a New York headl
 - **Choose** (after onboarding, when no folder is remembered): the same actions as onboarding's second page.
 - **Missing**: "Elenath can't find its folder", the last path in a `ControlFill` capsule, Locate Folder… and
   Choose Another Folder…. Elenath never starts over with an empty library without being asked.
-- **No library** and **Unreadable**: what was found, and what can be done.
+- **No library** and **Unreadable**: what was found, and what can be done. A library file that can't be read just
+  now isn't called damaged: "Elenath couldn't read the library file just now. Nothing was changed. Try again in a
+  moment.", with Try Again.
 
 ### 12. The calendar (from 0.2)
 
@@ -526,6 +528,12 @@ match “chemistry”."), with "Press ⌘N to add something."
 **A space called "Calendar"** (from Elenath 0.1): instead of the calendar, the empty state "The name Calendar
 is taken" / "A space is called Calendar, the name the calendar uses now. Rename the space to open the calendar."
 with Rename Space… (amber).
+
+**A calendar file that can't be opened**: `exclamationmark.triangle`, "Elenath can't open the calendar", what
+happened, and Show Calendar Folder in Finder. A file that can't be read just now isn't called damaged: "Elenath
+couldn't read the calendar file just now. Nothing was changed. To try again, quit Elenath and open it again." When
+that stops a change from being saved, the alert says "Elenath couldn't read the calendar file just now. Your
+changes are still open in Elenath. Try again in a moment.", with Try Again.
 
 **Notifications** (drawn by macOS): Ithil's. Title "Physics Lecture in 10 min", body "14:00 – 15:30 · Room B204 ·
 4 files", the "Open Files" action. The same for sealed events. Identifiers start with `elenath.alert.`.

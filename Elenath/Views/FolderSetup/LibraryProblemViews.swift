@@ -29,8 +29,8 @@ struct NoLibraryView: View {
     }
 }
 
-/// The library file is damaged and couldn't be restored. The file is left untouched, and so are the
-/// notes.
+/// The library file is damaged and couldn't be restored, or it can't be read just now. The file is left
+/// untouched, and so are the notes.
 struct UnreadableLibraryView: View {
     let path: String
     let message: String

@@ -139,6 +139,8 @@ public struct Space: Hashable, Sendable, Identifiable {
     public var description: String
     public var keywords: [String]
     public var isReadOnly: Bool             // its space.json comes from a newer Elenath
+    /// This space, with what differs between `shown` and `edited` taken from `edited`. Never the id or `isReadOnly`.
+    public func applying(changesFrom shown: Space, to edited: Space) -> Space
 }
 
 public enum NoteKind: String, CaseIterable, Sendable { case note, idea, goal }
@@ -216,12 +218,14 @@ public struct SpaceDocument: VersionedDocument {        // space.json
     public var sealed: Bool
     public var description: String
     public var keywords: [String]
+    public var unknownKeys: [String: JSONValue]         // keys this version doesn't know, written back as they were
 }
 
 public enum DocumentStoreError: Error, Equatable, Sendable {
     case missing                                     // nothing to load and nothing to recover from
     case newerSchema(found: Int, supported: Int)     // never overwritten: opened read-only
     case unreadable(String)                          // damaged, and no good backup or safety copy
+    case unavailable(String)                         // there, or may be, but can't be read just now
     case readOnly                                    // save() after a newerSchema load
 }
 public struct RecoveryReport: Hashable, Sendable {
@@ -267,6 +271,16 @@ public enum LibraryPathClassifier {
   docs/FORMAT.md ("Saving, backups and recovery") and as in Ithil: the first candidate that decodes wins, by
   newest `savedAt`; the damaged file is set aside, never overwritten; nothing is written when the folder is
   missing.
+- **A file that can't be read just now isn't damaged.** Damage is bytes that were read and don't decode, or a
+  link, a folder or a pipe in the file's place, which certainly holds no settings (a link itself is set aside,
+  and what it points at is never read or touched). When reading a file fails (a disk error, no permission, a file
+  iCloud can't deliver), what it holds isn't known, so `load()` and `save(_:)` throw `unavailable`, and nothing is
+  recovered, set aside, made or written. Trying again can work: the store refuses nothing for good, and a later
+  `save(_:)` checks the file again.
+- **Missing has to be certain.** A file counts as missing only when the folder it would be in was listed without
+  it or, when that folder isn't there either, when the owner was listed without that folder. Otherwise `load()`,
+  `create(_:)` and `save(_:)` throw `unavailable`: a file that merely can't be seen is never replaced by an older
+  copy or an empty one.
 - **Choosing a folder:** an empty folder or an existing library is used as is. Any other folder gets an
   `Elenath` subfolder (`Elenath 2`… if that name is taken by something else).
 - `LibraryMove` moves the spaces' folders and the Inbox, then `.elenath` last, leaves loose files, and moves
@@ -298,7 +312,9 @@ public actor LibraryCatalog {
     public func spaces() -> [Space]
     public func createSpace(named name: String, color: SpaceColor, symbol: String, sealed: Bool,
                             description: String, keywords: [String]) async throws -> Space
-    public func update(_ space: Space) async throws        // everything but the name
+    /// Everything but the name. Changes only what differs between `shown` (nil: the space as it is) and `edited`, and
+    /// returns the space as saved.
+    public func update(_ edited: Space, changedFrom shown: Space? = nil) async throws -> Space
     public func renameSpace(_ id: SpaceID, to name: String) async throws -> Space
     public func reorderSpaces(_ order: [SpaceID]) async throws
     public func trashSpace(_ id: SpaceID) async throws -> URL?   // the whole folder goes to the Trash
@@ -318,11 +334,29 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   lists it in `sealedByDefault`; so does a `.space` folder that vanished from a space Elenath knows, when
   its safety copy is gone too. To tell the two apart, the safety directory keeps a record of which folder
   was which space (`<library id>/folders.json`).
+- **Settings that can't be read just now** (`DocumentStoreError.unavailable`): `open()` passes the error on for
+  library.json. A space's gives a sealed stand-in, listed in `sealedByDefault`, and its space.json is left alone.
+  The catalog remembers that the stand-in isn't what the file says, also when the space is renamed or needs an id
+  of its own (which is then not written). `update(_:changedFrom:)` reads the settings first and throws, writing
+  nothing, while they still can't be read. Then it changes in them only what the user changed in the stand-in, so
+  deciding that the space mixes keeps its color, symbol, description and keywords. With nothing changed (the app
+  saves the settings after a rename too) it reads and writes nothing. The id in the file is the space's, unless
+  another open space has it (a folder copied in Finder). A file that turns out to be damaged is recovered as
+  usual; the next `open()` reports it, and a space restored from a backup stays sealed unless the user has just
+  decided.
+- **A change to a space is what differs** between the space as the user saw it and what they made of it
+  (`Space.applying(changesFrom:to:)`), never whole settings: the library can read a space again while its sheet is
+  open, or before a change to it is undone. The sheet and the undo step hand both to `update(_:changedFrom:)`, which
+  makes the change in the settings as they are by then. What undoes it is the space as saved, with what was changed
+  as it was before: `saved.applying(changesFrom: edited, to: before)`. Undoing a decision about a stand-in
+  therefore seals the space again, and keeps the id and the other settings in its file.
+- **Keys of a space.json that Elenath doesn't know** are kept by every change, and by a copied folder that gets an
+  id of its own: the catalog remembers them with the space.
 - Every path it hands out is checked with `PathContainment`: inside the library, symbolic links resolved.
   Listings leave out hidden items, Elenath's own folders, `Attachments`, board packages and links; a listing
   names a folder's attachments folder (`FolderListing.attachmentsFolder`), and `attachmentFiles(in:of:)` lists the
   files in it for the index.
-- Sealing a space, or unsealing one, is `update(_:)`. The index needs no rebuild: each space has its own
+- Sealing a space, or unsealing one, is `update(_:changedFrom:)`. The index needs no rebuild: each space has its own
   database, and `Reach` decides at query time what may be read.
 
 ## Notes (`ElenathCore/Notes`): built
@@ -1010,6 +1044,9 @@ public enum CalendarStoreError { case nameTakenBySpace, notAFolder }
   space put back from the Trash under it becomes "Calendar 2".
 - **Never through a link:** a `Calendar` that is a link or a file is refused (`notAFolder`), and the
   library folder is never recreated.
+- **An events.json that can't be read just now** throws `DocumentStoreError.unavailable`: no calendar is made,
+  recovered or written, and it opens as it was once the file can be read. A `save` after a failed `load` throws
+  the same way until then.
 - **Backups, the safety copy and recovery** are `DocumentStore`'s: `SafetyCopies/<library id>/` holds the
   calendar's safety copy as `<calendar id>.json`, beside the spaces'. The calendar's id is kept in
   library.json (`CalendarSettings.calendarID`), so the safety copy is found when the calendar's own

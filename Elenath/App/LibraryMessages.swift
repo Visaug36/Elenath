@@ -12,6 +12,13 @@ enum LibraryMessages {
             String(localized: "Elenath left the file as it was. Your notes are untouched."))
     }
 
+    /// library.json, or whether there is one, couldn't be read. It may be fine.
+    static var unavailable: String {
+        joined(
+            String(localized: "Elenath couldn't read the library file just now."),
+            String(localized: "Nothing was changed. Try again in a moment."))
+    }
+
     static func couldNotOpen(_ error: any Error) -> String {
         joined(String(localized: "Elenath couldn't open the library in this folder."), error.localizedDescription)
     }
@@ -109,6 +116,13 @@ enum LibraryMessages {
             return String(localized: "“\(name)” is a name Elenath keeps for itself. Choose another.")
         case LibraryCatalogError.outsideLibrary:
             return String(localized: "That would lead outside your library folder, so Elenath didn't do it.")
+        case DocumentStoreError.unavailable:
+            return joined(
+                String(
+                    localized:
+                        "Elenath couldn't read a settings file in your library just now, so it left the file as it was."
+                ),
+                String(localized: "Try again in a moment."))
         default:
             return error.localizedDescription
         }

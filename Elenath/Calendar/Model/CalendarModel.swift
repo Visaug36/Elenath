@@ -12,7 +12,8 @@ enum CalendarState: Equatable {
     /// A space made by Elenath 0.1 is called "Calendar", the name the calendar's folder needs. The
     /// calendar opens once the space is renamed.
     case nameTakenBySpace(SpaceID)
-    /// events.json is damaged and couldn't be recovered, or the `Calendar` item isn't a folder.
+    /// events.json is damaged and couldn't be recovered, it can't be read just now, or the `Calendar` item
+    /// isn't a folder.
     case unreadable(message: String)
 }
 

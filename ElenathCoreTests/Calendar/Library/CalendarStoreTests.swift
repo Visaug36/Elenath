@@ -227,6 +227,100 @@ struct CalendarStoreTests {
         #expect(try fixture.read("Calendar") == "not a folder")
     }
 
+    // MARK: - An events.json that can't be read just now
+
+    /// What the disk says about an events.json that is there.
+    enum Sight {
+        /// It can be seen but not read.
+        case unreadable
+        /// It can't be looked at, and its folder can't be listed.
+        case unseen
+    }
+
+    @Test(arguments: zip([Sight.unreadable, .unseen, .unreadable], [false, false, true]))
+    func aCalendarThatCannotBeReadIsLeftAlone(sight: Sight, readOnly: Bool) async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let libraryID = LibraryID()
+        let calendar = CalendarFixtures.sampleCalendar()
+        let first = fixture.calendarStore(libraryID: libraryID)
+        _ = try await first.load()
+        try await first.save(calendar)
+        let folders = UnlistableFileSystem(base: fixture.fileSystem)
+        let files = UnreadableFileSystem(base: folders)
+        switch sight {
+        case .unreadable:
+            files.forbid("events.json")
+        case .unseen:
+            files.hide("events.json")
+            folders.forbid(".ithil")
+        }
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        let store = fixture.calendarStore(knownCalendarID: calendar.id, libraryID: libraryID, fileSystem: files)
+        let caught = await #expect(throws: DocumentStoreError.self) { try await store.load(readOnly: readOnly) }
+        #expect(storeErrorIsUnavailable(caught))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        files.allow("events.json")
+        folders.allow(".ithil")
+        let load = try await store.load(readOnly: readOnly)
+        #expect(load.document == calendar)
+        #expect(load.recovery == nil)
+        #expect(!load.isNew && load.isReadOnly == readOnly)
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+    }
+
+    /// A link or a folder in its place certainly isn't the calendar's file, so trying again can't help. In a
+    /// read-only library it is left where it is.
+    @Test(arguments: [false, true])
+    func somethingElseInPlaceOfAReadOnlyCalendarIsDamage(isFolder: Bool) async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let elsewhere = fixture.folder.child("events.json")
+        let calendar = CalendarFixtures.sampleCalendar()
+        try DocumentCodec.encode(calendar, savedAt: CalendarFixtures.start).write(to: elsewhere)
+        try FileManager.default.createDirectory(
+            at: fixture.url("Calendar/.ithil"), withIntermediateDirectories: true, attributes: nil)
+        let place = fixture.url("Calendar/.ithil/events.json")
+        if isFolder {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: false)
+        } else {
+            try FileManager.default.createSymbolicLink(at: place, withDestinationURL: elsewhere)
+        }
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        let caught = await #expect(throws: DocumentStoreError.self) {
+            try await fixture.calendarStore().load(readOnly: true)
+        }
+        #expect(calendarErrorIsUnreadable(caught))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+    }
+
+    /// The app reads events.json again when it changes on disk. When that fails, the calendar stays open and its
+    /// next changes are saved as soon as the file can be read.
+    @Test func aSaveAfterAFailedReloadWorksOnceTheFileCanBeRead() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        let store = fixture.calendarStore(fileSystem: files)
+        _ = try await store.load()
+        var calendar = CalendarFixtures.sampleCalendar()
+        try await store.save(calendar)
+        files.forbid("events.json")
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        _ = try? await store.load()
+
+        calendar.events.removeLast()
+        let caught = await #expect(throws: DocumentStoreError.self) { try await store.save(calendar) }
+        #expect(storeErrorIsUnavailable(caught))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        files.allow("events.json")
+        try await store.save(calendar)
+        #expect(try await fixture.calendarStore().load().document == calendar)
+        #expect(fixture.names(in: "Calendar/.ithil") == ["backups", "events.json"])
+    }
+
     @Test func aMissingLibraryIsNeverRecreated() async throws {
         let fixture = try await LibraryFixture()
         defer { fixture.remove() }

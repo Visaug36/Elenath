@@ -37,6 +37,25 @@ public struct Space: Hashable, Sendable, Identifiable {
         self.isReadOnly = isReadOnly
     }
 
+    /// This space with a change made to it: what differs between `shown`, the space as the user saw it, and `edited`,
+    /// what they made of it, is taken from `edited`. The rest stays, as it can be newer than what they saw, and so do
+    /// the id and `isReadOnly`.
+    public func applying(changesFrom shown: Space, to edited: Space) -> Space {
+        var space = self
+        func take<Value: Equatable>(_ setting: WritableKeyPath<Space, Value>) {
+            if edited[keyPath: setting] != shown[keyPath: setting] {
+                space[keyPath: setting] = edited[keyPath: setting]
+            }
+        }
+        take(\.name)
+        take(\.color)
+        take(\.symbol)
+        take(\.isSealed)
+        take(\.description)
+        take(\.keywords)
+        return space
+    }
+
     /// The symbol a space gets when nothing else is chosen.
     public static let fallbackSymbol = "folder"
 

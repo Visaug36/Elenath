@@ -59,7 +59,7 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [ ] **10.** Quitting while a save is stuck leaves a recovery copy. (Mac)
   - `Elenath/App/AppDelegate.swift`, `Elenath/App/AppModel.swift` (413-427), `Elenath/App/EditorSession.swift`. After the chunk before it. Notes: notes-import L2, app-core 7.3.
 - [ ] **11.** A calendar change whose save failed survives quitting. (here, Mac)
-  - `ElenathCore/Storage/DocumentStore.swift` (232-258) and its tests, `Elenath/Calendar/Model/CalendarModel.swift` (625-708). Notes: app-core 7.12, A3d.
+  - `ElenathCore/Storage/DocumentStore.swift` (232-258) and its tests, `Elenath/Calendar/Model/CalendarModel.swift` (625-708). Also: `reloadFromDisk()` after a failed save drops the unsaved change. Notes: app-core 7.12, A3d.
 - [ ] **12.** Tags changed while a note is being saved stay changed. (here, Mac)
   - `Elenath/App/EditorSession.swift` (147-163, 297-345). Also the fresh id kept after a failed save, and one write at a time. Trap: a plain while-let on `saving` can spin (app-core 7.14). Notes: notes-import L4 and L10, app-core 7.8.
 - [ ] **13.** Edits rescued from a deleted note keep their tags, goals and event. (here, Mac)

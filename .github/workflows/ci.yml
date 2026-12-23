@@ -147,7 +147,12 @@ jobs:
   crash-check:
     # Runs the -demo build through its screens and actions (scripts/selfcheck) and fails on a crash, a hang,
     # an error the app reports, or a quit that doesn't finish. Demo mode never touches real data.
+    #
+    # It asks for its machine after the other job is done, whatever that job found: GitHub drops a job that gets
+    # none within 15 minutes, and two at the same time are hard to get.
     name: Crash check
+    needs: build-and-test
+    if: ${{ !cancelled() }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:

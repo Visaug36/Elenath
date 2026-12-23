@@ -3,9 +3,8 @@
 Written on 2026-12-22 for a new session that knows nothing of the one before it, and brought up to date on
 2026-12-23 (after the exports, after the first Swift of 6.5, and when PLAN.md was approved). Every statement here was
 checked against the code, git or GitHub's API on the day it was written; what couldn't be checked says **UNVERIFIED**.
-CLAUDE.md
-(the user's brief and the decisions log, loaded into every session) stays the authority. **PLAN.md is what to do next:**
-its first open box. This file has the background: what is built, the experiments, and how to run things.
+CLAUDE.md (the user's brief and the decisions log, loaded into every session) stays the authority. **PLAN.md is what to
+do next:** its first open box. This file has the background: what is built, the experiments, and how to run things.
 
 ## In short
 
@@ -408,8 +407,9 @@ GitHub from this environment (observed this session):
 1. If the user's diagnostics report or a bug report has arrived, that comes first.
 2. Check CI on the branch's head. "Build and test" and "Crash check" must pass; the crash check hasn't run since
    `cee349e`. A new push starts a new run and cancels the one before it, so a finished series of chunks needs one run
-   left alone to the end. Counted on 2026-12-23: 15 jobs never got a macOS runner, all of them on weekdays between
-   11:35 and 19:30 UTC. No job was lost that way on a weekend, or on a weekday evening or morning.
+   left alone to the end. GitHub drops a job that gets no macOS runner within 15 minutes. Counted on 2026-12-23: that
+   happened to 16 jobs, all of them on weekdays between 11:35 and 21:10 UTC, and to none at night or on a weekend. So
+   the crash check asks for its runner only after the tests are done.
 3. Go on with PLAN.md at its first open box. Its parts 3 and 4 are what this file calls 6.5 and 6.6, and the contract
    for them is in docs/ARCHITECTURE.md, "The bundled model". Apple's Core AI pages are JSON at
    `https://developer.apple.com/tutorials/data/documentation/coreai/<page>.json`; read them before coding.

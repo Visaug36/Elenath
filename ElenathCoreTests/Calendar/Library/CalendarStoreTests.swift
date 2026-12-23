@@ -133,14 +133,25 @@ struct CalendarStoreTests {
         #expect(try Data(contentsOf: fixture.url("Calendar/.ithil/events.json")) == bytes)
     }
 
-    @Test func aReadOnlyLibraryGetsNoCalendarFolder() async throws {
+    /// The last folder that is there is empty. While it can't be listed there may be a calendar in it, so the calendar
+    /// only reads as empty once it can.
+    @Test(arguments: ["Elenath", "Elenath/Calendar", "Elenath/Calendar/.ithil"])
+    func aReadOnlyLibraryGetsNoCalendar(lastFolder: String) async throws {
         let fixture = try await LibraryFixture()
         defer { fixture.remove() }
-        let store = fixture.calendarStore()
+        let name = try fixture.folder.makeDirectory(lastFolder).lastPathComponent
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        let files = UnlistableFileSystem(base: fixture.fileSystem)
+        files.forbid(name)
+        let store = fixture.calendarStore(fileSystem: files)
+        let caught = await #expect(throws: DocumentStoreError.self) { try await store.load(readOnly: true) }
+        #expect(storeErrorIsUnavailable(caught))
+
+        files.allow(name)
         let load = try await store.load(readOnly: true)
         #expect(load.isReadOnly)
         #expect(load.document.events.isEmpty)
-        #expect(!fixture.exists("Calendar"))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
         await #expect(throws: DocumentStoreError.readOnly) {
             try await store.save(CalendarDocument())
         }
@@ -230,14 +241,14 @@ struct CalendarStoreTests {
     // MARK: - An events.json that can't be read just now
 
     /// What the disk says about an events.json that is there.
-    enum Sight {
+    enum Sight: CaseIterable {
         /// It can be seen but not read.
         case unreadable
         /// It can't be looked at, and its folder can't be listed.
         case unseen
     }
 
-    @Test(arguments: zip([Sight.unreadable, .unseen, .unreadable], [false, false, true]))
+    @Test(arguments: Sight.allCases, [false, true])
     func aCalendarThatCannotBeReadIsLeftAlone(sight: Sight, readOnly: Bool) async throws {
         let fixture = try await LibraryFixture()
         defer { fixture.remove() }

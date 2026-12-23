@@ -110,8 +110,9 @@ public actor LibraryCatalog {
         /// What else its space.json holds, to be written back with every change.
         var unknownKeys: [String: JSONValue] = [:]
         var store: DocumentStore<SpaceDocument>
-        /// Its space.json couldn't be read just now, so `space` is a sealed stand-in and not what the file says.
-        /// Nothing is written from it before the file has been read.
+        /// Its space.json couldn't be read, or there was none to read, so `space` is a sealed stand-in and not what the
+        /// file says. Its id is the one last recorded for its folder's name, or a new one. Nothing is written from it
+        /// before its settings have been looked for again (`update(_:changedFrom:)`).
         var hasUnreadSettings = false
 
         /// What to write into its space.json.
@@ -201,10 +202,17 @@ public actor LibraryCatalog {
             if let other = found[id] {
                 // Two folders with one space.json: a folder copied in Finder. The one Elenath knew keeps
                 // the id, the other becomes a space of its own, sealed if the original was.
-                if knownID == id, known[NameSanitizer.key(other.space.name)] != id {
+                var otherGivesWay = knownID == id && known[NameSanitizer.key(other.space.name)] != id
+                if other.hasUnreadSettings != result.entry.hasUnreadSettings {
+                    // Only one was read. The other has the id by its folder's name, and folders can have been
+                    // renamed in Finder: the id stays with the space.json that says it.
+                    otherGivesWay = other.hasUnreadSettings
+                }
+                if otherGivesWay {
                     found[id] = nil
                     let moved = await giveNewIdentity(to: other, libraryID: library.id)
                     found[moved.space.id] = moved
+                    sealedByDefault = sealedByDefault.map { $0 == id ? moved.space.id : $0 }
                 } else {
                     result.entry = await giveNewIdentity(to: result.entry, libraryID: library.id)
                 }
@@ -284,8 +292,9 @@ public actor LibraryCatalog {
     ///
     /// When the space's settings couldn't be read as the library opened, they are read first, and the change is
     /// made to them and not to the stand-in shown for them. While they still can't be read, this throws
-    /// `DocumentStoreError.unavailable` and writes nothing. Afterwards the space has the id in its file. With
-    /// nothing changed, as after a rename, the settings stay unread and nothing is written.
+    /// `DocumentStoreError.unavailable` and writes nothing. It does the same when they have the id of another
+    /// stand-in, which opening the library again settles. Afterwards the space has the id in its file. With nothing
+    /// changed, as after a rename, the settings stay unread and nothing is written.
     @discardableResult
     public func update(_ edited: Space, changedFrom shown: Space? = nil) async throws -> Space {
         let library = try editableLibrary()
@@ -298,7 +307,7 @@ public actor LibraryCatalog {
             guard Self.document(of: edited) != Self.document(of: shown) else { return entry.space }
             if let load = try await readSettings(of: entry) {
                 onDisk = load.document
-                take(load, into: &entry)
+                try take(load, into: &entry)
             }
             entry.hasUnreadSettings = false
         }
@@ -567,28 +576,11 @@ public actor LibraryCatalog {
         let folder = root.appending(component: folderName, directoryHint: .isDirectory)
         let store = makeSpaceStore(folder: folder, knownID: knownID, libraryID: libraryID)
         do {
-            let load = try await store.load()
-            var space = Self.space(named: folderName, from: load.document, isReadOnly: isReadOnly)
-            // A backup can be older than the last change of sealing. A space restored from one counts as
-            // sealed until the user decides; the safety copy is always the newest state.
-            if case .backup = load.recovery?.source, !space.isSealed {
-                space.isSealed = true
-                if !isReadOnly {
-                    var document = load.document
-                    document.sealed = true
-                    do {
-                        try await store.save(document, backingUpNewVersion: true)
-                    } catch {
-                        log.error("Could not seal a restored space", private: String(describing: error))
-                    }
-                }
-                return LoadedSpace(
-                    entry: Entry(space: space, unknownKeys: load.document.unknownKeys, store: store),
-                    recovery: load.recovery, sealedByDefault: true)
-            }
+            let load = try await loadSettings(from: store)
+            let space = Self.space(named: folderName, from: load.document, isReadOnly: isReadOnly)
             return LoadedSpace(
                 entry: Entry(space: space, unknownKeys: load.document.unknownKeys, store: store),
-                recovery: load.recovery, sealedByDefault: false)
+                recovery: load.recovery, sealedByDefault: load.recovery?.wasChanged ?? false)
         } catch DocumentStoreError.missing where knownID == nil {
             // A folder Elenath has never seen: it becomes a space that mixes, like any new space.
             let document = SpaceDocument()
@@ -622,11 +614,17 @@ public actor LibraryCatalog {
         }
     }
 
+    /// A space's settings as its file has them. A backup can be older than the last change of sealing, so a space
+    /// restored from one is sealed, on the disk too, until the user decides; the safety copy is the newest state.
+    private func loadSettings(from store: DocumentStore<SpaceDocument>) async throws -> DocumentLoad<SpaceDocument> {
+        try await store.load(restoring: { $0.sealed = true })
+    }
+
     /// The settings of a space whose space.json couldn't be read when the library opened. Nil when there are none
     /// to keep: they are gone, or damaged with nothing to restore. Throws while they still can't be read.
     private func readSettings(of entry: Entry) async throws -> DocumentLoad<SpaceDocument>? {
         do {
-            let load = try await entry.store.load()
+            let load = try await loadSettings(from: entry.store)
             if let recovery = load.recovery {
                 unreportedRecoveries.append(recovery)
             }
@@ -638,23 +636,23 @@ public actor LibraryCatalog {
         }
     }
 
-    /// Puts the settings read late in the stand-in's place.
-    private func take(_ load: DocumentLoad<SpaceDocument>, into entry: inout Entry) {
+    /// Puts the settings read late in the stand-in's place. Throws `unavailable` when their id is that of another
+    /// stand-in, which has it by its folder's name only: `open()` settles which folder an id belongs to.
+    private func take(_ load: DocumentLoad<SpaceDocument>, into entry: inout Entry) throws {
         var space = Self.space(named: entry.space.name, from: load.document, isReadOnly: false)
-        // As when opening: a backup can be older than the last change of sealing.
-        if case .backup = load.recovery?.source {
-            space.isSealed = true
-        }
-        // Another folder with the same id is the space this one was copied from in Finder.
         if let other = entries[space.id], other.space.name != space.name {
+            guard !other.hasUnreadSettings else {
+                throw DocumentStoreError.unavailable("another space that wasn't read stands in under its id")
+            }
+            // Another folder with the same id is the space this one was copied from in Finder.
             space.id = entry.space.id
         }
         entry.space = space
         entry.unknownKeys = load.document.unknownKeys
     }
 
-    /// A space whose folder is a copy of another space's: a new id, the same settings, written to its
-    /// space.json unless the library is read-only or that file couldn't be read.
+    /// A space whose id is another's: a new id, the same settings, written to its space.json unless the library is
+    /// read-only or the space is a stand-in for settings that weren't read.
     private func giveNewIdentity(to entry: Entry, libraryID: LibraryID) async -> Entry {
         var copy = entry
         copy.space.id = SpaceID()
@@ -670,11 +668,13 @@ public actor LibraryCatalog {
         return copy
     }
 
+    /// A sealed stand-in for a space whose settings weren't read.
     private func sealedSpace(
         folderName: String, id: SpaceID?, store: DocumentStore<SpaceDocument>, isReadOnly: Bool
     ) -> LoadedSpace {
         let space = Space(id: id ?? SpaceID(), name: folderName, isSealed: true, isReadOnly: isReadOnly)
-        return LoadedSpace(entry: Entry(space: space, store: store), recovery: nil, sealedByDefault: true)
+        return LoadedSpace(
+            entry: Entry(space: space, store: store, hasUnreadSettings: true), recovery: nil, sealedByDefault: true)
     }
 
     /// A sealed stand-in for a space whose space.json can't be read just now. The file is left alone.
@@ -682,9 +682,7 @@ public actor LibraryCatalog {
         folderName: String, id: SpaceID?, store: DocumentStore<SpaceDocument>, detail: String
     ) -> LoadedSpace {
         log.error("A space.json can't be read just now", private: detail)
-        var loaded = sealedSpace(folderName: folderName, id: id, store: store, isReadOnly: isReadOnly)
-        loaded.entry.hasUnreadSettings = true
-        return loaded
+        return sealedSpace(folderName: folderName, id: id, store: store, isReadOnly: isReadOnly)
     }
 
     private func makeSpaceStore(folder: URL, knownID: SpaceID?, libraryID: LibraryID) -> DocumentStore<SpaceDocument> {

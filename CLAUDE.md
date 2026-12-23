@@ -213,6 +213,10 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2a (2026-12-23): what comes from a backup is changed before it is written.** `DocumentStore.load(restoring:)` seals a
+  restored space in the one write that restores it. A space whose settings were read keeps its id over a stand-in, and
+  "missing" is decided in one place (`FileSystem.isThere(_:inside:)`), for the calendar too. Building it showed that a
+  space's folder is recognized by its name only, which goes wrong after renames in Finder: that is chunk 2c.
 - **CI asks for one Mac, not two (2026-12-23).** GitHub drops a job that gets no `xcode-27` runner within 15 minutes, and
   since 2026-12-22 about half of them get none. The crash check had a job of its own and got none eight times in a row,
   also when it asked after the tests. It is now the last step of "Build and test", on the same machine, and it runs
@@ -743,7 +747,7 @@ Keep this section current. Newest first.
 
 ### Status
 - 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux, and the build, its tests and the screenshots on macOS 27).
-  The jobs of chunks 2a to 18 are worked out in `plan/`. Next: 2a.
+  Chunk 2a too (731 core tests). The jobs of the chunks up to 18 are worked out in `plan/`. Next: 2b.
 - 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this
   log keeps what was decided on the way. Chunks 31, 38 and 39 were already done in the eighth batch. Next: chunk 2.
 - 2026-12-23: **Phase 6, eighth batch, then stopped** for the user's word to continue. Done, with tests on Linux:

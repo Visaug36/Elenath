@@ -233,6 +233,7 @@ public struct RecoveryReport: Hashable, Sendable {
     public var source: Source
     public var recoveredSavedAt: Date?
     public var damagedFileMovedTo: URL?
+    public var wasChanged: Bool                      // load(restoring:) changed what the backup held
 }
 public struct DocumentLoad<Document: VersionedDocument>: Sendable {
     public var document: Document
@@ -246,7 +247,7 @@ public actor DocumentStore<Document: VersionedDocument> {
                 knownDocumentID: UUID?,                // finds the safety copy when the file is damaged
                 fileSystem: any FileSystem, timeSource: any TimeSource,
                 backupInterval: TimeInterval, maxBackups: Int)
-    public func load() throws -> DocumentLoad<Document>
+    public func load(restoring change: @Sendable (inout Document) -> Void = { _ in }) throws -> DocumentLoad<Document>
     public func create(_ document: Document) throws    // refuses when the file already exists
     public func save(_ document: Document) throws
 }
@@ -271,6 +272,12 @@ public enum LibraryPathClassifier {
   docs/FORMAT.md ("Saving, backups and recovery") and as in Ithil: the first candidate that decodes wins, by
   newest `savedAt`; the damaged file is set aside, never overwritten; nothing is written when the folder is
   missing.
+- **What comes from a backup can be changed before it is written.** A backup can be older than the last save, so
+  `load(restoring:)` hands the caller a document restored from one first. The file gets the changed document in the
+  one write that restores it, so it never holds what must not come back, even when that is the last write that
+  works. A changed document goes to the safety copy too, like a save, and `RecoveryReport.wasChanged` tells of it.
+  The safety copy is the newest state, so what comes from it is never changed. It is restored byte for byte, and so
+  is a backup that needs no change.
 - **A file that can't be read just now isn't damaged.** Damage is bytes that were read and don't decode, or a
   link, a folder or a pipe in the file's place, which certainly holds no settings (a link itself is set aside,
   and what it points at is never read or touched). When reading a file fails (a disk error, no permission, a file
@@ -278,9 +285,9 @@ public enum LibraryPathClassifier {
   recovered, set aside, made or written. Trying again can work: the store refuses nothing for good, and a later
   `save(_:)` checks the file again.
 - **Missing has to be certain.** A file counts as missing only when the folder it would be in was listed without
-  it or, when that folder isn't there either, when the owner was listed without that folder. Otherwise `load()`,
-  `create(_:)` and `save(_:)` throw `unavailable`: a file that merely can't be seen is never replaced by an older
-  copy or an empty one.
+  it or, when that folder isn't there either, when the owner was listed without that folder
+  (`FileSystem.isThere(_:inside:)`, which `CalendarStore` asks too). Otherwise `load()`, `create(_:)` and `save(_:)`
+  throw `unavailable`: a file that merely can't be seen is never replaced by an older copy or an empty one.
 - **Choosing a folder:** an empty folder or an existing library is used as is. Any other folder gets an
   `Elenath` subfolder (`Elenath 2`… if that name is taken by something else).
 - `LibraryMove` moves the spaces' folders and the Inbox, then `.elenath` last, leaves loose files, and moves
@@ -333,7 +340,17 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   gets a `space.json` (not sealed). A `space.json` that can't be read or restored makes the space sealed and
   lists it in `sealedByDefault`; so does a `.space` folder that vanished from a space Elenath knows, when
   its safety copy is gone too. To tell the two apart, the safety directory keeps a record of which folder
-  was which space (`<library id>/folders.json`).
+  was which space (`<library id>/folders.json`). Every space has a line in it, a sealed stand-in too: a folder
+  without one would come back as a new space, which isn't sealed.
+- **A space restored from a backup is sealed** in the write that restores it (`load(restoring:)`), since the backup
+  can be older than the last sealing. So it stays sealed when nothing more can be written, in a read-only library
+  too, and when its settings are only read for a change. `sealedByDefault` lists it if the backup had it unsealed.
+- **Two folders with one id.** A stand-in for settings that weren't read has the id recorded for its folder's name,
+  and folders can have been renamed in Finder since. So a space that was read keeps its id over a stand-in,
+  whichever comes first. The stand-in gets another id, which `open()` writes into folders.json and into no
+  space.json. Of two that were read (a folder copied in Finder), the one Elenath knew keeps the id, and the other
+  gets a new one in its space.json. Only `open()` settles this: `update(_:changedFrom:)` throws `unavailable`,
+  writing nothing, when the settings it reads have the id of another stand-in.
 - **Settings that can't be read just now** (`DocumentStoreError.unavailable`): `open()` passes the error on for
   library.json. A space's gives a sealed stand-in, listed in `sealedByDefault`, and its space.json is left alone.
   The catalog remembers that the stand-in isn't what the file says, also when the space is renamed or needs an id
@@ -341,9 +358,10 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   nothing, while they still can't be read. Then it changes in them only what the user changed in the stand-in, so
   deciding that the space mixes keeps its color, symbol, description and keywords. With nothing changed (the app
   saves the settings after a rename too) it reads and writes nothing. The id in the file is the space's, unless
-  another open space has it (a folder copied in Finder). A file that turns out to be damaged is recovered as
-  usual; the next `open()` reports it, and a space restored from a backup stays sealed unless the user has just
-  decided.
+  another space that was read has it (a folder copied in Finder). A file that turns out to be damaged is recovered
+  as usual; the next `open()` reports it, and a space restored from a backup stays sealed unless the user has just
+  decided. A stand-in for settings that are lost (gone or damaged, with nothing to restore) works the same way: a
+  change looks for them once more and, when there are none, writes the stand-in with what the user changed.
 - **A change to a space is what differs** between the space as the user saw it and what they made of it
   (`Space.applying(changesFrom:to:)`), never whole settings: the library can read a space again while its sheet is
   open, or before a change to it is undone. The sheet and the undo step hand both to `update(_:changedFrom:)`, which
@@ -1037,16 +1055,17 @@ public enum CalendarStoreError { case nameTakenBySpace, notAFolder }
   valid Ithil folder and Ithil 1.0.0 could still open it. Nothing of Elenath's goes into events.json.
 - **The first launch with a calendar** makes `Calendar/.ithil/events.json` with no subjects and no events.
   A library made by Elenath 0.1 gets its `Calendar` folder then. `load(readOnly: true)` (a library from a
-  newer Elenath) makes, recovers and writes nothing.
+  newer Elenath) makes, recovers and writes nothing: a calendar that is missing for certain reads as empty.
 - **A space called "Calendar"** made by Elenath 0.1 (a `.space` folder and no `.ithil`) stays a space, so
   nothing in it leaves the sidebar: `LibrarySnapshot.spaceNamedCalendar` names it, `load` throws
   `nameTakenBySpace`, and the app asks the user to rename it. A new space can't take the name, and a
   space put back from the Trash under it becomes "Calendar 2".
 - **Never through a link:** a `Calendar` that is a link or a file is refused (`notAFolder`), and the
   library folder is never recreated.
-- **An events.json that can't be read just now** throws `DocumentStoreError.unavailable`: no calendar is made,
-  recovered or written, and it opens as it was once the file can be read. A `save` after a failed `load` throws
-  the same way until then.
+- **An events.json that can't be read just now**, or that may be there but can't be seen, throws
+  `DocumentStoreError.unavailable`, in a read-only library too: no calendar is made, recovered or written, none is
+  shown as empty (which would cancel its alerts), and it opens as it was once the file can be read. A `save` after a
+  failed `load` throws the same way until then.
 - **Backups, the safety copy and recovery** are `DocumentStore`'s: `SafetyCopies/<library id>/` holds the
   calendar's safety copy as `<calendar id>.json`, beside the spaces'. The calendar's id is kept in
   library.json (`CalendarSettings.calendarID`), so the safety copy is found when the calendar's own

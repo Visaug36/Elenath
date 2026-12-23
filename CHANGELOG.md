@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   damaged one and put an older copy in its place. Now it says that it couldn't read it, changes nothing, and reads it
   once it can. A space whose settings can't be read stays sealed meanwhile, and keeps its color, description and
   keywords when you decide.
+- **A space brought back from a backup is sealed on the disk at once**, not a moment later, so it can't open by itself
+  if something goes wrong in between.
+- **In a library opened read-only, a calendar that can't be read** no longer looks empty, which would have cancelled its
+  alerts.
 - **Small print on scanned pages and in pictures is read.** macOS skips text smaller than 1/32 of a picture's
   height unless asked to look for it, and that is most of a scanned page's body text. Elenath now looks for
   text down to 1/200.

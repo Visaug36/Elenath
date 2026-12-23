@@ -45,10 +45,11 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **1.** This plan is saved in the repo, so any new session can carry on from it. (here)
   - Coordinator, docs only: `HANDOFF.md`, `CLAUDE.md` (status). No absolute paths, nothing personal.
 - [x] **2.** A settings or calendar file that can't be read for a moment is left alone. No older copy takes its place. (here)
-- [ ] **2a.** A space brought back from a backup is sealed on disk at once, and a space that can't be read never takes another's identity. (here)
-  - Found by the check of chunk 2. The job: `plan/02a.md`.
+- [x] **2a.** A space brought back from a backup is sealed on disk at once, and a space that can't be read never takes another's identity. (here)
 - [ ] **2b.** Nothing is written over a settings or calendar file that changed and hasn't been read yet, and a seal takes effect at once even then. (here, Mac)
   - Found by the check of chunk 2. The job: `plan/02b.md`.
+- [ ] **2c.** Elenath recognizes a space's folder even after you renamed it in Finder, also when its settings are damaged. (here)
+  - Found while building 2a. The job: `plan/02c.md`. Before chunk 3, which changes the same record.
 - [ ] **3.** If the library folder can't be read for a moment, Elenath says so and forgets no space. (here, Mac)
   - `ElenathCore/Storage/LibraryCatalog.swift` (491, 656-678) throws; `ElenathCoreTests/Storage/LibraryCatalogTests.swift`; `Elenath/App/AppModel.swift` apply (573-579) removes no index. Notes: links-rename 6.2, icloud-storage 6 step 2, app-core A4b.
 - [ ] **4.** A sealed space that arrives without its settings stays closed until you decide. (here)
@@ -204,7 +205,7 @@ A first estimate on this machine: Apple's model puts the right note in its first
 - [ ] **67.** Elenath can tell "only in iCloud" from "missing" and "damaged". (here, Mac)
   - icloud-storage 6 steps 4, 5 and 7. One commit each.
 - [ ] **68.** Settings, spaces and the calendar wait for iCloud instead of guessing. (here, Mac)
-  - icloud-storage 6 steps 6, 8, 9 and 10; calendar 8 steps 3 and 4. One commit each.
+  - icloud-storage 6 steps 6, 8, 9 and 10; calendar 8 steps 3 and 4. One commit each. Also (check of 2a): a space that was sealed while its safety copy couldn't be written, or on another Mac, comes back open from that old copy when its `.space` folder is lost.
 - [ ] **69.** A screen that says Elenath is waiting for iCloud. (Mac)
   - icloud-storage 6 step 12, app-core A4e and A4f, views 5 piece 12.
 - [ ] **70.** Notes that are only in iCloud are listed by title and downloaded when you open them. (here, Mac)

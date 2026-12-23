@@ -220,6 +220,53 @@ struct DocumentStoreTests {
         #expect(loaded.recovery?.damagedFileMovedTo == nil)
     }
 
+    /// The write that restores a backup can be the last one that works, so what must not come back never reaches the
+    /// file.
+    @Test func aBackupIsChangedBeforeItIsWritten() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        try FileManager.default.removeItem(at: fixture.safety)
+        try FileManager.default.removeItem(at: fixture.file)
+        let files = FaultyFileSystem(failingWritesUnder: fixture.metadata)
+        files.allowWrites(1)
+
+        let loaded = try await fixture.store(fileSystem: files).load { $0.spaces = [] }
+        #expect(loaded.document.spaces.isEmpty)
+        #expect(loaded.document.settings == document.settings)
+        #expect(loaded.recovery?.wasChanged == true)
+        #expect(loaded.recovery?.recoveredSavedAt == Self.start)
+        let written = try Data(contentsOf: fixture.file)
+        let decoded = try DocumentCodec.decode(LibraryDocument.self, from: written)
+        #expect(decoded.document == loaded.document)
+        #expect(decoded.savedAt == fixture.clock.now)
+        #expect(try Data(contentsOf: fixture.safetyCopy(of: document)) == written)
+    }
+
+    @Test func onlyWhatComesFromABackupIsChanged() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        let current = try Data(contentsOf: fixture.file)
+        // Neither the file itself nor the safety copy, which is the newest state.
+        for isMissing in [false, true] {
+            if isMissing { try FileManager.default.removeItem(at: fixture.file) }
+            let loaded = try await fixture.store(knownID: document.documentID).load { $0.spaces = [] }
+            #expect(loaded.document == document)
+            #expect(loaded.recovery?.wasChanged == (isMissing ? false : nil))
+            #expect(try Data(contentsOf: fixture.file) == current)
+        }
+
+        // A backup that needs no change is restored byte for byte.
+        try FileManager.default.removeItem(at: fixture.file)
+        try FileManager.default.removeItem(at: fixture.safety)
+        let loaded = try await fixture.store().load { $0.spaces = $0.spaces.filter { _ in true } }
+        #expect(loaded.recovery?.wasChanged == false)
+        let backup = fixture.backups.appending(component: try #require(fixture.backupNames.first))
+        #expect(try Data(contentsOf: fixture.file) == Data(contentsOf: backup))
+        #expect(!TestFiles.exists(fixture.safety))
+    }
+
     @Test func undecodableBackupsAreSkipped() async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }

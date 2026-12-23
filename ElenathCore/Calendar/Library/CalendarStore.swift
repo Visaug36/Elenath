@@ -99,7 +99,7 @@ public actor CalendarStore {
     /// newer version opens read-only.
     ///
     /// With `readOnly` (a library from a newer Elenath) nothing is made, recovered or written: the
-    /// calendar is read as it is, and a missing one reads as empty.
+    /// calendar is read as it is, and one that is missing for certain reads as empty.
     ///
     /// Throws `CalendarStoreError.nameTakenBySpace` while a space from Elenath 0.1 is called "Calendar",
     /// `.notAFolder` for a link or a file, `DocumentStoreError.missing` when the library folder is gone,
@@ -173,9 +173,10 @@ public actor CalendarStore {
     }
 
     /// events.json read as it is, without recovering or writing anything: for a read-only library, and
-    /// for a file from a newer version (read as far as this version understands it). Missing reads as an
-    /// empty calendar. A file that can't be read just now throws `unavailable`, and one that makes no sense, or
-    /// something in its place that isn't a file, `unreadable`.
+    /// for a file from a newer version (read as far as this version understands it). Missing for certain
+    /// (`FileSystem.isThere(_:inside:)`) reads as an empty calendar. A file that can't be read just now, or may be
+    /// there, throws `unavailable`, and one that makes no sense, or something in its place that isn't a file,
+    /// `unreadable`.
     private func readAsItIs() throws -> CalendarLoad {
         let metadata = LibraryLayout.calendarMetadataFolder(in: libraryRoot)
         // `.ithil` must be the calendar's own folder, as the writing path requires: never read through a link.
@@ -186,13 +187,13 @@ public actor CalendarStore {
         if let info = fileSystem.info(at: file), info.isDirectory || info.isSymbolicLink || info.isSpecial {
             throw DocumentStoreError.unreadable("what is in the place of events.json isn't a file")
         }
-        guard fileSystem.fileExists(at: file) else {
-            return CalendarLoad(
-                document: CalendarDocument(id: knownCalendarID ?? UUID()), recovery: nil, isReadOnly: true,
-                isNew: false, startedOverLostFile: false)
-        }
         let data: Data
         do {
+            guard try fileSystem.isThere(file, inside: libraryRoot) else {
+                return CalendarLoad(
+                    document: CalendarDocument(id: knownCalendarID ?? UUID()), recovery: nil, isReadOnly: true,
+                    isNew: false, startedOverLostFile: false)
+            }
             data = try fileSystem.readData(at: file)
         } catch {
             log.error("events.json can't be read just now", private: String(describing: error))

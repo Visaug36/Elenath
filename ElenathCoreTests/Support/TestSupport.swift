@@ -50,10 +50,30 @@ struct TempFolder {
     }
 }
 
-/// A real file system whose atomic writes fail under one folder, like a full disk or a locked file.
+/// A real file system whose atomic writes fail under one folder, like a full disk or a locked file: all of them, or
+/// those after the ones let through with `allowWrites`.
 struct FaultyFileSystem: FileSystem {
+    private final class Allowance: @unchecked Sendable {
+        let lock = NSLock()
+        var writes = 0
+    }
+
     var failingWritesUnder: URL
     let base = LocalFileSystem()
+    private let allowance = Allowance()
+
+    /// Lets the next `count` writes under the folder through.
+    func allowWrites(_ count: Int) {
+        allowance.lock.withLock { allowance.writes = count }
+    }
+
+    private func takeAllowance() -> Bool {
+        allowance.lock.withLock {
+            guard allowance.writes > 0 else { return false }
+            allowance.writes -= 1
+            return true
+        }
+    }
 
     func fileExists(at url: URL) -> Bool { base.fileExists(at: url) }
     func isDirectory(at url: URL) -> Bool { base.isDirectory(at: url) }
@@ -63,7 +83,7 @@ struct FaultyFileSystem: FileSystem {
 
     func writeAtomically(_ data: Data, to url: URL) throws {
         let folder = failingWritesUnder.path
-        if url.path == folder || url.path.hasPrefix(folder + "/") {
+        if url.path == folder || url.path.hasPrefix(folder + "/"), !takeAllowance() {
             throw CocoaError(.fileWriteOutOfSpace)
         }
         try base.writeAtomically(data, to: url)

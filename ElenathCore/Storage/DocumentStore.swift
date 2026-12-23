@@ -37,15 +37,18 @@ public struct RecoveryReport: Hashable, Sendable {
     public var recoveredSavedAt: Date?
     /// Where the damaged file was set aside; nil when it was missing.
     public var damagedFileMovedTo: URL?
+    /// Whether the document isn't the backup as it was: `DocumentStore.load(restoring:)` changed it.
+    public var wasChanged: Bool
 
-    public init(source: Source, recoveredSavedAt: Date?, damagedFileMovedTo: URL?) {
+    public init(source: Source, recoveredSavedAt: Date?, damagedFileMovedTo: URL?, wasChanged: Bool = false) {
         self.source = source
         self.recoveredSavedAt = recoveredSavedAt
         self.damagedFileMovedTo = damagedFileMovedTo
+        self.wasChanged = wasChanged
     }
 }
 
-/// The result of `DocumentStore.load()`.
+/// The result of `DocumentStore.load(restoring:)`.
 public struct DocumentLoad<Document: VersionedDocument>: Hashable, Sendable {
     public var document: Document
     /// Set when the file was missing or damaged and the document came from a backup or safety copy.
@@ -139,11 +142,17 @@ public actor DocumentStore<Document: VersionedDocument> {
     /// used: the damaged file is set aside beside it (`library.corrupt-….json`), the recovered document is
     /// written back as the file, and the result carries a `RecoveryReport`.
     ///
+    /// A backup can be older than the last save, the safety copy is the newest state. `change` is applied to a document
+    /// from a backup before it is written, so that the file never holds what must not come back, even when nothing
+    /// else can be written afterwards. A changed document goes to the safety copy too, like a save.
+    ///
     /// Throws `missing` when there's nothing to load (or `owner` is missing), `unreadable` when
     /// the file is damaged and nothing could be recovered (it is then left untouched), `newerSchema` for a
     /// file from a newer Elenath, after which the store is read-only, and `unavailable` when the file, or
     /// whether there is one, can't be read just now: nothing is recovered or written then.
-    public func load() throws -> DocumentLoad<Document> {
+    public func load(
+        restoring change: @Sendable (inout Document) -> Void = { _ in }
+    ) throws -> DocumentLoad<Document> {
         isReadOnly = false
         hasCheckedEventsFile = false
         try requireContainedFolders()
@@ -179,6 +188,17 @@ public actor DocumentStore<Document: VersionedDocument> {
             log.error("No backup or safety copy could be loaded")
             throw damage ?? DocumentStoreError.missing
         }
+        var restored = winner.decoded
+        var data = winner.data
+        if !winner.isSafetyCopy {
+            change(&restored.document)
+        }
+        let wasChanged = restored.document != winner.decoded.document
+        if wasChanged {
+            // Before the damaged file is set aside: if this throws, nothing on the disk has changed.
+            data = try DocumentCodec.encode(restored.document, savedAt: timeSource.now)
+            restored.schemaVersion = Document.currentSchemaVersion
+        }
 
         var damagedFileMovedTo: URL?
         if fileExists {
@@ -187,21 +207,25 @@ public actor DocumentStore<Document: VersionedDocument> {
 
         do {
             try fileSystem.createDirectory(at: metadataFolder)
-            try fileSystem.writeAtomically(winner.data, to: file)
+            try fileSystem.writeAtomically(data, to: file)
+            if wasChanged {
+                writeSafetyCopy(data, documentID: restored.document.documentID)
+            }
         } catch {
             // The document is still returned; the next save writes the file again.
             log.error("Could not write the recovered file", private: String(describing: error))
         }
 
-        adopt(winner.decoded)
+        adopt(restored)
         if winner.isSafetyCopy {
             log.notice("Recovered from the safety copy")
         } else {
             log.notice("Recovered from a backup")
         }
         let report = RecoveryReport(
-            source: winner.source, recoveredSavedAt: winner.decoded.savedAt, damagedFileMovedTo: damagedFileMovedTo)
-        return DocumentLoad(document: winner.decoded.document, recovery: report)
+            source: winner.source, recoveredSavedAt: winner.decoded.savedAt, damagedFileMovedTo: damagedFileMovedTo,
+            wasChanged: wasChanged)
+        return DocumentLoad(document: restored.document, recovery: report)
     }
 
     // MARK: - Writing
@@ -289,31 +313,14 @@ public actor DocumentStore<Document: VersionedDocument> {
         return destination
     }
 
-    /// Whether the file is there. It only counts as missing when that is certain: the folder it would be in was
-    /// listed without it or, when that folder can't be listed, `owner` was listed without that folder. A file
-    /// that merely can't be looked at would otherwise be replaced by an older copy or a new one. Throws
-    /// `unavailable` when the disk can't say.
+    /// Whether the file is there (`FileSystem.isThere(_:inside:)`): a file that merely can't be looked at would
+    /// otherwise be replaced by an older copy or a new one. Throws `unavailable` when the disk can't say.
     private func isFileThere() throws -> Bool {
-        if fileSystem.fileExists(at: file) {
-            return true
-        }
         do {
-            return try lists(file, in: metadataFolder)
+            return try fileSystem.isThere(file, inside: owner)
         } catch {
-            // The usual reason is that the folder isn't there either.
-            if let hasFolder = try? lists(metadataFolder, in: owner), !hasFolder {
-                return false
-            }
             log.error("Can't tell whether the file is there; leaving it alone", private: String(describing: error))
             throw DocumentStoreError.unavailable("its folder could not be listed: \(error.localizedDescription)")
-        }
-    }
-
-    /// Whether listing `folder` names `item`, compared as the file system compares names.
-    private func lists(_ item: URL, in folder: URL) throws -> Bool {
-        let key = NameSanitizer.key(item.lastPathComponent)
-        return try fileSystem.contentsOfDirectory(at: folder).contains {
-            NameSanitizer.key($0.lastPathComponent) == key
         }
     }
 

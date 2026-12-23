@@ -44,6 +44,29 @@ extension FileSystem {
     public func readData(at url: URL, upTo maximumByteCount: Int) throws -> Data {
         try readData(at: url).prefix(maximumByteCount)
     }
+
+    /// Whether anything is at `url`, a path inside `root`. It only counts as missing when that is certain: the folder
+    /// it would be in was listed without it or, when that folder can't be listed, is certainly missing itself. When
+    /// the disk can't say, this throws the listing's error: what merely can't be looked at isn't missing.
+    func isThere(_ url: URL, inside root: URL) throws -> Bool {
+        if fileExists(at: url) {
+            return true
+        }
+        let folder = url.deletingLastPathComponent()
+        do {
+            // Names are compared as the file system compares them.
+            let key = NameSanitizer.key(url.lastPathComponent)
+            return try contentsOfDirectory(at: folder).contains { NameSanitizer.key($0.lastPathComponent) == key }
+        } catch {
+            // The usual reason is that the folder isn't there either.
+            if folder.pathComponents.count > root.pathComponents.count,
+                let hasFolder = try? isThere(folder, inside: root), !hasFolder
+            {
+                return false
+            }
+            throw error
+        }
+    }
 }
 
 /// What identifies a file on its volume. It survives a rename or a move within the volume, so Elenath can

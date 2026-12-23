@@ -202,7 +202,7 @@ Elenath does everything Ithil 1.0.0 does. Ithil's CLAUDE.md (Features, Quality b
 - **Before every release,** repeat the review of phase 3 (docs/RELEASE_CHECKLIST.md).
 - **My reports come first:** when my diagnostics report or bug reports arrive, they come before the phase in progress.
 - **Working mode.** Carry each phase through to merged and green yourself, and push after each one. Wait for me only at the stop points, and when a product decision is unclear. In that case ask me instead of guessing.
-- **Small batches (2026-12-20).** Finish two or three small tasks, push, and stop until I say continue.
+- **Small chunks (2026-12-23; replaces the batches of 2026-12-20).** Work goes down PLAN.md, one chunk at a time, each as small as it can be: built, checked, tested, committed and pushed before the next one starts, so nothing is lost when a session ends. One helper builds a chunk in a worktree of its own and another one checks it; no wide swarm. Stop at PLAN.md's stops, for a decision that is mine, and when the usage limit runs out.
 - **Test on your end too (2026-12-20).** Before going on to the next phase, test everything you can yourself, not only on CI: the core's tests on Linux with the Swift in CI's Xcode, lint, the rules and their self-tests, and the scripts. CI on macOS 27 judges the rest.
 - Don't start a phase while the one before it has known bugs.
 
@@ -213,6 +213,14 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **The plan for 0.3.1 (user, 2026-12-23): 85 small chunks, in PLAN.md.** Fourteen helpers read the whole repo first,
+  and changed nothing. The user approved the plan and its choices (listed at its end), and then:
+  - Work goes straight down the list instead of stopping after every two or three tasks. The stops are the user's: an
+    early release after part 1 or not, the model, trying iCloud with a test library, and the release.
+  - It starts with faults that can lose text or open a sealed space, all in 0.3.0 today. Most need something to go
+    wrong first, such as a file that can't be read for a moment.
+  - The numbers replace 6.5 to 6.10: search is parts 3, 4 and 6, links are part 5, iCloud is part 7, diagnostics are
+    part 8, the review and the release are part 9.
 - **Phase 6, eighth batch (2026-12-23): a text's role, `SentenceModel` and `SentenceBatches` (6.5).**
   - **`Embedder.vectors(for:as:with:)`** takes a `TextRole`. The indexer's chunks, the background sentences and
     the benchmark's timed passages are passages; `searchByMeaning` and `rankByMeaning` ask with a query. The
@@ -715,12 +723,14 @@ Keep this section current. Newest first.
 
 ### Open items
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
-- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and their word to continue after each batch.
+- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and whether their Documents folder is kept in iCloud Drive (part 7 of PLAN.md starts from the answer).
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
 - In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); search by meaning beyond Apple's models (on the new benchmark, 34% shown in the first five, with 4.0 strays per unrelated question). Related shows nothing for Lecture 7 in the demo on the runner, in every crash check of this phase: tuned with the settings in 6.6.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this
+  log keeps what was decided on the way. Chunks 31, 38 and 39 were already done in the eighth batch. Next: chunk 2.
 - 2026-12-23: **Phase 6, eighth batch, then stopped** for the user's word to continue. Done, with tests on Linux:
   - a text's role on `Embedder`, passed by every caller;
   - `SentenceModel`, the four candidates;

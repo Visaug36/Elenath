@@ -1,10 +1,11 @@
 # Handoff
 
 Written on 2026-12-22 for a new session that knows nothing of the one before it, and brought up to date on
-2026-12-23 (twice: after the exports, and after the first Swift of 6.5). Every statement here was checked against
-the code, git or GitHub's API on the day it was written; what couldn't be checked says **UNVERIFIED**. CLAUDE.md
-(the user's brief and the decisions log, loaded into every session) stays the authority. This file says where the
-work stopped and how to pick it up.
+2026-12-23 (after the exports, after the first Swift of 6.5, and when PLAN.md was approved). Every statement here was
+checked against the code, git or GitHub's API on the day it was written; what couldn't be checked says **UNVERIFIED**.
+CLAUDE.md
+(the user's brief and the decisions log, loaded into every session) stays the authority. **PLAN.md is what to do next:**
+its first open box. This file has the background: what is built, the experiments, and how to run things.
 
 ## In short
 
@@ -17,12 +18,13 @@ candidates were exported to Core AI and checked on Linux (2026-12-23), and the C
 docs/ARCHITECTURE.md ("The bundled model"). In Swift so far: a text's role on `Embedder`, `SentenceModel` and
 `SentenceBatches`, tested on Linux. `CoreAIEmbedder` and the candidates' benchmark are next.
 
-The user works in small batches: two or three small tasks, then push, stop and wait for their "continue".
+The user approved PLAN.md on 2026-12-23: work goes down it one small chunk at a time, each checked, tested and pushed
+before the next, stopping only at its stops, for the user's decisions, or when the usage limit runs out.
 
 ## The repository (checked 2026-12-23)
 
-- **Branch:** `claude/new-session-fplgmb`. Before this update's commit, its head was `b0a00b8` (the first
-  handoff) locally and on GitHub, 19 commits ahead of `main`.
+- **Branch:** `claude/new-session-fplgmb`. Two sessions worked on it on 2026-12-23, one after the other. If a push is
+  refused, fetch and merge; never force.
 - **`main`:** `491c119`, the merge of https://github.com/Visaug36/Elenath/pull/5 (0.3.0). No pull request is
   open; #1 to #5 are merged, one per phase.
 - **Releases:** v0.0.1, v0.1.0, v0.1.1, v0.2.0 and v0.3.0, each a prerelease with `Elenath-x.y.z.zip` and its
@@ -239,7 +241,7 @@ Full revisions, and the SHA-256 of each `model.safetensors` (each file downloade
    - a script for a model file's digest (the rule is in the contract);
    - the `candidates.yml` workflow, its pinned `requirements.txt` and `CandidateBenchmarkTests`;
    - the table and the pick, for the user.
-3. **6.6 to 6.10 aren't started** (see the next steps).
+3. **6.6 to 6.10 aren't started** (PLAN.md, parts 4 to 9).
 4. **Known weak spots**, from the crash check at `cee349e` and CLAUDE.md's open items:
    - With the default settings, search by meaning lets 4.0 results through per unrelated question. They get
      tuned again with the chosen model (6.6).
@@ -304,7 +306,7 @@ CLAUDE.md's decisions log has all of them, newest first. The ones that shape the
   - An `.aimodel` in an Xcode target needs the Metal Toolchain, which the runner image lacks. Its download is to
     be cached in CI.
 - **The process:**
-  - Work in batches of two or three small tasks, then push and stop.
+  - Work down PLAN.md in small chunks, each pushed before the next.
   - Test everything locally before the next phase.
   - Merge only when every required job passed on the exact commit.
   - No empty commits just to restart CI; the user taps "Re-run failed jobs" when one is needed.
@@ -319,6 +321,7 @@ CLAUDE.md's decisions log has all of them, newest first. The ones that shape the
 ## Important files
 
 - `CLAUDE.md`: the brief, the decisions log and the status log. Keep it current.
+- `PLAN.md`: the chunks for 0.3.1, with a box for each. Tick a box in the commit that finishes it.
 - `docs/ARCHITECTURE.md`: every module's contract. Write a contract here before its code. For phase 6, read
   "Meaning", "Measuring search by meaning (phase 6)", "The score to beat", "The candidates' tokenizer
   (phase 6)" and "The bundled model (phase 6: the contract, not built yet)".
@@ -402,42 +405,12 @@ GitHub from this environment (observed this session):
 
 ## Next steps, in order
 
-1. Read CLAUDE.md's newest decisions and status, and this file. If the user's diagnostics report or a bug report
-   has arrived, that comes first.
+1. If the user's diagnostics report or a bug report has arrived, that comes first.
 2. Check CI on the branch's head. "Build and test" and "Crash check" must pass; the crash check hasn't run since
-   `cee349e`. If a job gets no runner, the next real commit restarts it, or ask the user to tap "Re-run failed
-   jobs".
-3. Go on with 6.5 in batches (two or three tasks, push, stop for "continue"), following the contract in
-   docs/ARCHITECTURE.md, "The bundled model":
-   1. Done: a text's role (`TextRole`), `SentenceModel` and `SentenceBatches`, with tests on Linux.
-   2. **`CoreAIEmbedder`**, behind `#if canImport(CoreAI)`, compiled only on the runner: loading (`.default`,
-      then `.cpuOnly`), the descriptor check, running `SentenceBatches`' batches, unloading after a minute, and
-      its load state for the diagnostics. Apple's Core AI pages are JSON at
-      `https://developer.apple.com/tutorials/data/documentation/coreai/<page>.json`; read them before coding. Also
-      a script for a model file's digest (`scripts/embedding/`), with the rule in the contract.
-   3. **Measure the candidates on the runner:** `candidates.yml` with a pinned `scripts/embedding/requirements.txt`
-      (with hashes), exporting each candidate in float32 and float16 from the revisions and SHA-256s above, and
-      `CandidateBenchmarkTests` running the benchmark (`sweep`, `best(of:)`) on each, with Apple's contextual
-      embedder as the control:
-      - recall@1 and recall@5, MRR and strays;
-      - the size it adds;
-      - the time for 1,000 passages;
-      - memory while indexing and while searching.
-   4. **Show the user the table and the pick** under the rule in the contract, and switch nothing before their
-      OK.
-4. The rest of phase 6, per CLAUDE.md:
-   - **6.6:** bundle the picked model:
-     - commit only it, with its license beside it, and check its SHA-256 at build time;
-     - cache the Metal Toolchain in CI;
-     - rebuild the index once, from the stamp;
-     - tune the settings and Related again;
-     - load the model only while indexing or searching, and unload it after a minute idle;
-     - keep the vectors in one block of memory;
-     - stay under 400 MB.
-   - **6.7:** diagnostics for what only the user's Mac can answer, among them which Vision level read a page, and
-     its time and memory.
-   - **6.8:** iCloud Drive as a supported, tested place for the library.
-   - **6.9:** the calendar's toolbar arrows, and `[[Space/Title]]` links after a rename in Finder.
-   - **6.10:** the release review (independent reviewers, docs/RELEASE_CHECKLIST.md section R), the docs,
-     CHANGELOG 0.3.1, a PR, merging only with every job green on that exact commit, and the release.
-5. Then phase 7, Nano bot (0.4.0). It ends at a stop point: the user runs its self-test and sends the report.
+   `cee349e`. A new push starts a new run and cancels the one before it, so a finished series of chunks needs one run
+   left alone to the end. Counted on 2026-12-23: 15 jobs never got a macOS runner, all of them on weekdays between
+   11:35 and 19:30 UTC. No job was lost that way on a weekend, or on a weekday evening or morning.
+3. Go on with PLAN.md at its first open box. Its parts 3 and 4 are what this file calls 6.5 and 6.6, and the contract
+   for them is in docs/ARCHITECTURE.md, "The bundled model". Apple's Core AI pages are JSON at
+   `https://developer.apple.com/tutorials/data/documentation/coreai/<page>.json`; read them before coding.
+4. Then phase 7, Nano bot (0.4.0). It ends at a stop point: the user runs its self-test and sends the report.

@@ -90,6 +90,10 @@ Phase 6 so far. All of it is on the branch and green on CI, except the crash che
     licenses, prefixes from their model cards, lengths and the stamp rule.
   - `SentenceBatches` (`ElenathCore/Meaning/SentenceBatches.swift`): a call's texts as padded, length-sorted
     batches of at most 16, and the model's output back in the call's order, each row checked.
+  - At `6ca0942` all of it compiled on the runner. One test, `AlertSynchronizerTests`'
+    `overlappingSyncsEndWithTheLatestLibrary`, hit its time limit there: it yielded 100 times and each yield waited
+    behind the heavy suites. The commit after it waits for the second sync's turn instead (CLAUDE.md, eighth
+    batch).
 
 ## The candidates' exports (experiments, 2026-12-22 and 23)
 

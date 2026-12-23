@@ -229,6 +229,13 @@ Keep this section current. Newest first.
     fit the batches throws, and the indexer tries those passages again later, instead of marking them as
     unreadable for good.
   - The digest script goes with `candidates.yml` in the next batch.
+  - **A starved test, fixed:** at `6ca0942` everything compiled, and one test hit its time limit of a minute:
+    `AlertSynchronizerTests.overlappingSyncsEndWithTheLatestLibrary`, ported from Ithil, whose own work takes
+    milliseconds. It took 48 s and 57 s in the two runs before, rising with the heavy suites beside it (the
+    benchmark: 43, 61, then 73 s). It yielded 100 times to let a second sync run ahead, and each yield waited
+    behind the other tests' work. It now waits until the second sync waits its turn, or reaches the notification
+    center (the bug it looks for), read from the synchronizer's new `waitingTurnCount`. With the thread pool kept
+    busy on Linux, it took 8.0 s before and 0.6 s after; with the turns broken on purpose it fails in 0.01 s.
 - **Phase 6, seventh batch (2026-12-23): the four candidates exported, and the bundled model's contract (6.5).**
   - **Exported and checked on Linux:** all four in float32, and bge in float16. With coreai-core's runtime, each
     float32 export gives sentence-transformers' vectors (cosine 1.000000 to six places) for 40 short texts and 4 at
@@ -719,7 +726,8 @@ Keep this section current. Newest first.
   - `SentenceModel`, the four candidates;
   - `SentenceBatches`, the Core AI embedder's batches and checks.
   - CI got no runner at `d2714d6` either (the third commit in a row for the crash check). The `xcode-27` label is
-    unchanged; this batch's commit starts a new run.
+    unchanged. At `6ca0942` the build and every test compiled on the runner, and one starved test hit its time
+    limit (see the decision); the commit after it fixes the test.
   - Next: `CoreAIEmbedder` and the digest script, then `candidates.yml` and the candidates' benchmark on the
     runner, then the table and the pick for the user.
 - 2026-12-23: **6.5 resumed at the user's word ("pick the research run back up where it stopped"), one batch, then

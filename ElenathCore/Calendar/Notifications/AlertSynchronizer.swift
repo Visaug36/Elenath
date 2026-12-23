@@ -38,6 +38,9 @@ public actor AlertSynchronizer {
     /// Calls waiting for their turn, oldest first.
     private var waitingTurns: [CheckedContinuation<Void, Never>] = []
 
+    /// How many calls are waiting for their turn now; for the tests.
+    var waitingTurnCount: Int { waitingTurns.count }
+
     public init(scheduler: any NotificationScheduling, planner: AlertPlanner) {
         self.scheduler = scheduler
         self.planner = planner

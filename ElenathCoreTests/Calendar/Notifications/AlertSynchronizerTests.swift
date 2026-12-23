@@ -1,6 +1,7 @@
-import ElenathCore
 import Foundation
 import Testing
+
+@testable import ElenathCore
 
 struct AlertSynchronizerTests {
     private typealias Fixture = AlertsFixture
@@ -167,13 +168,16 @@ struct AlertSynchronizerTests {
         await fake.holdNextSchedule()
         let first = Task { try await synchronizer.sync(library: older, now: now) }
         await fake.waitUntilScheduleIsHeld()
-        // The first sync is waiting on the notification center. Give the second every chance to run
-        // ahead of it; it must wait its turn instead.
+        // The first sync is waiting on the notification center. The second may run as far as it can; it must
+        // stop to wait its turn. It is let go once it waits, or once it reaches the notification center, which
+        // would be the bug: the calls checked below would show it. Waiting for one of the two, not yielding a
+        // fixed number of times, keeps the test quick on a busy runner, where every yield waits behind the other
+        // tests' work (100 yields took 48 to 60 s there).
         let second = Task { try await synchronizer.sync(library: newer, now: now) }
-        for _ in 0..<100 {
-            await Task.yield()
+        while await synchronizer.waitingTurnCount == 0, await fake.calls.count == 2 {
+            try await Task.sleep(for: .milliseconds(5))
         }
-        try await Task.sleep(for: .milliseconds(20))
+        #expect(await synchronizer.waitingTurnCount == 1)
         await fake.releaseHeldSchedule()
         let firstResult = try await first.value
         let secondResult = try await second.value

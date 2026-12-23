@@ -1665,6 +1665,174 @@ from a `tokenizer.json`. The tests read the fixture through `#filePath` (the cor
 compare every text, whole and cut short. Once, while writing it, 20,000 random texts made of the characters that
 matter were compared too.
 
+### The bundled model (phase 6: the contract, not built yet)
+
+A small open-source sentence-embedding model, run with Core AI, takes over search by meaning for English if it
+clearly beats Apple's contextual embedder on the benchmark. 6.5 measures the four candidates; the user sees the
+table and the pick before anything is switched; 6.6 bundles the one picked. Until then none of this is in the app.
+
+**The candidates**, from Hugging Face, each at a pinned revision whose `model.safetensors` is checked by its
+SHA-256 before it is read (HANDOFF.md has the full hashes). All four are BERT encoders with 384-dimensional
+vectors and the same vocabulary ("The candidates' tokenizer").
+
+| Model | Revision | License | Layers | Tokens | Pooling | Query prefix | Passage prefix | float32 export |
+|---|---|---|---|---|---|---|---|---|
+| bge-small-en-v1.5 (BAAI) | `5c38ec7c` | MIT | 12 | 512 | first token | "Represent this sentence for searching relevant passages: " | none | 127 MB |
+| snowflake-arctic-embed-s (Snowflake) | `e596f507` | Apache-2.0 | 12 | 512 | first token | the same | none | 127 MB |
+| e5-small-v2 (intfloat) | `ffb93f3b` | MIT | 12 | 512 | mean | "query: " | "passage: " | 127 MB |
+| all-MiniLM-L6-v2 (sentence-transformers) | `1110a243` | Apache-2.0 | 6 | 256 | mean | none | none | 87 MB |
+
+Float16 weights take about half (bge's: 64 MB).
+
+**The export** (`scripts/embedding/export-candidate.py`; CI runs it, the app never does) wraps the encoder so that
+it pools (the first token, or the mean over the mask) and normalizes by itself, and exports it with `torch.export`
+and coreai-torch: Python 3.13, torch 2.13.0, transformers 4.57.3, coreai-torch 0.4.4 and coreai-core 1.0.0. It has
+one function, `main`:
+
+- inputs `input_ids` and `attention_mask`: int32, shape [batch, length], batch 1 to 64, length 2 to 512. Padding
+  is `[PAD]` (id 0) with a mask of 0;
+- output `embedding`: float32, shape [batch, 384], each row of length 1.
+
+Checked on Linux with coreai-core's runtime (`scripts/embedding/check-export.py`, 2026-12-23):
+
+- each candidate's float32 export gives sentence-transformers' vectors (cosine 1.000000, to six places) for 40
+  short texts and 4 of the model's full length, with its prefixes, one at a time and in a padded batch;
+- bge's float16 export, tried on the four shortest texts only, keeps a cosine of at least 0.99997 with them.
+  Float16 runs emulated on Linux (7 s for a text of 8 tokens), so it is measured on macOS only.
+
+**An export isn't the same bytes twice.** The weights are, but coreai-core gives functions random suffixes and
+names each block of weights with a hash seeded anew at every run (its own comment says so). So a model file is
+never rebuilt to be compared. The one picked is committed (6.6), with its license beside it, and the build checks
+its SHA-256.
+
+**A text's role.** Three of the four read a question differently from a passage, so the embedder is told which:
+
+```swift
+/// What a text is to the model: some read a question and the passages that answer it with different prefixes.
+public enum TextRole: Hashable, Sendable {
+    case query      // a question: what is searched for
+    case passage    // a chunk of a note or file; the background sentences
+}
+// Embedder: the one requirement that changes. Every caller says which role its texts have.
+func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?]
+```
+
+- The indexer embeds passages. `searchByMeaning` and `rankByMeaning` embed the question as a query. The
+  background sentences (for centering) and the benchmark's timed passages are passages.
+- Apple's embedders and `HashingEmbedder` read both roles alike.
+
+**What Elenath knows of a model** (`ElenathCore/Meaning`, pure, tested on Linux):
+
+```swift
+public struct SentenceModel: Hashable, Sendable {
+    public enum Weights: String, Hashable, Sendable { case float32, float16 }
+    public var name: String              // "bge-small-en-v1.5"
+    public var source: String            // "BAAI/bge-small-en-v1.5", on Hugging Face
+    public var revision: String          // the commit its files come from
+    public var license: String           // "MIT" or "Apache-2.0"
+    public var queryPrefix: String
+    public var passagePrefix: String
+    public var maximumTokens: Int        // 512; 256 for all-MiniLM-L6-v2
+    public var dimension: Int            // 384
+    public static let candidates: [SentenceModel]   // the four, as in the table
+    /// The text as the model reads it in `role`: its prefix, then the text.
+    public func text(_ text: String, as role: TextRole) -> String
+}
+```
+
+**The embedder** (`CoreAIEmbedder`, behind `#if canImport(CoreAI)`):
+
+```swift
+public actor CoreAIEmbedder: Embedder {
+    /// `file`: the exported .aimodel (in the app, what Xcode makes of it; 6.6). `digest`: its SHA-256, as below.
+    /// `vocabulary`: the candidates' vocab.txt.
+    public init(model: SentenceModel, weights: SentenceModel.Weights, file: URL, digest: String, vocabulary: URL)
+    /// One model, for Latin script; none once loading has failed.
+    public func models() async -> [EmbeddingModel]
+    public func vectors(for texts: [String], as role: TextRole, with model: EmbeddingModel) async throws -> [[Float]?]
+    public func rest() async
+    /// For the diagnostics: not loaded yet, loaded (with which options, in how long), or failed (type and code).
+    public func loadState() -> LoadState
+    public static let idleBeforeUnloading: Duration   // a minute
+}
+```
+
+- **The stamp** is `<name>-<weights>-<first 12 hex digits of the digest>`, at revision 1. The revision goes up
+  when the way Elenath reads the model changes (prefixes, the tokenizer). Either change makes the index rebuild
+  the vectors once, as a macOS update does for Apple's models, while keyword search keeps working.
+- **The digest** of an `.aimodel` (a folder: `main.hash`, `main.mlirb`, `metadata.json`) is the SHA-256 of what
+  `shasum -a 256` prints for its files, sorted by relative path: a build script works it out the same way.
+- **Loading** waits for the first texts:
+  - `AIModel(contentsOf:options: .default)` specializes the model for the Mac, with all its compute units, and
+    the system caches that for Elenath (`AIModelCache.default`, "scoped to your app bundle"; where it keeps it
+    on disk is the system's business and is **UNVERIFIED**);
+  - `loadFunction(named: "main")`, whose descriptor is checked against the export's (names, int32 in, float32
+    out, the dimension);
+  - if `.default` fails, `.cpuOnly` is tried once.
+  - If that fails too, the failure is kept until Elenath quits. `models()` is then empty, so passages wait
+    (counted as "for a model not on this Mac yet"), and search keeps to words and to what was already embedded.
+    The diagnostics report names the failure by type, case and code only.
+- **Reading:**
+  - each text gets its role's prefix and becomes ids (`WordPieceTokenizer`, cut to `maximumTokens`); an empty
+    text gives nil;
+  - texts run in batches of at most 16 (the indexer's batch), sorted by length within a call so that a batch
+    pads little, and the vectors come back in the caller's order;
+  - inputs are made with `NDArray(scalars:shape:)`, and the output is read with `view(as: Float.self)`;
+  - a vector with a value that isn't finite, or whose length is outside 0.99 to 1.01, is nil (its chunk is then
+    one the model can't read). The others are normalized again.
+- **Unloading:** the model and its function are let go after `idleBeforeUnloading` without use, whoever used it
+  last: every call starts the wait again, and so does `rest()`. The next call loads it from the cache, without
+  specializing it again.
+- **Off the main thread:** an actor, called by the indexer and `Retrieval` only. A batch in flight doesn't hold up
+  quitting, which waits for the disk only.
+- **No network:** the model is a file in the app, and Core AI needs nothing else.
+- **Other scripts:** the candidates read English. Whether Apple's contextual embedder keeps reading text in other
+  scripts beside the bundled model is decided with the pick (6.6), since the settings would then serve two models.
+
+**Measuring the candidates (6.5):**
+
+- **A workflow of its own,** `.github/workflows/candidates.yml`, on `xcode-27`. It is read-only (`contents:
+  read`), its actions are pinned, and it runs only when the export scripts (`scripts/embedding/**`), the
+  embedder's Swift files or the workflow itself change. It isn't a required check. It:
+  1. installs the export's packages at pinned versions, with their hashes (`scripts/embedding/requirements.txt`);
+  2. takes each candidate's files at its revision and checks `model.safetensors` by its SHA-256;
+  3. exports each in float32 and float16;
+  4. runs `CandidateBenchmarkTests` with `TEST_RUNNER_ELENATH_CANDIDATES` set to the folder of exports
+     (`xcodebuild` hands a `TEST_RUNNER_` variable to the tests without its prefix);
+  5. uploads the report as an artifact. Nothing is committed or pushed.
+- **`CandidateBenchmarkTests`** (in ElenathCoreTests, macOS only) does nothing unless `ELENATH_CANDIDATES` names a
+  folder, so the usual CI never runs it.
+  - For each export there, with its `SentenceModel`, it runs `RetrievalBenchmark.sweep` over `settingsGrid` with
+    a `CoreAIEmbedder`, and Apple's contextual embedder in the same run as the control.
+  - The cost comes with each: the time for 1,000 passages, and the test process's memory. That memory compares
+    the models with each other; Elenath's own is measured in 6.6.
+  - It prints every report and a table. It fails only when an export loads with neither option: a low score is
+    a result, not a failure.
+- **The table for the user:** each candidate in float32 and float16, beside Apple's two:
+  - recall@1, recall@5 and MRR by its own ranking (centered and plain);
+  - recall@5 as search shows it at its best settings, and its strays;
+  - the time for 1,000 passages, and memory while indexing and while searching;
+  - the app size it adds (the export, plus the vocabulary's 231 KB);
+  - which options it loaded with.
+
+  The runner is a virtual machine: its times compare the models with each other, not with the user's Mac, where
+  the diagnostics measure them (6.7).
+- **The pick** follows the rule in "The score to beat", fixed before any candidate is measured:
+  - a candidate needs at least 68% by its own ranking in the first five, an MRR above 0.42, and at least 25% as
+    search shows it at its best settings, with no more than 0.1 strays per unrelated question;
+  - of those that pass, the most recall@5 as search shows it wins, then the higher MRR, then the less memory;
+  - its float16 weights are picked over float32 when, by its own ranking, they miss at most one more question in
+    the first five and their MRR is within 0.01;
+  - if none passes, Apple's contextual embedder stays.
+
+  The table and the pick go to the user, and nothing is switched before they say yes. If the pick then keeps
+  Elenath over 400 MB in the crash check (6.6), the next one is taken, and the user is told.
+
+**Then 6.6, with the model picked:** the `.aimodel` and its license are committed; a build phase checks its
+SHA-256 before Xcode compiles it (the Metal Toolchain is downloaded once and cached in CI); the app uses
+`CoreAIEmbedder`, and the index rebuilds once by the stamp; the settings and Related are tuned again on the
+benchmark; vectors move into one block of memory; the README and the About window carry the model's license.
+
 ### PDFs, pictures and event files
 
 ```swift

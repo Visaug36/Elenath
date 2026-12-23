@@ -213,6 +213,34 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Phase 6, seventh batch (2026-12-23): the four candidates exported, and the bundled model's contract (6.5).**
+  - **Exported and checked on Linux:** all four in float32, and bge in float16. With coreai-core's runtime, each
+    float32 export gives sentence-transformers' vectors (cosine 1.000000 to six places) for 40 short texts and 4 at
+    the model's full length (512 tokens; 256 for all-MiniLM-L6-v2), with its prefixes, alone and in a padded
+    batch. bge's float16 keeps a cosine of at least 0.99997; it runs emulated on Linux (7 s for 8 tokens), so
+    float16 is measured on macOS only. The check reads each model's length and takes its prefix.
+  - **An export isn't the same bytes twice:** the weights are, but coreai-core names functions with random suffixes
+    and weights with a hash seeded per run, and stamps the time. So the model picked is committed and checked by
+    its SHA-256, never rebuilt to be compared (the user had already chosen to commit it).
+  - **The contract** is in docs/ARCHITECTURE.md, "The bundled model". Choices made in it, to be shown to the user
+    with the table:
+    - `Embedder` learns a text's role (`TextRole`: query or passage); questions are queries, everything else
+      passages. Apple's embedders ignore it.
+    - `SentenceModel` describes a model (prefixes, length, license, revision); `CoreAIEmbedder` runs it, behind
+      `#if canImport(CoreAI)`. Its stamp is the model's name, its weights and the first 12 hex digits of the
+      file's SHA-256, so a new file or a new way of reading it rebuilds the vectors once.
+    - Loading waits for the first texts, with `.default`, then `.cpuOnly`; a model that loads with neither leaves
+      search to words until Elenath quits, and the diagnostics say why by type and code. It is let go after a
+      minute without use, whoever used it last.
+    - The candidates are measured by a workflow of their own (`candidates.yml`, read-only, not a required check):
+      exports in float32 and float16, then `CandidateBenchmarkTests`, which runs only when an environment
+      variable names the exports, with Apple's contextual embedder in the same run as the control.
+    - The pick, fixed before any candidate is measured: of those that pass the rule in "The score to beat", the
+      most recall@5 as search shows it, then the higher MRR, then the less memory. float16 is taken when it misses
+      at most one more question in the first five and its MRR is within 0.01. A pick that keeps Elenath over
+      400 MB gives way to the next.
+    - Whether Apple's contextual embedder keeps reading other scripts beside the bundled model is decided with the
+      pick (6.6).
 - **Facts read on 2026-12-22 (not decisions), for 6.5:**
   - Apple's export tools are on PyPI: `coreai-torch` 0.4.4 (pure Python) and `coreai-core` 1.0.0, which has
     wheels for Linux x86_64 as well as macOS arm64. So candidates can be exported, and even run, on Linux.
@@ -670,6 +698,15 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-23: **6.5 resumed at the user's word ("pick the research run back up where it stopped"), one batch, then
+  stopped** for the user's word to continue. Done:
+  - the four candidates exported to Core AI and checked on Linux, float16 settled there as far as Linux can;
+  - the bundled model's contract in docs/ARCHITECTURE.md;
+  - HANDOFF.md brought up to date.
+  - CI got no runner at `b0a00b8` either: the crash check hasn't run since `cee349e`. This batch's commit starts a
+    new run.
+  - Next: a text's role on `Embedder`, then `SentenceModel` and `CoreAIEmbedder`, then the candidates measured on
+    the runner, then the table and the pick for the user.
 - 2026-12-22: **Stopped at the user's request, just after 6.5 began; HANDOFF.md written.** A new session reads
   HANDOFF.md first: what works, what is half done, the bge-small export and how to rerun it, and the next steps
   in order.

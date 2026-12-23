@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """An experiment for phase 6.5, not used by CI or the app yet: exports one candidate sentence-embedding model to a
 Core AI model (.aimodel) with Apple's coreai-torch. The model is wrapped so that it pools and normalizes by itself:
-token ids and their mask in, one unit vector per text out. See HANDOFF.md, "The bge-small export".
+token ids and their mask in, one unit vector per text out. See HANDOFF.md, "The candidates' exports".
 
     python3 -I scripts/embedding/export-candidate.py <model folder> <new path>.aimodel --pooling cls|mean \
         [--dtype float32|float16]
@@ -9,8 +9,9 @@ token ids and their mask in, one unit vector per text out. See HANDOFF.md, "The 
 <model folder> holds the candidate's Hugging Face files at a pinned revision (config.json, model.safetensors and
 the rest; HANDOFF.md lists them). The export has one function, `main`: inputs `input_ids` and `attention_mask`
 (int32, batch 1 to 64, length 2 to 512), output `embedding` (float32, L2-normalized). Run on Linux with Python
-3.13, torch 2.13.0 (CPU), coreai-torch 0.4.4, coreai-core 1.0.0 and transformers 4.57.3. Give a path that doesn't
-exist yet: what happens to an existing one wasn't tried. Never run by the app.
+3.13, torch 2.13.0 (CPU), coreai-torch 0.4.4, coreai-core 1.0.0 and transformers 4.57.3. coreai-core deletes
+whatever is at the output path first (it must end in .aimodel). Two exports of one model have the same weights but
+not the same bytes (HANDOFF.md). Never run by the app.
 """
 
 import argparse, asyncio, time, json, sys

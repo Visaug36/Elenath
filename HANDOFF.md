@@ -1,9 +1,9 @@
 # Handoff
 
-Written on 2026-12-22 for a new session that knows nothing of the one before it. Every statement here was checked
-that day against the code, git or GitHub's API; what couldn't be checked says **UNVERIFIED**. CLAUDE.md (the user's
-brief and the decisions log, loaded into every session) stays the authority. This file says where the work stopped
-and how to pick it up.
+Written on 2026-12-22 for a new session that knows nothing of the one before it, and brought up to date on
+2026-12-23. Every statement here was checked against the code, git or GitHub's API on the day it was written; what
+couldn't be checked says **UNVERIFIED**. CLAUDE.md (the user's brief and the decisions log, loaded into every
+session) stays the authority. This file says where the work stopped and how to pick it up.
 
 ## In short
 
@@ -11,23 +11,23 @@ Elenath is a native macOS 27 app for one person: notes and a calendar kept as pl
 spaces that can be sealed, search by words and by meaning, and later a small on-device assistant (Nano bot).
 Versions up to 0.3.0 are released. Phase 6 (to be released as 0.3.1) is in progress on the branch
 `claude/new-session-fplgmb`. It covers macOS 27 only, a bundled sentence-embedding model for search by meaning,
-diagnostics, iCloud Drive and small fixes. The user stopped the session just after step 6.5 began ("the candidate
-models with Core AI"). The first candidate was exported and checked in a scratch folder. None of that step is in
-Swift yet.
+diagnostics, iCloud Drive and small fixes. Step 6.5 ("the candidate models with Core AI") is under way: all four
+candidates were exported to Core AI and checked on Linux (2026-12-23), and the Core AI embedder's contract is in
+docs/ARCHITECTURE.md ("The bundled model"). None of 6.5 is in Swift yet.
 
 The user works in small batches: two or three small tasks, then push, stop and wait for their "continue".
 
-## The repository (checked 2026-12-22)
+## The repository (checked 2026-12-23)
 
-- **Branch:** `claude/new-session-fplgmb`. Before this handoff's commit, its head was `5afb92e` locally and on
-  GitHub, 18 commits ahead of `main`.
+- **Branch:** `claude/new-session-fplgmb`. Before this update's commit, its head was `b0a00b8` (the first
+  handoff) locally and on GitHub, 19 commits ahead of `main`.
 - **`main`:** `491c119`, the merge of https://github.com/Visaug36/Elenath/pull/5 (0.3.0). No pull request is
   open; #1 to #5 are merged, one per phase.
 - **Releases:** v0.0.1, v0.1.0, v0.1.1, v0.2.0 and v0.3.0, each a prerelease with `Elenath-x.y.z.zip` and its
   `.sha256`. The latest is v0.3.0 (2026-12-01).
 - **Version:** `MARKETING_VERSION` is still 0.3.0. CHANGELOG's `[Unreleased]` section holds phase 6 so far.
-- **This handoff's commit** adds HANDOFF.md, two experiment scripts in `scripts/embedding/` and a status entry in
-  CLAUDE.md. It changes no Swift.
+- **The handoff's commits** add HANDOFF.md, the export scripts in `scripts/embedding/`, the contract in
+  docs/ARCHITECTURE.md and entries in CLAUDE.md. They change no Swift: the Swift is as it was at `5afb92e`.
 
 ## What works
 
@@ -79,40 +79,48 @@ Phase 6 so far. All of it is on the branch and green on CI, except the crash che
 - **6.5, first part:** `WordPieceTokenizer`, in Swift, is the tokenizer the four candidates share. It gives the
   same ids as Hugging Face's `tokenizers` 0.23.3 on the 53 texts of its fixture.
 
-## The bge-small export (an experiment, 2026-12-22)
+## The candidates' exports (experiments, 2026-12-22 and 23)
 
-This was the first try at turning a candidate into a Core AI model. It ran in a scratch folder that won't
-survive the session.
+Turning each candidate into a Core AI model, and checking it, in a scratch folder that won't survive the session.
 
-- Its two scripts are now in the repo, with their code unchanged: `scripts/embedding/export-candidate.py` and
-  `scripts/embedding/check-export.py`.
+- The scripts are in the repo: `scripts/embedding/export-candidate.py` and `scripts/embedding/check-export.py`.
 - The exported files are not in git, and are lost with the container. The user's rule is that only the model
   that is picked is ever committed, never the candidates.
 
 ### Status
 
-- **float32: finished and checked.**
-  - Model: bge-small-en-v1.5 at revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`.
-  - It is wrapped so that the model pools (CLS) and normalizes by itself. It is exported with a dynamic batch
-    (1 to 64) and a dynamic length (2 to 512).
-  - Export 5.7 s, conversion 0.4 s, a 127 MB `.aimodel`.
-  - It was run on Linux with coreai-core's Python runtime, on 40 texts of the tokenizer's fixture. Its vectors
-    matched sentence-transformers' (cosine at least 0.999999, printed as 1.000000).
-  - A padded batch of 8 matched the same texts read one at a time (cosine at least 0.999999).
-- **float16: the export finished, the check did not.**
-  - The export took 6.3 s and gave a 64 MB `.aimodel`.
-  - Its check ran for more than 10 minutes on the Linux CPU without printing a result. It was stopped when the
-    user said to stop building.
-  - Whether float16 keeps the vectors close enough is **UNVERIFIED**.
-- **Not tried on macOS or in Swift:** loading the `.aimodel` with Core AI, on the runner or on the user's Mac, is
+- **All four exported in float32 and checked** (2026-12-23), each wrapped so that the model pools and normalizes
+  by itself, with a dynamic batch (1 to 64) and length (2 to 512):
+
+  | Candidate | Pooling | Export | `.aimodel` | 40 short texts | 4 long texts | padded batch |
+  |---|---|---|---|---|---|---|
+  | bge-small-en-v1.5 | CLS | 5.7 s | 127 MB | 1.000000 | 512 tokens: 1.000000 | 0.999999 |
+  | snowflake-arctic-embed-s | CLS | 7.2 s | 127 MB | 1.000000 | 512 tokens: 1.000000 | 0.999999 |
+  | e5-small-v2 | mean | 5.5 s | 127 MB | 1.000000 | 512 tokens: 1.000000 | 1.000000 |
+  | all-MiniLM-L6-v2 | mean | 3.7 s | 87 MB | 1.000000 | 256 tokens: 1.000000 | 1.000000 |
+
+  The numbers are the least cosine between coreai-core's vectors (its Python runtime, on Linux) and
+  sentence-transformers'. Long texts are the reference's texts joined and cut at the model's length, checked with
+  each model's query prefix; the padded batch mixes six short texts and two long ones.
+- **float16** (bge only): exported in 6.3 s, 64 MB. On Linux it runs emulated: it loads in 1 s, then takes 7 s
+  for a text of 8 tokens and 61 s for one of 64 (float32: 0.16 s and 0.46 s). On its four shortest texts its
+  vectors keep a cosine of at least 0.99997 with sentence-transformers' float32 ones. That is why the check has
+  `--shortest`, `--long 0` and `--no-batch`.
+  - The first try at the check (2026-12-22) seemed to hang: the output went through `grep` under `timeout`, which
+    killed `grep` before it printed. Write such output to a file.
+- **Not byte for byte the same twice:** two exports of one model have the same weights (the first 132.9 MB of
+  `main.mlirb`), but coreai-core names functions with random suffixes and names weights with a hash seeded per
+  run (its own comment, in `coreai_torch/debugging/graph_match.py`), and stamps the time in `metadata.json`. A
+  fixed `PYTHONHASHSEED` doesn't help. So the model picked is committed, never rebuilt to be compared.
+- **Not tried on macOS or in Swift:** loading an `.aimodel` with Core AI, on the runner or on the user's Mac, is
   **UNVERIFIED**.
 
 What the export gives the app:
 
 - One function, `main`, with int32 inputs `input_ids` and `attention_mask` of shape [batch, length] and a float32
-  output `embedding` of shape [batch, 384], already unit length.
+  output `embedding` of shape [batch, 384], already unit length. Padding is id 0 with a mask of 0.
 - Token ids come from `WordPieceTokenizer.ids(for:maximumLength:)`.
-- Questions to bge get the query prefix (below); passages get none.
+- Questions get the model's query prefix and passages its passage prefix (the table below).
 
 ### How to rerun it
 
@@ -127,44 +135,52 @@ python3 -m venv "$SCRATCH/venv-coreai"
     "transformers==4.57.3" "sentence-transformers==5.7.0"
 ```
 
+Take each candidate's files at its revision, and check its weights (the hashes are in the next section):
+
 ```bash
-m=BAAI/bge-small-en-v1.5; rev=5c38ec7c405ec4b44b94cc5a9bb96e735b38267a; d="$SCRATCH/weights/bge-small-en-v1.5"
-mkdir -p "$d/1_Pooling"
-for f in config.json model.safetensors tokenizer.json tokenizer_config.json special_tokens_map.json vocab.txt \
-    modules.json sentence_bert_config.json config_sentence_transformers.json 1_Pooling/config.json; do
-  curl -sSL --fail -o "$d/$f" "https://huggingface.co/$m/resolve/$rev/$f"
-done
-echo "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad  $d/model.safetensors" | sha256sum -c
+fetch() {  # fetch <Hugging Face repo> <revision> <SHA-256 of model.safetensors>
+  d="$SCRATCH/weights/${1#*/}"; mkdir -p "$d/1_Pooling"
+  for f in config.json model.safetensors tokenizer.json tokenizer_config.json special_tokens_map.json vocab.txt \
+      modules.json sentence_bert_config.json config_sentence_transformers.json 1_Pooling/config.json; do
+    curl -sSL --fail -o "$d/$f" "https://huggingface.co/$1/resolve/$2/$f" || rm -f "$d/$f"
+  done
+  echo "$3  $d/model.safetensors" | sha256sum -c
+}
+fetch BAAI/bge-small-en-v1.5 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a \
+    3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad
 ```
+
+(e5-small-v2 has no `config_sentence_transformers.json`; the `rm` leaves it out.) Then export and check:
 
 ```bash
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-"$SCRATCH/venv-coreai/bin/python" -I scripts/embedding/export-candidate.py "$d" \
-    "$SCRATCH/exports/bge-small_float32.aimodel" --pooling cls
-"$SCRATCH/venv-coreai/bin/python" -I scripts/embedding/check-export.py "$d" \
-    "$SCRATCH/exports/bge-small_float32.aimodel" ElenathCoreTests/Fixtures/Tokenizer/reference.json
+d="$SCRATCH/weights/bge-small-en-v1.5"; out="$SCRATCH/exports/bge-small_float32.aimodel"
+"$SCRATCH/venv-coreai/bin/python" -I scripts/embedding/export-candidate.py "$d" "$out" --pooling cls
+"$SCRATCH/venv-coreai/bin/python" -I scripts/embedding/check-export.py "$d" "$out" \
+    ElenathCoreTests/Fixtures/Tokenizer/reference.json
 ```
 
-What to expect:
+- `--pooling` is `cls` for bge and arctic, `mean` for e5 and MiniLM.
+- The check takes `--prefix` (e5 needs `"query: "` or `"passage: "`); it reads the length from the model's
+  `sentence_bert_config.json`.
+- The export prints "exported in … s", "converted in … s" and "saved …". The check prints the inputs, outputs and
+  length, then the cosines: about 20 s for float32.
+- For float16, add `--dtype float16` to the export and check with `--count 4 --long 0 --shortest --no-batch`
+  (about 30 s).
+- An output path that already exists is replaced (coreai-core removes it first).
 
-- The export prints "exported in … s", "converted in … s" and "saved …".
-- The check prints the inputs and outputs, then "40 texts one at a time in … s; cosine with the reference: min
-  1.000000 …" and "padded batch of 8 against one at a time: min cosine 0.999999".
-
-For float16, add `--dtype float16` and give an output path that doesn't exist yet. Run its check in the
-background: on Linux it didn't finish in 10 minutes.
-
-Notes from the run:
+Notes from the runs:
 
 - The warnings that `pooler.dense.*` weights are unused are expected (`add_pooling_layer=False`).
 - coreai-torch warns that it was validated only up to torch 2.13.0; it worked.
-- PyPI (read 2026-12-22): coreai-core 1.0.0 has wheels for Linux x86_64 as well as macOS arm64, so CI can export
-  on `ubuntu-latest`. Running a CI export is **UNVERIFIED**.
+- PyPI: coreai-core 1.0.0 has wheels for Python 3.11 to 3.15, for Linux x86_64 and macOS arm64
+  (`macosx_26_0_arm64`), so CI can export on the macOS runner itself. Running a CI export is **UNVERIFIED**.
 - Apple's own encoder recipe is `models/roberta/export.py` in https://github.com/apple/coreai-models. It pins
   coreai-core 1.0.0b3 and coreai-torch 0.4.3, takes `input_ids` only, and leaves pooling to the caller.
-- This export adds `attention_mask` (needed for padded batches and for mean pooling) and pools inside the model.
+- These exports add `attention_mask` (needed for padded batches and for mean pooling) and pool inside the model.
+- `/usr/bin/time` isn't in the container: a loop that called it failed quietly.
 
-### The four candidates (read 2026-12-22)
+### The four candidates (read 2026-12-22; all four downloaded and checked 2026-12-23)
 
 | Candidate | Revision | License | Layers | Length | Pooling | Query prefix | Passage prefix |
 |---|---|---|---|---|---|---|---|
@@ -176,8 +192,7 @@ Notes from the run:
 R is "Represent this sentence for searching relevant passages: ". bge's model card says v1.5 also works without
 it. All four have 384 dimensions and BERT's uncased vocabulary (SHA-256 `07eced37…`).
 
-Full revisions, and the SHA-256 of each `model.safetensors` (bge downloaded and checked; the others from the
-Hub's file list):
+Full revisions, and the SHA-256 of each `model.safetensors` (each file downloaded and checked against it):
 
 - bge: `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`, 133,466,304 bytes,
   `3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad`
@@ -190,21 +205,22 @@ Hub's file list):
 
 ## Half done, broken or waiting
 
-1. **The crash check hasn't run on the head.**
+1. **The crash check hasn't run since `cee349e`.**
    - At `5afb92e`, "Crash check" and "Take screenshots" were cancelled: "The job was not acquired by Runner of type
-     hosted even after multiple attempts".
+     hosted even after multiple attempts". At `b0a00b8` (the first handoff), "Build and test" and "Crash check"
+     were cancelled the same way.
    - That commit changed the self-check. The diagnostics now run without their benchmark
      (`Diagnostics.run(model:includingBenchmark: false)`), and the limit in `scripts/selfcheck/run.sh` went from
      600 to 900 s.
    - Whether the self-check now fits its limit is **UNVERIFIED**.
-   - This handoff's commit starts a new CI run (ci.yml runs on every push), so read its result first.
+   - Each new commit starts a new CI run (ci.yml runs on every push), so read its result first.
    - This environment can't re-run a job: the API answered 403 when one was tried on 2026-12-22.
-2. **6.5 has only begun.** None of these are in the repo yet:
-   - the Core AI embedder's contract in docs/ARCHITECTURE.md;
+2. **6.5 is under way.** Done: the four exports, checked on Linux, and the contract (docs/ARCHITECTURE.md, "The
+   bundled model (phase 6: the contract, not built yet)"). Not in the repo yet:
    - a text's role (query or passage) on `Embedder`. There is none: `vectors(for:with:)` takes only texts and a
      model;
-   - `CoreAIEmbedder`;
-   - each candidate exported in CI and measured on the macOS 27 runner;
+   - `SentenceModel` and `CoreAIEmbedder`;
+   - the `candidates.yml` workflow, its pinned `requirements.txt` and `CandidateBenchmarkTests`;
    - the table and the pick, for the user.
 3. **6.6 to 6.10 aren't started** (see the next steps).
 4. **Known weak spots**, from the crash check at `cee349e` and CLAUDE.md's open items:
@@ -287,8 +303,8 @@ CLAUDE.md's decisions log has all of them, newest first. The ones that shape the
 
 - `CLAUDE.md`: the brief, the decisions log and the status log. Keep it current.
 - `docs/ARCHITECTURE.md`: every module's contract. Write a contract here before its code. For phase 6, read
-  "Meaning", "Measuring search by meaning (phase 6)", "The score to beat" and "The candidates' tokenizer
-  (phase 6)".
+  "Meaning", "Measuring search by meaning (phase 6)", "The score to beat", "The candidates' tokenizer
+  (phase 6)" and "The bundled model (phase 6: the contract, not built yet)".
 - `docs/DESIGN.md` (screens and tokens), `docs/FORMAT.md` (the folder format), `docs/IMPORT.md`, and
   `docs/RELEASE_CHECKLIST.md` (section R is the review before every release).
 - `CHANGELOG.md`: Keep a Changelog. `[Unreleased]` holds phase 6.
@@ -318,7 +334,7 @@ CLAUDE.md's decisions log has all of them, newest first. The ones that shape the
   - `ci/select-xcode.sh` and its test;
   - `selfcheck/run.sh`;
   - `screenshots/`;
-  - `embedding/`: the tokenizer reference and the export experiment;
+  - `embedding/`: the tokenizer reference, the export and its check;
   - `check-strings.sh`, `check-warnings.sh` and `install.sh`.
 - `.github/workflows/`:
   - `ci.yml`: "Build and test" and "Crash check", on every push and pull request;
@@ -371,32 +387,30 @@ GitHub from this environment (observed this session):
 
 1. Read CLAUDE.md's newest decisions and status, and this file. If the user's diagnostics report or a bug report
    has arrived, that comes first.
-2. Check CI on the branch's head (this handoff's commit). "Build and test" and "Crash check" must pass; the crash
-   check hasn't run since `cee349e`. If a job gets no runner, the next real commit restarts it, or ask the user to
-   tap "Re-run failed jobs".
-3. Go on with 6.5 in batches (two or three tasks, push, stop for "continue"):
-   1. **Write the Core AI embedder's contract** in docs/ARCHITECTURE.md:
-      - the text's role (query or passage);
-      - `CoreAIEmbedder`, behind `#if canImport(CoreAI)`: load, tokenize, prefix, run in batches, and unload
-        after a minute idle;
-      - the stamp: the model's name plus its file's SHA-256;
-      - the function's inputs and outputs, as exported above;
-      - `cpuOnly` as a fallback;
-      - where candidates are exported and measured: a CI job, never committed.
-   2. **Teach `Embedder.vectors(for:with:)` a text's role**, with tests that run on Linux.
+2. Check CI on the branch's head. "Build and test" and "Crash check" must pass; the crash check hasn't run since
+   `cee349e`. If a job gets no runner, the next real commit restarts it, or ask the user to tap "Re-run failed
+   jobs".
+3. Go on with 6.5 in batches (two or three tasks, push, stop for "continue"), following the contract in
+   docs/ARCHITECTURE.md, "The bundled model":
+   1. **Teach `Embedder.vectors(for:with:)` a text's role** (`TextRole`), with tests that run on Linux.
       - The calls are in `Indexer.swift` (chunks: passage) and `Retrieval.swift`: `searchByMeaning` and
         `rankByMeaning` (queries), and the background sentences (passages, suggested).
       - The cost timing in `RetrievalBenchmark+Cost.swift` reads passages.
       - The tests' embedder is `ElenathCoreTests/Support/HashingEmbedder.swift`. `MeaningIndexTests.swift` and
         `RetrievalBenchmarkTests.swift` wrap it, and `SystemEmbedderTests.swift` calls Apple's two.
       - Apple's two embedders ignore the role.
-   3. **Export each candidate in CI** with `scripts/embedding/export-candidate.py`, from the pinned revisions and
-      SHA-256s above, and measure each one on the macOS 27 runner with the benchmark (`sweep`, `best(of:)`):
+   2. **`SentenceModel` and `CoreAIEmbedder`:** the model's description and its tests on Linux; the embedder
+      behind `#if canImport(CoreAI)`, compiled only on the runner.
+   3. **Measure the candidates on the runner:** `candidates.yml` with a pinned `scripts/embedding/requirements.txt`
+      (with hashes), exporting each candidate in float32 and float16 from the revisions and SHA-256s above, and
+      `CandidateBenchmarkTests` running the benchmark (`sweep`, `best(of:)`) on each, with Apple's contextual
+      embedder as the control:
       - recall@1 and recall@5, MRR and strays;
       - the size it adds;
       - the time for 1,000 passages;
       - memory while indexing and while searching.
-   4. **Show the user the table and the pick** under the choosing rule, and switch nothing before their OK.
+   4. **Show the user the table and the pick** under the rule in the contract, and switch nothing before their
+      OK.
 4. The rest of phase 6, per CLAUDE.md:
    - **6.6:** bundle the picked model:
      - commit only it, with its license beside it, and check its SHA-256 at build time;

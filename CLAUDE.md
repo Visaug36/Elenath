@@ -213,6 +213,10 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **CI asks for one Mac, not two (2026-12-23).** GitHub drops a job that gets no `xcode-27` runner within 15 minutes, and
+  since 2026-12-22 about half of them get none. The crash check had a job of its own and got none eight times in a row,
+  also when it asked after the tests. It is now the last step of "Build and test", on the same machine, and it runs
+  whatever the steps before it found. That one job is the gate for a merge.
 - **Chunk 2: a file that can't be read isn't a damaged one (2026-12-23).**
   - `DocumentStoreError.unavailable` means a read failed, or that nobody can tell whether the file is there. Nothing is
     set aside, restored or written then. Damage is only what was read and makes no sense, or something in the file's
@@ -738,8 +742,8 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
-- 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux). The jobs of chunks 2a to 18 are worked out in `plan/`.
-  Next: 2a.
+- 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux, and the build, its tests and the screenshots on macOS 27).
+  The jobs of chunks 2a to 18 are worked out in `plan/`. Next: 2a.
 - 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this
   log keeps what was decided on the way. Chunks 31, 38 and 39 were already done in the eighth batch. Next: chunk 2.
 - 2026-12-23: **Phase 6, eighth batch, then stopped** for the user's word to continue. Done, with tests on Linux:

@@ -222,17 +222,11 @@ Full revisions, and the SHA-256 of each `model.safetensors` (each file downloade
 
 ## Half done, broken or waiting
 
-1. **The crash check hasn't run since `cee349e`.**
-   - At `5afb92e`, "Crash check" and "Take screenshots" were cancelled: "The job was not acquired by Runner of type
-     hosted even after multiple attempts". At `b0a00b8` and `d2714d6` (the handoff's commits), "Build and test"
-     and "Crash check" were cancelled the same way. The `xcode-27` label is still in `actions/runner-images`'
-     README (checked 2026-12-23): GitHub had no runner free, the label didn't change.
-   - That commit changed the self-check. The diagnostics now run without their benchmark
-     (`Diagnostics.run(model:includingBenchmark: false)`), and the limit in `scripts/selfcheck/run.sh` went from
-     600 to 900 s.
-   - Whether the self-check now fits its limit is **UNVERIFIED**.
-   - Each new commit starts a new CI run (ci.yml runs on every push), so read its result first.
-   - This environment can't re-run a job: the API answered 403 when one was tried on 2026-12-22.
+1. **The crash check hasn't run since `cee349e`** (2026-12-22). GitHub had no Mac free for it eight times in a row.
+   It had a job of its own; since 2026-12-23 it is the last step of "Build and test", so one Mac is enough. What
+   changed in it since it last ran: the diagnostics run without their benchmark
+   (`Diagnostics.run(model:includingBenchmark: false)`), and the limit in `scripts/selfcheck/run.sh` went from 600 to
+   900 s.
 2. **6.5 is under way.** Done: the four exports, checked on Linux; the contract (docs/ARCHITECTURE.md, "The
    bundled model (phase 6: being built)"); a text's role, `SentenceModel` and `SentenceBatches`. Not in the repo
    yet:
@@ -405,11 +399,10 @@ GitHub from this environment (observed this session):
 ## Next steps, in order
 
 1. If the user's diagnostics report or a bug report has arrived, that comes first.
-2. Check CI on the branch's head. "Build and test" and "Crash check" must pass; the crash check hasn't run since
-   `cee349e`. A new push starts a new run and cancels the one before it, so a finished series of chunks needs one run
-   left alone to the end. GitHub drops a job that gets no macOS runner within 15 minutes. Counted on 2026-12-23: that
-   happened to 16 jobs, all of them on weekdays between 11:35 and 21:10 UTC, and to none at night or on a weekend. So
-   the crash check asks for its runner only after the tests are done.
+2. Check CI on the branch's head: "Build and test" must pass, the crash check in it included. A new push starts a new
+   run and cancels the one before it, so a finished series of chunks needs one run left alone to the end (about 15
+   minutes). GitHub drops a job that gets no macOS runner within 15 minutes: since 2026-12-22 that happens to about half
+   of them, and nothing here can start it again but the next push.
 3. Go on with PLAN.md at its first open box. Its parts 3 and 4 are what this file calls 6.5 and 6.6, and the contract
    for them is in docs/ARCHITECTURE.md, "The bundled model". Apple's Core AI pages are JSON at
    `https://developer.apple.com/tutorials/data/documentation/coreai/<page>.json`; read them before coding.

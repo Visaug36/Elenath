@@ -34,7 +34,7 @@ with the reason it stays. Cover at least:
 - [ ] **The repository.** No personal data added to the history. Workflows have the least permissions they
       need, actions pinned to commits, and nothing a pull request from a fork could use to push, release or
       read secrets (`scripts/check-rules.sh` rule 6).
-- [ ] **The crash check** (CI's "Crash check" job) passes: the `-demo` app walks through its screens and
+- [ ] **The crash check** ("Crash check" in CI's job) passes: the `-demo` app walks through its screens and
       actions, hostile imports included, without crashing, hanging or reporting an error.
 
 ## 0. Before you start

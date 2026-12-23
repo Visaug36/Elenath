@@ -15,10 +15,13 @@ concurrency:
 jobs:
   build-and-test:
     # The gate. macOS 27 is the only macOS the app runs on, so tests run against its frameworks. A pull
-    # request is merged only when this job and the crash check passed on its last commit (see CLAUDE.md).
+    # request is merged only when this job passed on its last commit (see CLAUDE.md).
+    #
+    # The tests and the crash check share one machine: GitHub drops a job that gets none within 15 minutes, and
+    # with two jobs the second one often got none.
     name: Build and test
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # Newest stable Xcode with this major version on the runner (see CLAUDE.md).
       XCODE_MAJOR: "27"
@@ -134,6 +137,30 @@ jobs:
       - name: Check for warnings
         run: scripts/check-warnings.sh build/test.log build/release.log
 
+      # The crash check: the -demo build goes through its screens and actions (scripts/selfcheck) and fails on a
+      # crash, a hang, an error the app reports, or a quit that doesn't finish. Demo mode never touches real
+      # data. It runs whatever the steps before it found, as long as the app builds.
+      - name: Build the app for the crash check (Debug, so assertions are on)
+        id: debug-build
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          xcodebuild build -project Elenath.xcodeproj -scheme Elenath -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath build/DerivedData -quiet \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
+
+      - name: Crash check
+        if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
+        run: scripts/selfcheck/run.sh build/DerivedData/Build/Products/Debug/Elenath.app
+
+      - name: Upload the crash check's log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selfcheck
+          path: build/selfcheck
+          if-no-files-found: ignore
+
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -143,44 +170,3 @@ jobs:
             build/TestResults.xcresult
             build/*.log
           if-no-files-found: ignore
-
-  crash-check:
-    # Runs the -demo build through its screens and actions (scripts/selfcheck) and fails on a crash, a hang,
-    # an error the app reports, or a quit that doesn't finish. Demo mode never touches real data.
-    #
-    # It asks for its machine after the other job is done, whatever that job found: GitHub drops a job that gets
-    # none within 15 minutes, and two at the same time are hard to get.
-    name: Crash check
-    needs: build-and-test
-    if: ${{ !cancelled() }}
-    runs-on: xcode-27
-    timeout-minutes: 30
-    env:
-      XCODE_MAJOR: "27"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select Xcode
-        run: |
-          set -euo pipefail
-          xcode=$(scripts/ci/select-xcode.sh "$XCODE_MAJOR")
-          sudo xcode-select --switch "$xcode/Contents/Developer"
-
-      - name: Build (Debug, so assertions are on)
-        run: |
-          set -o pipefail
-          xcodebuild build -project Elenath.xcodeproj -scheme Elenath -configuration Debug \
-            -destination 'platform=macOS' -derivedDataPath build/DerivedData -quiet
-
-      - name: Run the self-check
-        run: scripts/selfcheck/run.sh build/DerivedData/Build/Products/Debug/Elenath.app
-
-      - name: Upload the self-check's log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selfcheck
-          path: build/selfcheck
-

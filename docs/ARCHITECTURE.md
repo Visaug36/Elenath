@@ -1288,6 +1288,24 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
 - **A home that was just chosen is newer than what is read.** Its save waits its turn in the catalog, behind an `open()`
   that is running, and that one returns the homes as they were. So while settings are on their way to library.json,
   `CalendarModel` keeps its own. Quitting and moving the library wait for them, as for events.json.
+- **A change that was refused is made again by the user**, in what the file says now. A save throws `changedOnDisk` when
+  its file changed and nobody had read it, and so does every later one until the file was read. So the app reads it at
+  once, shows what it read, and only then says that the change wasn't saved:
+  - *events.json:* `CalendarModel` reads it when the newest save was refused too, and counts that save as finished only
+    afterwards. What it read is always shown: from then on the store saves over it. So nothing is saved while it reads,
+    and a change made meanwhile goes with the refused one. When the file can't be read, the changes stay open, and Try
+    Again has the store look at the file first.
+  - *The calendar's settings* in library.json: `CalendarModel.readLibraryAgain`, which `AppModel` sets to
+    `reloadSpaces()`. It is called when no save of them is on its way any more, because `CalendarModel` keeps its own
+    settings until then, and those are the ones that were refused.
+  - *Any other change to the library or a space:* `AppModel.changeFailed(_:)` reads the library again before the step
+    ends, so the next step starts from what the files say.
+- **A calendar read from the disk while it is open** is shown by one function, `CalendarModel.takeIn(_:)`, after a refused
+  save and after a change the watcher saw: undo steps of the calendar shown before are dropped, the observers hear
+  `restored`, and a selection that is gone is cleared. It takes in another calendar put in the file's place too, which the
+  next save would otherwise go over, and its id goes into library.json as at open. The empty calendar that the store
+  starts when nothing is there any more (`CalendarLoad.isNew`) isn't taken in: the one that is shown is all that is left,
+  so it is saved in its place.
 - **Where it shows:** the `calendar` route (`CalendarDetailView`: Ithil's week and day grid, month, details,
   editor, files and search), the mini month and subjects in the sidebar under Calendar, `CalendarToolbar`
   while it's open, Up next on Today, the menu bar extra and Quick Capture's event line.

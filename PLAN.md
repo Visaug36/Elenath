@@ -50,8 +50,9 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2e.** The same when a space was renamed in between. A new space that can't be added to the library leaves nothing behind. (here)
 - [x] **2h.** A new space that can't be finished never shows up, so one you wanted sealed can't turn up open. (here)
 - [x] **2i.** Two changes to your library at the same moment are both kept. (here, Mac)
-- [ ] **2d.** When your calendar or a settings file changed outside Elenath, you see it as it is now, and Elenath tells you to make your change again. (Mac)
-  - The app's part of 2b, cut into three small ones: 2d, 2f and 2g. The job: `plan/02d.md`.
+- [x] **2d.** When your calendar or a settings file changed outside Elenath, you see it as it is now, and Elenath tells you to make your change again. (Mac)
+- [ ] **2j.** A subject's home that couldn't be saved stays, and Try Again saves it. Two Macs changing homes don't undo each other. (here, Mac)
+  - Older faults, found by the check of 2d. The job: `plan/02j.md`.
 - [ ] **2f.** The calendar reads its file again by itself when it couldn't at first. (Mac)
   - The job: `plan/02f.md`. Before chunk 3, which uses its waits.
 - [ ] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)

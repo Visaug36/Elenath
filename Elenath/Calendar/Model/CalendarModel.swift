@@ -93,6 +93,8 @@ final class CalendarModel {
     }
     /// Saves calendar settings into library.json; set by `AppModel`.
     @ObservationIgnored var saveSettings: (@MainActor (CalendarSettings) async throws -> Void)? = nil
+    /// Reads library.json again, whose settings then arrive through `libraryChanged`; set by `AppModel`.
+    @ObservationIgnored var readLibraryAgain: (@MainActor () async -> Void)? = nil
     /// Shows the calendar in the main window; set by `AppModel`.
     @ObservationIgnored var showCalendar: (@MainActor () -> Void)? = nil
 
@@ -704,6 +706,14 @@ final class CalendarModel {
 
     private func saveFinished(number: Int, error: (any Error)?, session: Int) {
         guard session == librarySession else { return }
+        if (error as? DocumentStoreError) == .changedOnDisk {
+            // Every save is refused until events.json has been read again. The newest one holds every change, so the
+            // file is read once that one was refused, and it counts as finished only then.
+            if number == saveNumber {
+                readAfterRefusedSave()
+            }
+            return
+        }
         lastFinishedSaveNumber = max(lastFinishedSaveNumber, number)
         guard let error else { return }
         if (error as? DocumentStoreError) == .readOnly {
@@ -711,6 +721,38 @@ final class CalendarModel {
             saveQueue = nil
         }
         saveError = CalendarMessages.saveFailed(error)
+    }
+
+    /// events.json was changed outside Elenath and nobody had read it, so nothing was saved over it: reads it and shows
+    /// it, without the changes that were refused, and says so. When it can't be read, those changes stay open.
+    private func readAfterRefusedSave() {
+        guard let store, let queue = saveQueue else {
+            // The calendar is being opened again, and shows what is on the disk then.
+            lastFinishedSaveNumber = saveNumber
+            return
+        }
+        // Nothing is saved meanwhile: once the file was read, a save would go over it. A change made now goes with
+        // those that were refused.
+        saveQueue = nil
+        let generation = loadGeneration
+        let session = librarySession
+        Task {
+            let load = await calendarOnDisk(from: store)
+            guard generation == loadGeneration, session == librarySession else { return }
+            saveQueue = queue
+            lastFinishedSaveNumber = saveNumber
+            guard let load else {
+                saveError = CalendarMessages.changesStillOpen
+                return
+            }
+            guard !load.isNew else {
+                scheduleSave()
+                return
+            }
+            takeIn(load)
+            // A calendar from a newer version can't be changed again.
+            saveError = CalendarMessages.saveFailed(load.isReadOnly ? DocumentStoreError.readOnly : .changedOnDisk)
+        }
     }
 
     // MARK: - Opening
@@ -791,37 +833,62 @@ final class CalendarModel {
     }
 
     /// events.json changed outside Elenath (Finder, a sync, another app): reads it again and shows it, unless
-    /// a change of Elenath's own is still being saved (that save wins). Undo steps of the calendar shown
-    /// before are dropped.
-    func reloadFromDisk() {
-        guard state == .ready, !isReadOnly, !isSavingCalendar, let store else { return }
+    /// a change of Elenath's own is still being saved (that save wins). Returns the reading, for whoever has to
+    /// wait for it; nil when there is none.
+    @discardableResult
+    func reloadFromDisk() -> Task<Void, Never>? {
+        guard state == .ready, !isReadOnly, !isSavingCalendar, let store else { return nil }
         let generation = loadGeneration
         let session = librarySession
-        Task {
-            guard let load = try? await store.load() else { return }
+        return Task {
+            guard let load = await calendarOnDisk(from: store) else { return }
             guard generation == loadGeneration, session == librarySession, !isSavingCalendar else { return }
-            // A file from a newer version (through a synced folder) makes the calendar read-only, as at open:
-            // a change made now couldn't be saved. A file recovered from a backup is said, as at open.
-            if load.isReadOnly, !isReadOnly {
-                logger.notice("events.json is from a newer version now; the calendar is read-only")
-                isReadOnly = true
-                saveQueue = nil
-                undoManager?.removeAllActions(withTarget: self)
-                lastSubjectEdit = nil
+            guard !load.isNew else {
+                scheduleSave()
+                return
             }
-            if let recovery = load.recovery {
-                recoveryNotice = recovery
-            }
-            guard load.document != library, load.document.id == library.id else { return }
-            logger.notice("events.json changed outside Elenath; showing the new version")
-            let old = library
-            library = load.document
-            libraryRevision += 1
+            takeIn(load)
+        }
+    }
+
+    /// events.json as it is now, nil when it can't be read. When it is gone and no backup is left either, the store
+    /// starts an empty one (`isNew`). The calendar that is shown is all that is left then, so it is saved again.
+    private func calendarOnDisk(from store: CalendarStore) async -> CalendarLoad? {
+        do {
+            return try await store.load()
+        } catch {
+            let reason = String(describing: error)
+            logger.error("Could not read the calendar again: \(reason, privacy: .private)")
+            return nil
+        }
+    }
+
+    /// Shows the calendar as it was just read from events.json. Undo steps of the calendar shown before are dropped.
+    private func takeIn(_ load: CalendarLoad) {
+        // A file from a newer version (through a synced folder) makes the calendar read-only, as at open:
+        // a change made now couldn't be saved. A file recovered from a backup is said, as at open.
+        if load.isReadOnly, !isReadOnly {
+            logger.notice("events.json is from a newer version now; the calendar is read-only")
+            isReadOnly = true
+            saveQueue = nil
             undoManager?.removeAllActions(withTarget: self)
             lastSubjectEdit = nil
-            notifyObservers(.restored, from: old)
-            clearSelectionIfGone()
         }
+        if let recovery = load.recovery {
+            recoveryNotice = recovery
+        }
+        guard load.document != library else { return }
+        logger.notice("events.json changed outside Elenath; showing the new version")
+        let old = library
+        library = load.document
+        libraryRevision += 1
+        undoManager?.removeAllActions(withTarget: self)
+        lastSubjectEdit = nil
+        if !isReadOnly {
+            settleSettings(for: library)
+        }
+        notifyObservers(.restored, from: old)
+        clearSelectionIfGone()
     }
 
     /// Gives a subject a home (or none), in library.json. Not an undo step, like a space's settings.
@@ -887,35 +954,47 @@ final class CalendarModel {
             saveQueue = CalendarSaveQueue(store: store) { [weak self] number, error in
                 self?.saveFinished(number: number, error: error, session: session)
             }
-            // Damaged settings are settled for this calendar's subjects, and the calendar's id goes into
-            // library.json, so its safety copy is found if its folder is lost.
-            var updated = calendarSettings
-            var changed = updated.settleDamage(subjects: load.document.subjects.map(\.id))
-            if updated.calendarID != load.document.id {
-                updated.calendarID = load.document.id
-                changed = true
-            }
-            if changed {
-                calendarSettings = updated
-                persistSettings(updated)
-            }
+            settleSettings(for: load.document)
         }
         state = .ready
         notifyObservers(.opened(root: store.folder), from: old)
+    }
+
+    /// Damaged settings are settled for the calendar's subjects, and the calendar's id goes into library.json, so its
+    /// safety copy is found if its folder is lost.
+    private func settleSettings(for calendar: CalendarDocument) {
+        var updated = calendarSettings
+        var changed = updated.settleDamage(subjects: calendar.subjects.map(\.id))
+        if updated.calendarID != calendar.id {
+            updated.calendarID = calendar.id
+            changed = true
+        }
+        guard changed else { return }
+        calendarSettings = updated
+        persistSettings(updated)
     }
 
     private func persistSettings(_ updated: CalendarSettings) {
         guard let saveSettings else { return }
         settingsSavesInProgress += 1
         Task {
-            defer { settingsSavesInProgress -= 1 }
+            var failure: (any Error)?
             do {
                 try await saveSettings(updated)
             } catch {
                 let reason = String(describing: error)
                 logger.error("Could not save the calendar settings: \(reason, privacy: .private)")
-                saveError = CalendarMessages.settingsSaveFailed(error)
+                failure = error
             }
+            settingsSavesInProgress -= 1
+            guard let failure else { return }
+            if (failure as? DocumentStoreError) == .changedOnDisk {
+                // A save still on its way holds this change too, and says how it went. After the last one, the settings
+                // that were refused give way to those in the file: `libraryChanged` keeps them until then.
+                guard settingsSavesInProgress == 0 else { return }
+                await readLibraryAgain?()
+            }
+            saveError = CalendarMessages.settingsSaveFailed(failure)
         }
     }
 

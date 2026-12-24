@@ -34,23 +34,40 @@ enum CalendarMessages {
                 String(localized: "This calendar was saved by a newer version."),
                 String(localized: "This version of Elenath won't change it."))
         }
+        if (error as? DocumentStoreError) == .changedOnDisk {
+            return joined(
+                String(
+                    localized: "Your calendar was changed outside Elenath, so your latest change couldn't be saved."),
+                String(localized: "The calendar is shown as it is now."),
+                String(localized: "Make your change again."))
+        }
         if (error as? CocoaError)?.code == .fileNoSuchFile {
             return joined(
                 String(localized: "Elenath can't find its folder. Your changes are still open in Elenath."),
                 String(localized: "Reconnect the drive or put the folder back, then try again."))
         }
         if isUnavailable(error) {
-            return joined(
-                String(
-                    localized:
-                        "Elenath couldn't read the calendar file just now. Your changes are still open in Elenath."),
-                String(localized: "Try again in a moment."))
+            return changesStillOpen
         }
         return joined(String(localized: "Elenath couldn't save your latest changes."), error.localizedDescription)
     }
 
+    /// events.json can't be read just now, so nothing was saved over it.
+    static var changesStillOpen: String {
+        joined(
+            String(
+                localized: "Elenath couldn't read the calendar file just now. Your changes are still open in Elenath."),
+            String(localized: "Try again in a moment."))
+    }
+
     static func settingsSaveFailed(_ error: any Error) -> String {
         // These settings are in library.json.
+        if (error as? DocumentStoreError) == .changedOnDisk {
+            return joined(
+                String(localized: "Elenath couldn't save the calendar's settings."),
+                String(localized: "The library file was changed outside Elenath."),
+                String(localized: "Make your change again."))
+        }
         let reason =
             isUnavailable(error)
             ? String(localized: "Elenath couldn't read the library file just now.") : error.localizedDescription

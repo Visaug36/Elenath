@@ -6,8 +6,8 @@ import ElenathCore
 /// CI runs it (`scripts/selfcheck/run.sh`) and fails when the app crashes, hangs, reports an error, or
 /// doesn't print "SELF-CHECK PASSED". It opens every note, types hostile text into the editor, creates,
 /// renames, moves, trashes and undoes notes, folders and spaces, searches, captures, imports a folder of
-/// hostile files, renames a note behind Elenath's back, and opens the panels and Settings. It only ever
-/// runs on the demo library in a temporary folder.
+/// hostile files, renames a note and changes settings files behind Elenath's back, and opens the panels and
+/// Settings. It only ever runs on the demo library in a temporary folder.
 @MainActor
 final class DemoSelfCheck {
     let model: AppModel
@@ -51,6 +51,9 @@ final class DemoSelfCheck {
             try await step("open the panels and Settings") { try await self.openPanels() }
             try await step("switch the appearance") { try await self.switchAppearance() }
             try await step("rebuild the index") { try await self.rebuildIndex() }
+            try await step("the calendar changes outside Elenath") { try await self.calendarChangesOutside() }
+            try await step("the library changes outside Elenath") { try await self.libraryChangesOutside() }
+            try await step("a space changes outside Elenath") { try await self.spaceChangesOutside() }
             // Last, since the calendar can't be changed afterwards.
             try await step("a calendar from a newer version arrives") { try await self.newerCalendarArrives() }
         } catch {

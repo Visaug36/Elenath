@@ -23,7 +23,7 @@ enum CalendarChange {
     /// into the calendar's folder (already there when this is heard).
     case broughtIn
     /// Undo or Redo put back an earlier version of the calendar (`CalendarModel.restore`), or events.json
-    /// changed outside Elenath (`CalendarModel.reloadFromDisk`). `old` in the callback
+    /// changed outside Elenath (`CalendarModel.takeIn`). `old` in the callback
     /// is the library before, `new` the version put back. Observers bring what they keep in step back in
     /// line; nothing is ever moved to the Trash in response.
     case restored

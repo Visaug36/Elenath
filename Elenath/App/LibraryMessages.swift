@@ -123,6 +123,12 @@ enum LibraryMessages {
                         "Elenath couldn't read a settings file in your library just now, so it left the file as it was."
                 ),
                 String(localized: "Try again in a moment."))
+        case DocumentStoreError.changedOnDisk:
+            return joined(
+                String(
+                    localized:
+                        "A settings file in your library was changed outside Elenath, so your change wasn't saved."),
+                String(localized: "Make your change again."))
         default:
             return error.localizedDescription
         }

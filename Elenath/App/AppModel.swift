@@ -505,6 +505,15 @@ final class AppModel {
         operationError = LibraryMessages.operationFailed(error)
     }
 
+    /// Shows the user why a change to the library failed. When a settings file was changed outside Elenath, the library
+    /// is read again first: until then no change to it is saved, and the user makes theirs again in what it says now.
+    func changeFailed(_ error: any Error) async {
+        if (error as? DocumentStoreError) == .changedOnDisk {
+            await reloadSpaces()
+        }
+        report(error)
+    }
+
     var showsRecoveryNotice: Bool {
         get { recoveryNotice != nil }
         set {

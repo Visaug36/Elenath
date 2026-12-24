@@ -12,6 +12,9 @@ extension AppModel {
             guard let services = self?.services else { return }
             try await services.catalog.saveCalendarSettings(settings)
         }
+        calendar.readLibraryAgain = { [weak self] in
+            await self?.reloadSpaces()
+        }
         calendar.showCalendar = { [weak self] in
             self?.showCalendar()
         }

@@ -193,15 +193,116 @@ extension DemoSelfCheck {
         try check(calendar.library == broughtIn, "redoing Bring In didn't bring it all back")
     }
 
+    /// events.json changes while Elenath can't read it. An event added then isn't saved over it: the calendar shows what
+    /// came from outside, and the user is told.
+    func calendarChangesOutside() async throws {
+        let calendar = model.calendar
+        guard let folder = calendar.rootURL else { throw Failure(description: "the calendar isn't open") }
+        let file = folder.appending(path: ".ithil/events.json")
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        var object = try jsonObject(in: file)
+        guard var events = object["events"] as? [[String: Any]], !events.isEmpty else {
+            throw Failure(description: "events.json holds no events")
+        }
+        let title = "Changed outside Elenath"
+        events[0]["title"] = title
+        object["events"] = events
+        let changed = try JSONSerialization.data(withJSONObject: object)
+        var event = calendar.newEvent(on: calendar.today, startMinute: 10 * 60)
+        event.title = "Self-check event, refused"
+
+        try setReadable(false, file)
+        await calendar.reloadFromDisk()?.value
+        // No `await` from here to the change, so that nothing reads the file before it.
+        try setReadable(true, file)
+        try changed.write(to: file, options: .atomic)
+        calendar.add(event)
+        try await waitFor("the calendar to be read again", seconds: 30) { !calendar.hasPendingSaves }
+        try check(
+            calendar.saveError == CalendarMessages.saveFailed(DocumentStoreError.changedOnDisk),
+            "after a refused event the calendar said: \(calendar.saveError ?? "nothing")")
+        try check(calendar.library.events.contains { $0.title == title }, "the title from outside isn't shown")
+        try check(calendar.library.event(withID: event.id) == nil, "the event that wasn't saved is still shown")
+        try check(try Data(contentsOf: file) == changed, "the calendar from outside was written over")
+        try await closeAlerts()
+    }
+
+    /// library.json changes while Elenath can't read it. A home chosen then isn't saved over it.
+    func libraryChangesOutside() async throws {
+        let calendar = model.calendar
+        guard let root = model.rootURL, let subject = calendar.library.subjects.first else {
+            throw Failure(description: "the calendar has no subjects")
+        }
+        let file = root.appending(path: ".elenath/library.json")
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let home = calendar.calendarSettings.homes[subject.id]
+        let spaces = model.spaces.map(\.id)
+        var object = try jsonObject(in: file)
+        guard let order = object["spaces"] as? [String], let other = spaces.first(where: { $0 != home?.space }) else {
+            throw Failure(description: "the library has no spaces to put in another order")
+        }
+        object["spaces"] = Array(order.reversed())
+        let changed = try JSONSerialization.data(withJSONObject: object)
+
+        try setReadable(false, file)
+        await model.reloadSpaces()
+        // No `await` from here to the change, so that nothing reads the file before it.
+        try setReadable(true, file)
+        try changed.write(to: file, options: .atomic)
+        calendar.setHome(SubjectHome(space: other), forSubject: subject.id)
+        try await waitFor("the library to be read again", seconds: 30) { calendar.saveError != nil }
+        try check(
+            calendar.saveError == CalendarMessages.settingsSaveFailed(DocumentStoreError.changedOnDisk),
+            "after a refused home the calendar said: \(calendar.saveError ?? "nothing")")
+        try check(calendar.calendarSettings.homes[subject.id] == home, "the home that wasn't saved is still shown")
+        try check(model.spaces.map(\.id) == Array(spaces.reversed()), "the order from outside isn't shown")
+        try check(try Data(contentsOf: file) == changed, "the library file from outside was written over")
+        try await closeAlerts()
+    }
+
+    /// A space's settings change while Elenath can't read the library. A change to the space isn't saved over them.
+    func spaceChangesOutside() async throws {
+        guard let root = model.rootURL, let space = model.spaces.first(where: { $0.name == "Uni" }),
+            let folder = model.url(for: .root, in: .space(space.id), isDirectory: true)
+        else { throw Failure(description: "the demo library has no Uni space") }
+        let library = root.appending(path: ".elenath/library.json")
+        let file = folder.appending(path: ".space/space.json")
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let color = PaletteColor.fern
+        try check(space.color != .palette(color), "the space already has the color it gets from outside")
+        var object = try jsonObject(in: file)
+        object["color"] = color.rawValue
+        let changed = try JSONSerialization.data(withJSONObject: object)
+        var edited = space
+        edited.symbol = "star"
+
+        try setReadable(false, library)
+        await model.reloadSpaces()
+        // No `await` from here to the change, so that nothing reads the file before it.
+        try setReadable(true, library)
+        try changed.write(to: file, options: .atomic)
+        model.updateSpace(from: space, to: edited)
+        await model.lastStep?.value
+        try check(
+            model.operationError == LibraryMessages.operationFailed(DocumentStoreError.changedOnDisk),
+            "after a refused change to a space the app said: \(model.operationError ?? "nothing")")
+        let shown = model.spaces.first { $0.id == space.id }
+        try check(shown?.color == .palette(color), "the color from outside isn't shown")
+        try check(shown?.symbol == space.symbol, "the symbol that wasn't saved is still shown")
+        try check(try Data(contentsOf: file) == changed, "the space's settings from outside were written over")
+        try await closeAlerts()
+    }
+
     /// A newer Elenath's events.json arrives (through a synced folder): the calendar shows it read-only, so no
     /// change is made that couldn't be saved, and nothing is saved over it.
     func newerCalendarArrives() async throws {
         let calendar = model.calendar
         guard let folder = calendar.rootURL else { throw Failure(description: "the calendar isn't open") }
         let file = folder.appending(path: ".ithil/events.json")
-        guard var object = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
-            throw Failure(description: "events.json isn't an object")
-        }
+        var object = try jsonObject(in: file)
         object["schemaVersion"] = CalendarDocument.currentSchemaVersion + 1
         let newer = try JSONSerialization.data(withJSONObject: object)
         try newer.write(to: file, options: .atomic)
@@ -212,6 +313,49 @@ extension DemoSelfCheck {
     }
 
     // MARK: - Helpers
+
+    private func jsonObject(in file: URL) throws -> [String: Any] {
+        guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
+            throw Failure(description: "\(file.lastPathComponent) isn't an object")
+        }
+        return object
+    }
+
+    /// Takes away the permission to read a file, for a disk or a sync that can't deliver it, or gives it back.
+    private func setReadable(_ isReadable: Bool, _ file: URL) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: isReadable ? 0o644 : 0], ofItemAtPath: file.path)
+    }
+
+    /// What the watcher sees waits until `releaseWatcher()`, as it does for one of Elenath's own steps: a change made
+    /// outside is then found by the save it stops, and never by the watcher first.
+    private func holdWatcher() async throws {
+        // For what the watcher saw of the steps before.
+        try await settle(seconds: 1)
+        model.stepsInFlight += 1
+    }
+
+    private func releaseWatcher() {
+        model.stepsInFlight -= 1
+        model.stepsFinished()
+    }
+
+    /// Clears the errors, once they were checked, and waits for their alert to close: Elenath doesn't quit under one.
+    private func closeAlerts() async throws {
+        // An alert that is still opening gets there first.
+        try await settle(seconds: 0.5)
+        model.calendar.saveError = nil
+        model.operationError = nil
+        try await settle(seconds: 1)
+        for window in NSApp.windows {
+            guard let sheet = window.attachedSheet else { continue }
+            say("SELF-CHECK note: an alert stayed open after its error was cleared; closing it")
+            window.endSheet(sheet, returnCode: .cancel)
+        }
+        try await waitFor("the alert to close", seconds: 10) {
+            NSApp.windows.allSatisfy { $0.attachedSheet == nil }
+        }
+    }
 
     /// Runs a calendar change and fails when the calendar or its files report an error.
     private func calendarAct(_ name: String, _ body: () -> Void) async throws {

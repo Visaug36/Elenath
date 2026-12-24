@@ -40,11 +40,11 @@ extension AppModel {
             do {
                 inverse = try await step.perform(self)
             } catch {
-                self.report(error)
                 inverse = nil
                 if isUndoOrRedo {
                     self.undoManager?.removeAllActions(withTarget: self)
                 }
+                await self.changeFailed(error)
             }
             await open?.endStep()
             self.stepsInFlight -= 1
@@ -259,7 +259,7 @@ extension AppModel {
                     named: draft.name, color: draft.color, symbol: draft.symbol, sealed: draft.isSealed,
                     description: draft.description, keywords: draft.keywords)
             } catch {
-                report(error)
+                await changeFailed(error)
             }
         }
         await reloadSpaces()

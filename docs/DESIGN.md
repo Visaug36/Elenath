@@ -207,6 +207,10 @@ couldn't save" / "2 notes couldn't be saved before Elenath closed. The text is s
 at it." with Put Them in the Inbox (default) and Later. When a note closes with edits that couldn't go where it
 was, the "That didn't work" alert says where they went ("They are in the Inbox as “Plan (conflict …)”").
 
+**When a settings file changed outside Elenath** while it couldn't be read, a change to the library or a space isn't
+saved over it. The sidebar shows the library as it is on the disk, and the "That didn't work" alert says "A settings
+file in your library was changed outside Elenath, so your change wasn't saved. Make your change again."
+
 **Banners at the foot of the window** (`BackgroundSidebar`, a `SeparatorLine` on top, 12.5 pt `TextSecondary`):
 
 - *Read-only* (`lock.fill` in `AccentText`): the library was saved by a newer Elenath.
@@ -534,6 +538,13 @@ happened, and Show Calendar Folder in Finder. A file that can't be read just now
 couldn't read the calendar file just now. Nothing was changed. To try again, quit Elenath and open it again." When
 that stops a change from being saved, the alert says "Elenath couldn't read the calendar file just now. Your
 changes are still open in Elenath. Try again in a moment.", with Try Again.
+
+**A calendar that changed outside Elenath** while its file couldn't be read: a change made in Elenath isn't saved over
+it. The calendar is shown as it is on the disk, and the alert says "Your calendar was changed outside Elenath, so your
+latest change couldn't be saved. The calendar is shown as it is now. Make your change again." When the file still can't
+be read, the change stays open and the alert is the one above. A subject's home is in the library file. There the alert
+says "Elenath couldn't save the calendar's settings. The library file was changed outside Elenath. Make your change
+again.", and the home is shown as it is in the file.
 
 **Notifications** (drawn by macOS): Ithil's. Title "Physics Lecture in 10 min", body "14:00 – 15:30 · Room B204 ·
 4 files", the "Open Files" action. The same for sealed events. Identifiers start with `elenath.alert.`.

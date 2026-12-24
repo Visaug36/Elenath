@@ -52,7 +52,14 @@ struct AppLog: Sendable {
     let calendar: CalendarModel
     var state = LibraryState.ready
     var services: Services?
-    var spaces: [Space] = []
+    var spaces: [Space] = [] {
+        didSet {
+            if spaces != oldValue {
+                calendar.spacesChanged(spaces)
+            }
+        }
+    }
+    var librarySession = 0
     var operationError: String?
     var session: EditorSession?
     var undoManager: UndoManager?
@@ -63,7 +70,23 @@ struct AppLog: Sendable {
 
     init(calendar: CalendarModel) { self.calendar = calendar }
 
-    func closeLibrary() { state = .needsFolder }
+    /// What the real one does for the calendar, in the same order.
+    func closeLibrary() {
+        services = nil
+        calendar.close()
+        spaces = []
+        librarySession += 1
+    }
+
+    /// What the real one does for the calendar, in the same order.
+    func didOpen(_ snapshot: LibrarySnapshot, catalog: LibraryCatalog, root: URL, safetyDirectory: URL) {
+        librarySession += 1
+        services = Services(catalog: catalog, root: root)
+        spaces = []
+        apply(snapshot)
+        state = .ready
+        calendar.open(libraryRoot: root, libraryID: snapshot.id, safetyDirectory: safetyDirectory, snapshot: snapshot)
+    }
 
     /// The real one also follows spaces that are gone, and says what was restored.
     func apply(_ snapshot: LibrarySnapshot) {
@@ -74,8 +97,9 @@ struct AppLog: Sendable {
     /// `watch()` sees by itself that no step runs any more.
     func stepsFinished() {}
 
-    /// macOS tells the app what changed in the library folder. Here the settings files are looked at five times a
-    /// second, for the first time before this returns. As in the app, nothing is read again while a step runs.
+    /// macOS tells the app what changed in the library folder. Here events.json and the spaces' settings are looked at
+    /// five times a second, for the first time before this returns. As in the app, nothing is read again while a step
+    /// runs.
     func watch() -> Task<Void, Never> {
         let first = settingsFiles()
         return Task {
@@ -93,9 +117,8 @@ struct AppLog: Sendable {
 
     private func settingsFiles() -> [String: Date] {
         guard let rootURL else { return [:] }
-        let paths =
-            ["Calendar/.ithil/events.json", ".elenath/library.json"]
-            + spaces.map { "\($0.name)/.space/space.json" }
+        // Not library.json, which the app's watcher never looks at (`LibraryPathClassifier`).
+        let paths = ["Calendar/.ithil/events.json"] + spaces.map { "\($0.name)/.space/space.json" }
         var dates: [String: Date] = [:]
         for path in paths {
             let attributes = try? FileManager.default.attributesOfItem(atPath: rootURL.appending(path: path).path)
@@ -137,5 +160,24 @@ struct AppLog: Sendable {
     init(model: AppModel, safetyDirectory: URL) {
         self.model = model
         self.safetyDirectory = safetyDirectory
+    }
+
+    /// Opens a library as the app does, instead of the one that is open.
+    func openLibrary(at root: URL) async throws {
+        let (catalog, snapshot) = try await readLibrary(at: root)
+        model.closeLibrary()
+        model.didOpen(snapshot, catalog: catalog, root: root, safetyDirectory: safetyDirectory)
+        try await calendarOpened()
+    }
+
+    func readLibrary(at root: URL) async throws -> (catalog: LibraryCatalog, snapshot: LibrarySnapshot) {
+        let catalog = LibraryCatalog(
+            root: root, safetyDirectory: safetyDirectory, fileSystem: LocalFileSystem(), timeSource: SystemTimeSource())
+        return (catalog, try await catalog.open())
+    }
+
+    func calendarOpened() async throws {
+        let calendar = model.calendar
+        try await waitFor("the calendar to open", seconds: 30) { calendar.state == .ready && !calendar.hasPendingSaves }
     }
 }

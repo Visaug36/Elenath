@@ -83,7 +83,7 @@ struct SealingLeakTests {
             var settings = CalendarSettings()
             settings.setHome(SubjectHome(space: redCross.id), forSubject: shifts.id)
             settings.setHome(SubjectHome(space: uni.id, folder: ItemPath("Lectures")!), forSubject: lectures.id)
-            try await fixture.catalog.saveCalendarSettings(settings)
+            try await fixture.catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings())
 
             let start = CalendarFixtures.lectureStart
             func event(_ title: String, _ subject: Subject?, location: String, notes: String, hours: Double) -> Event {
@@ -754,9 +754,10 @@ struct SealingLeakTests {
         let library = try await Library()
         defer { library.fixture.remove() }
         let lectures = try #require(library.calendar.subjects.first { $0.name == "Lectures" })
-        var settings = await library.fixture.catalog.calendarSettings()
+        let shown = await library.fixture.catalog.calendarSettings()
+        var settings = shown
         settings.setHome(SubjectHome(space: library.redCross.id), forSubject: lectures.id)
-        try await library.fixture.catalog.saveCalendarSettings(settings)
+        try await library.fixture.catalog.saveCalendarSettings(settings, changedFrom: shown)
         await library.indexer.setEventFolders(
             await Library.eventFolderHomes(
                 fixture: library.fixture, store: library.calendarStore, calendar: library.calendar))
@@ -780,9 +781,10 @@ struct SealingLeakTests {
         defer { library.fixture.remove() }
         #expect(try await library.everything(from: .everywhere).contains("quokka rota.pdf"))
         let lectures = try #require(library.calendar.subjects.first { $0.name == "Lectures" })
-        var settings = await library.fixture.catalog.calendarSettings()
+        let shown = await library.fixture.catalog.calendarSettings()
+        var settings = shown
         settings.setHome(SubjectHome(space: library.redCross.id), forSubject: lectures.id)
-        try await library.fixture.catalog.saveCalendarSettings(settings)
+        try await library.fixture.catalog.saveCalendarSettings(settings, changedFrom: shown)
         // The index still holds the file in Uni: nothing asks it to move them. Retrieval leaves it out all the
         // same, from every workplace, by every query.
         for workplace: Workplace in [.everywhere, .space(library.uni.id), .space(library.ideas.id), .inbox] {

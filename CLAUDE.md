@@ -213,6 +213,14 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2k (2026-12-24): a home stays as the user chose it until it is saved.**
+  - What `CalendarModel` shows is what library.json said last, with the changes on top that aren't saved yet, and one loop saves
+    them. A save that was refused is made once more in what the file says then, so nobody chooses again. When it fails, the user
+    is told once and the change stands.
+  - The check found four gaps, now closed: a home that was set back while it was being saved (what a save changes and what was
+    changed since are two layers now), Try Again during a move that failed or while no library is open, and a message about
+    events.json taking the place of the one about a home.
+  - Quitting still loses a change that stands: chunk 11. SwiftUI never shows a message that comes while its alert is open: 2m.
 - **Chunk 2j (2026-12-24): a home is saved as what the user changed, never as whole settings.**
   - `CalendarSettings.applying(changesFrom:to:)` and `LibraryCatalog.saveCalendarSettings(_:changedFrom:)` take the calendar's id,
     homes and settled damage from the user, and the rest from library.json. Unsettled damage takes no change (`changedOnDisk`).
@@ -792,8 +800,8 @@ Keep this section current. Newest first.
 
 ### Status
 - 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash
-  check for the first time since 2026-12-22 (6 min 29 s). 2e, 2h, 2i, 2d and 2j too (774 core tests); CI passed at `b94be67`,
-  everything up to 2d, the crash check included. Next: 2k, 2f and 2g, then 2c.
+  check for the first time since 2026-12-22 (6 min 29 s). 2e, 2h, 2i, 2d, 2j and 2k too (774 core tests, 29 app steps); CI
+  passed at `bc8e624`, everything up to 2j, the crash check included. Next: 2f, 2l, 2g and 2m, then 2c.
 - 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux, and the build, its tests and the screenshots on macOS 27).
   Chunk 2a too (731 core tests). The jobs of the chunks up to 18 are worked out in `plan/`. Next: 2b.
 - 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this

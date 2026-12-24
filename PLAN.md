@@ -53,12 +53,16 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2i.** Two changes to your library at the same moment are both kept. (here, Mac)
 - [x] **2d.** When your calendar or a settings file changed outside Elenath, you see it as it is now, and Elenath tells you to make your change again. (Mac)
 - [x] **2j.** Saving a subject's home changes only that home, so two Macs changing homes don't undo each other. (here)
-  - An older fault, found by the check of 2d. The app uses it from 2k on: `plan/02k.md`.
-- [ ] **2k.** A subject's home that couldn't be saved stays, and Try Again saves it. (Mac)
-- [ ] **2f.** The calendar reads its file again by itself when it couldn't at first. (Mac)
-  - The job: `plan/02f.md`. Before chunk 3, which uses its waits.
+  - An older fault, found by the check of 2d. The app uses it since 2k.
+- [x] **2k.** A subject's home that couldn't be saved stays, and Try Again saves it. (Mac)
+- [ ] **2f.** A change to your calendar that couldn't be saved is never replaced without a word. (here, Mac)
+  - The job: `plan/02f.md`.
+- [ ] **2l.** The calendar reads its file again by itself when it couldn't at first. (Mac)
+  - The job: `plan/02l.md`. Before chunk 3, which uses its waits.
 - [ ] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)
   - The job: `plan/02g.md`.
+- [ ] **2m.** What goes wrong while a message is open gets a message of its own. (Mac)
+  - Found by the check of 2k: today the second message is lost. The job: `plan/02m.md`.
 - [ ] **2c.** Elenath recognizes a space's folder even after you renamed it in Finder, also when its settings are damaged. (here)
   - Found while building 2a. The job: `plan/02c.md`. Before chunk 3, which changes the same record.
 - [ ] **3.** If the library folder can't be read for a moment, Elenath says so and forgets no space. (here, Mac)
@@ -234,9 +238,10 @@ A first estimate on this machine: Apple's model puts the right note in its first
 - [ ] **74.** Saving never overwrites a newer version from another Mac. (here, Mac)
   - icloud-storage 6 steps 11, 16 and 17; calendar 8 step 5.
   - Known gaps: after an `open()` that failed, the first save that works ends the comparing, so what another Mac writes later is
-    saved over until the next `open()` (`DocumentStore.adopt`). A change made while `CalendarModel.reloadFromDisk` reads
-    events.json wins over what it read. And a library.json that another Mac wrote whole can lack an entry for a subject its
-    calendar didn't have, which then counts as one without a home, never sealed.
+    saved over until the next `open()` (`DocumentStore.adopt`). A save that hangs while its library is closed and opened again
+    can land over what another Mac wrote in between. A change made while `CalendarModel.reloadFromDisk` reads events.json wins
+    over what it read. And a library.json that another Mac wrote whole can lack an entry for a subject its calendar didn't
+    have, which then counts as one without a home, never sealed.
 - [ ] **75.** When iCloud has two versions of a file, both are kept and you are told. (here, Mac)
   - icloud-storage 6 step 18, calendar 8 steps 13 and 15, notes-import N16.
 - [ ] **76.** Moving the library into iCloud checks everything first. (here, Mac)

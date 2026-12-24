@@ -336,7 +336,7 @@ struct FileTextTests {
         let lectures = Subject(name: "Lectures", color: .palette(.teal))
         var settings = CalendarSettings()
         settings.setHome(SubjectHome(space: uni.id, folder: ItemPath("Physics")!), forSubject: lectures.id)
-        try await fixture.catalog.saveCalendarSettings(settings)
+        try await fixture.catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings())
         let start = CalendarFixtures.lectureStart
         let lecture = Event(
             title: "Physics", timing: .timed(start: start, end: start.addingTimeInterval(3600), timeZone: .gmt),
@@ -395,7 +395,8 @@ struct FileTextTests {
         // The subject's home moves to Ideas: at once the files aren't found in Uni, though its index still holds
         // them; then they leave Uni and arrive in Ideas.
         settings.setHome(SubjectHome(space: ideas.id), forSubject: lectures.id)
-        try await fixture.catalog.saveCalendarSettings(settings)
+        try await fixture.catalog.saveCalendarSettings(
+            settings, changedFrom: await fixture.catalog.calendarSettings())
         #expect(try await items("angular").isEmpty)
         #expect(try await items("slides").isEmpty)
         await indexer.setEventFolders(await homes())
@@ -407,7 +408,8 @@ struct FileTextTests {
 
         // Without a home, nowhere; a refresh doesn't bring them back.
         settings.setHome(nil, forSubject: lectures.id)
-        try await fixture.catalog.saveCalendarSettings(settings)
+        try await fixture.catalog.saveCalendarSettings(
+            settings, changedFrom: await fixture.catalog.calendarSettings())
         await indexer.setEventFolders(await homes())
         await indexer.refreshAll()
         #expect(try await items("angular").isEmpty)

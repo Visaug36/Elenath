@@ -140,7 +140,7 @@ struct CalendarSettingsTests {
         var settings = snapshot.calendarSettings
         settings.calendarID = physics
         settings.setHome(SubjectHome(space: uni), forSubject: physics)
-        try await fixture.catalog.saveCalendarSettings(settings)
+        try await fixture.catalog.saveCalendarSettings(settings, changedFrom: snapshot.calendarSettings)
 
         let reopened = try await fixture.catalog.open()
         #expect(reopened.calendarSettings == settings)
@@ -226,9 +226,10 @@ struct CalendarSettingsTests {
         defer { fixture.remove() }
         let redCross = try await fixture.space("Red Cross", sealed: true)
         fixture.clock.advance(by: 20 * 60)
-        var settings = await fixture.catalog.calendarSettings()
+        let shown = await fixture.catalog.calendarSettings()
+        var settings = shown
         settings.setHome(SubjectHome(space: redCross.id), forSubject: shifts)
-        try await fixture.catalog.saveCalendarSettings(settings)
+        try await fixture.catalog.saveCalendarSettings(settings, changedFrom: shown)
 
         try FileManager.default.removeItem(at: fixture.url(".elenath/library.json"))
         try? FileManager.default.removeItem(at: fixture.safety)

@@ -289,21 +289,6 @@ public actor LibraryCatalog {
     ) async throws -> CalendarSettings {
         await turns.begin()
         defer { turns.end() }
-        return try await changeCalendarSettings(from: shown, to: edited)
-    }
-
-    /// Saves whole settings, compared with what library.json says when it is this call's turn: a home that another Mac
-    /// wrote meanwhile gives way to what `settings` says about the subject.
-    public func saveCalendarSettings(_ settings: CalendarSettings) async throws {
-        await turns.begin()
-        defer { turns.end() }
-        _ = try await changeCalendarSettings(from: calendarSettings(), to: settings)
-    }
-
-    /// For a caller whose turn it is.
-    private func changeCalendarSettings(
-        from shown: CalendarSettings, to edited: CalendarSettings
-    ) async throws -> CalendarSettings {
         var library = try editableLibrary()
         let settings = CalendarSettings(from: library.settings)
         let changed = settings.applying(changesFrom: shown, to: edited)

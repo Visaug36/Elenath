@@ -9,13 +9,12 @@ struct Step {
 
 /// The crash check's own steps, then what can only be done here, where a step can act between a refused save and what
 /// comes after it.
-@MainActor let allSteps = [
+@MainActor let calendarSteps = [
     Step(name: "the calendar changes outside Elenath") { try await $0.calendarChangesOutside() },
     Step(name: "the library changes outside Elenath") { try await $0.libraryChangesOutside() },
     Step(name: "a space changes outside Elenath") { try await $0.spaceChangesOutside() },
     Step(name: "a calendar from a newer version arrives") { try await $0.newerCalendarArrives() },
     Step(name: "three changes in a row are refused") { try await $0.threeChangesRefused() },
-    Step(name: "two homes in a row are refused") { try await $0.twoHomesRefused() },
     Step(name: "a refused change stays open while the file can't be read") { try await $0.refusedChangeStaysOpen() },
     Step(name: "nothing is left on the disk") { try await $0.nothingLeft() },
     Step(name: "nothing is left on the disk after a refused save") { try await $0.nothingLeftAfterRefusedSave() },
@@ -40,28 +39,6 @@ extension DemoSelfCheck {
         try check(calendar.saveError == nil, said)
         try check(calendar.library.events.count == 3, "the change that was made again isn't shown")
         try checkFileHoldsWhatIsShown()
-    }
-
-    func twoHomesRefused() async throws {
-        guard let subject = calendar.library.subjects.first?.id else { throw Failure(description: "no subjects") }
-        try await holdWatcher()
-        defer { releaseWatcher() }
-        let home = calendar.calendarSettings.homes[subject]
-        let others = model.spaces.map(\.id).filter { $0 != home?.space }
-        try check(others.count >= 2, "there are too few spaces")
-        var object = try jsonObject(in: libraryFile)
-        object["spaces"] = Array((object["spaces"] as? [Any] ?? []).reversed())
-        let changed = try JSONSerialization.data(withJSONObject: object)
-        try setReadable(false, libraryFile)
-        await model.reloadSpaces()
-        try setReadable(true, libraryFile)
-        try changed.write(to: libraryFile, options: .atomic)
-        for space in others.prefix(2) { calendar.setHome(SubjectHome(space: space), forSubject: subject) }
-        try await calendarSaved()
-        try check(calendar.saveError == CalendarMessages.settingsSaveFailed(DocumentStoreError.changedOnDisk), said)
-        try check(calendar.calendarSettings.homes[subject] == home, "a home that wasn't saved is still shown")
-        try check(try Data(contentsOf: libraryFile) == changed, "the library file from outside was written over")
-        try await closeAlerts()
     }
 
     func refusedChangeStaysOpen() async throws {
@@ -142,19 +119,21 @@ extension DemoSelfCheck {
 
     // MARK: - Helpers
 
-    private var calendar: CalendarModel { model.calendar }
-    private var root: URL { safetyDirectory.deletingLastPathComponent().appending(path: "Library") }
+    var calendar: CalendarModel { model.calendar }
+    /// The library that the step began with.
+    var root: URL { safetyDirectory.deletingLastPathComponent().appending(path: "Library") }
     private var eventsFile: URL { root.appending(path: "Calendar/.ithil/events.json") }
-    private var libraryFile: URL { root.appending(path: ".elenath/library.json") }
+    /// The one of the library that is open.
+    var libraryFile: URL { (model.rootURL ?? root).appending(path: ".elenath/library.json") }
     private var refused: String { CalendarMessages.saveFailed(DocumentStoreError.changedOnDisk) }
-    private var said: String { "the calendar said: \(calendar.saveError ?? "nothing")" }
+    var said: String { "the calendar said: \(calendar.saveError ?? "nothing")" }
     /// events.json, its backups and every safety copy.
     private var placesOfTheCalendar: [URL] {
         [eventsFile, root.appending(path: "Calendar/.ithil/backups"), safetyDirectory]
     }
 
     @discardableResult
-    private func addEvent(_ title: String) -> UUID {
+    func addEvent(_ title: String) -> UUID {
         var event = calendar.newEvent(on: calendar.today, startMinute: 10 * 60)
         event.title = title
         calendar.add(event)
@@ -162,7 +141,7 @@ extension DemoSelfCheck {
     }
 
     /// Waits for the saves of events.json and of the calendar's settings.
-    private func calendarSaved() async throws {
+    func calendarSaved() async throws {
         try await waitFor("the calendar to save", seconds: 10) { !self.calendar.hasPendingSaves }
     }
 

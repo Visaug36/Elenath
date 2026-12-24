@@ -131,7 +131,9 @@ struct LibraryCatalogTurnTests {
         let makeSpace: @Sendable () async throws -> Void = {
             _ = try await catalog.createSpace(named: "Personal", id: personal)
         }
-        let saveSettings: @Sendable () async throws -> Void = { try await catalog.saveCalendarSettings(settings) }
+        let saveSettings: @Sendable () async throws -> Void = {
+            try await catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings())
+        }
 
         let held = Self.holdWrite(of: ".elenath/library.json", in: files)
         let first = Task { try await (settingsFirst ? saveSettings : makeSpace)() }
@@ -156,14 +158,14 @@ struct LibraryCatalogTurnTests {
         let (catalog, files, uni) = try await Self.openUni(in: fixture)
         let settings = Self.home(in: uni)
         let held = Self.holdWrite(of: ".elenath/library.json", in: files)
-        let choosing = Task { try await catalog.saveCalendarSettings(settings) }
+        let choosing = Task { try await catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings()) }
         try await held.waitUntilHeld()
         let takingAway = try await Self.startBehind(catalog) {
-            try await catalog.saveCalendarSettings(CalendarSettings())
+            try await catalog.saveCalendarSettings(CalendarSettings(), changedFrom: settings)
         }
         #expect(held.letGo())
-        try await choosing.value
-        try await takingAway.value
+        #expect(try await choosing.value == settings)
+        #expect(try await takingAway.value == CalendarSettings())
 
         #expect(await catalog.calendarSettings() == CalendarSettings())
         #expect(try await fixture.catalog.open().calendarSettings == CalendarSettings())
@@ -261,10 +263,12 @@ struct LibraryCatalogTurnTests {
         }
         let making = Task { try await catalog.createSpace(named: "Personal") }
         try await held.waitUntilHeld()
-        let saving = try await Self.startBehind(catalog) { try await catalog.saveCalendarSettings(settings) }
+        let saving = try await Self.startBehind(catalog) {
+            try await catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings())
+        }
         #expect(held.letGo())
         await #expect(throws: CocoaError.self) { try await making.value }
-        try await saving.value
+        #expect(try await saving.value == settings)
 
         #expect(await catalog.spaces() == [uni])
         #expect(await catalog.calendarSettings() == settings)

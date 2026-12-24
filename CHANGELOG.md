@@ -37,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   sidebar, or a subject's home, and with it the seal on that subject's events. A space renamed while the library was being
   read no longer gets its old name back.
 - **Quitting, and moving the library, wait until a subject's new home is saved.**
+- **A subject's home that can't be saved stays as you chose it.** Elenath tells you once, tries again by itself, and Try Again
+  saves it. It used to go back to the old home later without a word, which could take the subject's events out of a sealed
+  space again. When the library file changed outside Elenath meanwhile, both changes are kept.
 - **An older backup no longer takes the place of a newer copy** that can't be read for a moment.
 - **A space brought back from a backup is sealed on the disk at once**, not a moment later, so it can't open by itself
   if something goes wrong in between.

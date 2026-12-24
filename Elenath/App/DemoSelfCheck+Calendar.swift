@@ -138,8 +138,7 @@ extension DemoSelfCheck {
             }
             await reading?.value
             try check(calendar.calendarSettings.homes[subject.id] == home, "reading the library took the home back")
-            await model.reloadSpaces()
-            try check(calendar.calendarSettings.homes[subject.id] == home, "the home isn't in library.json")
+            try check(try homeInFile(of: subject.id) == home, "the home isn't in library.json")
         }
         var renamed = subject
         renamed.name = "Self-check subject, renamed"
@@ -228,7 +227,8 @@ extension DemoSelfCheck {
         try await closeAlerts()
     }
 
-    /// library.json changes while Elenath can't read it. A home chosen then isn't saved over it.
+    /// library.json changes while Elenath can't read it. A home chosen then goes into what the file says now, and nobody
+    /// has to choose it again. One chosen while the file can't be read stays, and is saved once it can.
     func libraryChangesOutside() async throws {
         let calendar = model.calendar
         guard let root = model.rootURL, let subject = calendar.library.subjects.first else {
@@ -251,15 +251,36 @@ extension DemoSelfCheck {
         // No `await` from here to the change, so that nothing reads the file before it.
         try setReadable(true, file)
         try changed.write(to: file, options: .atomic)
-        calendar.setHome(SubjectHome(space: other), forSubject: subject.id)
-        try await waitFor("the library to be read again", seconds: 30) { calendar.saveError != nil }
+        let otherHome = SubjectHome(space: other)
+        calendar.setHome(otherHome, forSubject: subject.id)
+        try await waitFor("the home to be saved", seconds: 30) { !calendar.hasPendingSaves }
         try check(
-            calendar.saveError == CalendarMessages.settingsSaveFailed(DocumentStoreError.changedOnDisk),
-            "after a refused home the calendar said: \(calendar.saveError ?? "nothing")")
-        try check(calendar.calendarSettings.homes[subject.id] == home, "the home that wasn't saved is still shown")
+            calendar.saveError == nil,
+            "after the library changed outside the calendar said: \(calendar.saveError ?? "nothing")")
         try check(model.spaces.map(\.id) == Array(spaces.reversed()), "the order from outside isn't shown")
-        try check(try Data(contentsOf: file) == changed, "the library file from outside was written over")
+        let orderInFile = try jsonObject(in: file)["spaces"] as? [String]
+        try check(orderInFile == Array(order.reversed()), "the order from outside was written over")
+        try check(calendar.calendarSettings.homes[subject.id] == otherHome, "the home isn't shown any more")
+        try check(try homeInFile(of: subject.id) == otherHome, "the home isn't in library.json")
+
+        // Back to the home before.
+        try setReadable(false, file)
+        await model.reloadSpaces()
+        calendar.setHome(home, forSubject: subject.id)
+        try await waitFor("the save to fail", seconds: 30) { !calendar.hasPendingSaves }
+        try check(
+            calendar.saveError == CalendarMessages.settingsSaveFailed(DocumentStoreError.unavailable("")),
+            "after a home that can't be saved the calendar said: \(calendar.saveError ?? "nothing")")
+        try check(calendar.calendarSettings.homes[subject.id] == home, "the home that isn't saved is gone")
         try await closeAlerts()
+        try setReadable(true, file)
+        await model.reloadSpaces()
+        try await waitFor("the home to be saved after all", seconds: 30) { !calendar.hasPendingSaves }
+        try check(
+            calendar.saveError == nil,
+            "with a library that can be read again the calendar said: \(calendar.saveError ?? "nothing")")
+        try check(calendar.calendarSettings.homes[subject.id] == home, "reading the library took the home back")
+        try check(try homeInFile(of: subject.id) == home, "the home isn't in library.json after all")
     }
 
     /// A space's settings change while Elenath can't read the library. A change to the space isn't saved over them.
@@ -321,6 +342,14 @@ extension DemoSelfCheck {
         return object
     }
 
+    /// A subject's home in library.json itself. The calendar also shows one that isn't saved yet.
+    private func homeInFile(of subject: UUID) throws -> SubjectHome? {
+        guard let root = model.rootURL else { throw Failure(description: "the library isn't open") }
+        let data = try Data(contentsOf: root.appending(path: ".elenath/library.json"))
+        let library = try DocumentCodec.decode(LibraryDocument.self, from: data).document
+        return CalendarSettings(from: library.settings).homes[subject]
+    }
+
     /// Takes away the permission to read a file, for a disk or a sync that can't deliver it, or gives it back.
     private func setReadable(_ isReadable: Bool, _ file: URL) throws {
         try FileManager.default.setAttributes(
@@ -344,7 +373,7 @@ extension DemoSelfCheck {
     private func closeAlerts() async throws {
         // An alert that is still opening gets there first.
         try await settle(seconds: 0.5)
-        model.calendar.saveError = nil
+        model.calendar.showsSaveError = false
         model.operationError = nil
         try await settle(seconds: 1)
         for window in NSApp.windows {

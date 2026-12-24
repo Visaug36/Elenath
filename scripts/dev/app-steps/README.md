@@ -8,12 +8,12 @@ are at the top of the script.
   the functions that `extract.py` takes word for word out of `AppModel`, `AppModel+Notes`, `AppModel+Calendar` and
   `DemoSelfCheck` (its list `TAKEN`), some of the crash check's calendar steps among them.
 - **Stand-ins:** `standins/os.swift` (logs are printed), `standins/Mac.swift` (AppKit, localized strings, an undo manager that
-  only counts), `standins/App.swift` (the rest of `AppModel`, a watcher that looks at the settings files five times a second,
-  the editor's session). An error opens a sheet that stays open until it is closed.
+  only counts), `standins/App.swift` (the rest of `AppModel`, a watcher that looks at events.json and the spaces' settings
+  five times a second, the editor's session). An error opens a sheet that stays open until it is closed.
 - **It can't tell** whether Xcode compiles the app, or what SwiftUI, a real alert, Undo or macOS's file events do. CI does.
 
-**To add a step:** `steps/Steps.swift`. Each step gets a new demo library. `os.onError` runs code between a save that was refused
-and what comes after it.
+**To add a step:** `steps/Steps.swift`, or `steps/HomeSteps.swift` for a subject's home. Each step gets a new demo library.
+`os.onError` runs code between a save that was refused and what comes after it, `aroundSaves` while a home is being saved.
 
 **To run more of the app:** a whole file goes into `files` in `run.sh`, a function into `TAKEN`, and what they use into
 `standins/App.swift`.

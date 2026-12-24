@@ -8,9 +8,9 @@ extension AppModel {
     /// Hooks the calendar up to the library. Called once, at launch.
     func connectCalendar() {
         calendar.start()
-        calendar.saveSettings = { [weak self] settings in
-            guard let services = self?.services else { return }
-            try await services.catalog.saveCalendarSettings(settings)
+        calendar.saveSettings = { [weak self] edited, shown in
+            guard let services = self?.services else { throw CancellationError() }
+            return try await services.catalog.saveCalendarSettings(edited, changedFrom: shown)
         }
         calendar.readLibraryAgain = { [weak self] in
             await self?.reloadSpaces()
@@ -26,7 +26,7 @@ extension AppModel {
         }
     }
 
-    /// The library's spaces or settings were read again: the calendar follows, and opens once a space from
+    /// The library's spaces and settings were read again: the calendar follows, and opens once a space from
     /// Elenath 0.1 that had its name was renamed.
     func calendarSnapshotChanged(_ snapshot: LibrarySnapshot) {
         calendar.libraryChanged(spaces: snapshot.spaces, calendarSettings: snapshot.calendarSettings)

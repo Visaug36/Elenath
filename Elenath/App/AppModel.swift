@@ -61,7 +61,7 @@ final class AppModel {
     private(set) var spaces: [Space] = [] {
         didSet {
             if spaces != oldValue {
-                calendar.libraryChanged(spaces: spaces, calendarSettings: calendar.calendarSettings)
+                calendar.spacesChanged(spaces)
             }
         }
     }
@@ -546,10 +546,14 @@ final class AppModel {
     /// Reads the spaces again after one was added, changed or removed, in Elenath or in Finder.
     func reloadSpaces() async {
         guard let services, state == .ready else { return }
+        let session = librarySession
         do {
             let snapshot = try await services.catalog.open()
+            // Another library can be open by now, and nothing of this one belongs to it.
+            guard session == librarySession else { return }
             apply(snapshot)
         } catch DocumentStoreError.missing {
+            guard session == librarySession else { return }
             // The library folder itself is gone.
             let path = services.root.path
             closeLibrary()

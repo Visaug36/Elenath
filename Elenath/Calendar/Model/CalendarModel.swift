@@ -56,8 +56,14 @@ final class CalendarModel {
     /// Set when events.json was lost with nothing to bring it back from and an empty calendar started;
     /// the UI shows an alert, then sets false.
     var startedOverLostFile = false
-    /// The last save failure; the UI shows an alert, then sets nil.
-    var saveError: String? = nil
+    /// Why changes aren't saved. One alert shows both, because the calendar and its settings are in two files, and neither
+    /// failure hides the other.
+    var saveError: String? {
+        let messages = [calendarSaveError, settingsSaveError].compactMap { $0 }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n\n")
+    }
+    private var calendarSaveError: String? = nil
+    private var settingsSaveError: String? = nil
     /// The calendar's folder (`<library>/Calendar`), while `.ready`.
     private(set) var rootURL: URL? = nil
     let isDemo: Bool
@@ -68,9 +74,14 @@ final class CalendarModel {
 
     /// The library's spaces, kept current by `AppModel`.
     private(set) var spaces: [Space] = []
-    /// Elenath's calendar settings from library.json: each subject's home.
+    /// Elenath's calendar settings: each subject's home. They are what library.json said last (`savedSettings`), with
+    /// the changes on top that aren't saved yet.
     private(set) var calendarSettings = CalendarSettings() {
-        didSet { eventFilesMayHaveChanged?(false) }
+        didSet {
+            if calendarSettings != oldValue {
+                eventFilesMayHaveChanged?(false)
+            }
+        }
     }
     /// Where the calendar is working: everywhere, or inside one space.
     private(set) var workplace: Workplace = .everywhere {
@@ -91,8 +102,10 @@ final class CalendarModel {
     var reach: CalendarReach {
         CalendarReach(workplace: workplace, spaces: spaces, settings: calendarSettings)
     }
-    /// Saves calendar settings into library.json; set by `AppModel`.
-    @ObservationIgnored var saveSettings: (@MainActor (CalendarSettings) async throws -> Void)? = nil
+    /// Saves what differs between `shown` and `edited` into library.json, and returns the settings it holds then. Throws
+    /// `CancellationError` when no library is open any more. Set by `AppModel`.
+    @ObservationIgnored var saveSettings:
+        (@MainActor (_ edited: CalendarSettings, _ shown: CalendarSettings) async throws -> CalendarSettings)? = nil
     /// Reads library.json again, whose settings then arrive through `libraryChanged`; set by `AppModel`.
     @ObservationIgnored var readLibraryAgain: (@MainActor () async -> Void)? = nil
     /// Shows the calendar in the main window; set by `AppModel`.
@@ -169,8 +182,17 @@ final class CalendarModel {
     @ObservationIgnored private var saveQueue: CalendarSaveQueue?
     /// Numbers every snapshot handed to the save queue, retries included.
     @ObservationIgnored private var saveNumber = 0
-    /// Calendar settings on their way to library.json: how many saves of them haven't finished.
-    @ObservationIgnored private var settingsSavesInProgress = 0
+    /// The calendar settings that library.json held when it was last read or saved. While `calendarSettings` are others,
+    /// a change isn't saved.
+    @ObservationIgnored private var savedSettings = CalendarSettings()
+    /// While a save of the settings is on its way: what would be shown if nothing had been changed here since it began.
+    @ObservationIgnored private var settingsBeingSaved: CalendarSettings? = nil
+    /// The library that these settings are from.
+    @ObservationIgnored private var settingsLibraryID: LibraryID? = nil
+    /// The `loadGeneration` that `saveChangedSettings()` is at work for. Work for an older one ends by itself.
+    @ObservationIgnored private var settingsSaveGeneration: Int? = nil
+    /// Whether the user has to hear of it when the settings can't be saved: once after a change, or after Try Again.
+    @ObservationIgnored private var tellsOfUnsavedSettings = false
     @ObservationIgnored private var lastFinishedSaveNumber = 0
     @ObservationIgnored private var occurrenceCache = OccurrenceCache()
     @ObservationIgnored private var cacheStamp: CacheStamp?
@@ -215,7 +237,14 @@ final class CalendarModel {
 
     /// Set by `AppModel` while it moves the library to another folder: no changes until the calendar has
     /// reopened there, so no save lands in a folder that is being moved.
-    var isMovingLibrary = false
+    var isMovingLibrary = false {
+        didSet {
+            // The library stayed where it was, or closes now, which ends this at once.
+            if oldValue, !isMovingLibrary {
+                saveChangedSettings()
+            }
+        }
+    }
 
     // MARK: - Navigation
 
@@ -629,11 +658,15 @@ final class CalendarModel {
 
     // MARK: - Saving
 
-    /// Whether a change hasn't finished saving (successfully or not) yet: one of the calendar, or a subject's home.
-    var hasPendingSaves: Bool { isSavingCalendar || settingsSavesInProgress > 0 }
+    /// Whether a change hasn't finished saving (successfully or not) yet: one of the calendar, or a subject's home. One
+    /// that couldn't be saved and stands doesn't count.
+    var hasPendingSaves: Bool { isSavingCalendar || isSavingSettings }
 
     /// Whether events.json hasn't got the latest change yet.
     private var isSavingCalendar: Bool { lastFinishedSaveNumber < saveNumber }
+
+    /// Whether `saveChangedSettings()` is at work for the library that is open.
+    private var isSavingSettings: Bool { settingsSaveGeneration == loadGeneration }
 
     /// Waits until every change has been saved, or `timeout` passes.
     func finishPendingSaves(timeout: Duration) async {
@@ -647,9 +680,11 @@ final class CalendarModel {
         }
     }
 
-    /// Saves the current library again, after a failed save.
+    /// Saves the current library again, after a failed save, and the settings that aren't saved yet.
     func retrySave() {
-        saveError = nil
+        showsSaveError = false
+        tellsOfUnsavedSettings = true
+        saveChangedSettings()
         guard canEdit else { return }
         scheduleSave()
     }
@@ -667,7 +702,8 @@ final class CalendarModel {
         get { saveError != nil }
         set {
             if !newValue {
-                saveError = nil
+                calendarSaveError = nil
+                settingsSaveError = nil
             }
         }
     }
@@ -720,7 +756,7 @@ final class CalendarModel {
             isReadOnly = true
             saveQueue = nil
         }
-        saveError = CalendarMessages.saveFailed(error)
+        calendarSaveError = CalendarMessages.saveFailed(error)
     }
 
     /// events.json was changed outside Elenath and nobody had read it, so nothing was saved over it: reads it and shows
@@ -742,7 +778,7 @@ final class CalendarModel {
             saveQueue = queue
             lastFinishedSaveNumber = saveNumber
             guard let load else {
-                saveError = CalendarMessages.changesStillOpen
+                calendarSaveError = CalendarMessages.changesStillOpen
                 return
             }
             guard !load.isNew else {
@@ -751,7 +787,8 @@ final class CalendarModel {
             }
             takeIn(load)
             // A calendar from a newer version can't be changed again.
-            saveError = CalendarMessages.saveFailed(load.isReadOnly ? DocumentStoreError.readOnly : .changedOnDisk)
+            calendarSaveError = CalendarMessages.saveFailed(
+                load.isReadOnly ? DocumentStoreError.readOnly : .changedOnDisk)
         }
     }
 
@@ -762,8 +799,10 @@ final class CalendarModel {
     func open(libraryRoot: URL, libraryID: LibraryID, safetyDirectory: URL, snapshot: LibrarySnapshot) {
         loadGeneration += 1
         let generation = loadGeneration
+        showsSaveError = false
+        state = .loading
         spaces = snapshot.spaces
-        calendarSettings = snapshot.calendarSettings
+        openSettings(snapshot.calendarSettings, libraryID: libraryID)
         workplace = .everywhere
         saveQueue = nil
         store = nil
@@ -771,7 +810,6 @@ final class CalendarModel {
             closeCalendar(as: .nameTakenBySpace(space))
             return
         }
-        state = .loading
         let store = CalendarStore(
             libraryRoot: libraryRoot, libraryID: libraryID, safetyDirectory: safetyDirectory,
             knownCalendarID: snapshot.calendarSettings.calendarID, fileSystem: LocalFileSystem(),
@@ -804,22 +842,27 @@ final class CalendarModel {
         closeCalendar(as: .closed)
     }
 
-    /// The library's spaces or calendar settings changed (a space was sealed, renamed, added or trashed,
-    /// or a home was set). What may be read follows at once.
+    /// library.json was read again: its spaces and the calendar settings in it. What may be read follows at once.
     ///
-    /// Settings that are still on their way to library.json stay: their save waits for a library that is being read,
-    /// and what was read then is older.
-    func libraryChanged(spaces: [Space], calendarSettings: CalendarSettings) {
+    /// The settings are never older than `savedSettings`. Reading and saving them take turns in the catalog, and each
+    /// answer comes straight to the main actor, so the answers arrive in that order.
+    func libraryChanged(spaces: [Space], calendarSettings read: CalendarSettings) {
+        spacesChanged(spaces)
+        // A closed calendar gets its settings when it opens. These can be another library's.
+        guard state != .closed else { return }
+        takeIn(read)
+        settleDamagedSettings()
+        saveChangedSettings()
+    }
+
+    /// The library's spaces changed: one was sealed, renamed, added or trashed. What may be read follows at once.
+    func spacesChanged(_ spaces: [Space]) {
         if spaces != self.spaces {
             self.spaces = spaces
-        }
-        if settingsSavesInProgress == 0, calendarSettings != self.calendarSettings {
-            self.calendarSettings = calendarSettings
         }
         if case .space(let id) = workplace, !spaces.contains(where: { $0.id == id }) {
             workplace = .everywhere
         }
-        settleDamagedSettings()
     }
 
     /// Calendar settings found damaged in library.json (`CalendarSettings.isDamaged`) are settled for the
@@ -828,8 +871,7 @@ final class CalendarModel {
         guard canEdit, calendarSettings.isDamaged else { return }
         var updated = calendarSettings
         guard updated.settleDamage(subjects: library.subjects.map(\.id)) else { return }
-        calendarSettings = updated
-        persistSettings(updated)
+        changeSettings(to: updated)
     }
 
     /// events.json changed outside Elenath (Finder, a sync, another app): reads it again and shows it, unless
@@ -891,14 +933,14 @@ final class CalendarModel {
         clearSelectionIfGone()
     }
 
-    /// Gives a subject a home (or none), in library.json. Not an undo step, like a space's settings.
+    /// Gives a subject a home (or none), in library.json. Not an undo step, like a space's settings. When it can't be
+    /// saved, it stays, and choosing the same home again tries again.
     func setHome(_ home: SubjectHome?, forSubject subject: UUID) {
         guard canEdit else { return }
         var updated = calendarSettings
         updated.setHome(home, forSubject: subject)
-        guard updated != calendarSettings else { return }
-        calendarSettings = updated
-        persistSettings(updated)
+        guard updated != calendarSettings || updated != savedSettings else { return }
+        changeSettings(to: updated)
     }
 
     /// Works inside a space, or everywhere again: what of each event's content may be read follows.
@@ -941,7 +983,6 @@ final class CalendarModel {
         rootURL = store.folder
         recoveryNotice = load.recovery
         startedOverLostFile = load.startedOverLostFile
-        saveError = nil
         selectedOccurrenceID = nil
         pendingEditorOccurrenceID = nil
         // Undo steps hold snapshots of the calendar that was open before.
@@ -970,32 +1011,90 @@ final class CalendarModel {
             changed = true
         }
         guard changed else { return }
-        calendarSettings = updated
-        persistSettings(updated)
+        changeSettings(to: updated)
     }
 
-    private func persistSettings(_ updated: CalendarSettings) {
-        guard let saveSettings else { return }
-        settingsSavesInProgress += 1
-        Task {
-            var failure: (any Error)?
-            do {
-                try await saveSettings(updated)
-            } catch {
-                let reason = String(describing: error)
-                logger.error("Could not save the calendar settings: \(reason, privacy: .private)")
-                failure = error
-            }
-            settingsSavesInProgress -= 1
-            guard let failure else { return }
-            if (failure as? DocumentStoreError) == .changedOnDisk {
-                // A save still on its way holds this change too, and says how it went. After the last one, the settings
-                // that were refused give way to those in the file: `libraryChanged` keeps them until then.
-                guard settingsSavesInProgress == 0 else { return }
-                await readLibraryAgain?()
-            }
-            saveError = CalendarMessages.settingsSaveFailed(failure)
+    // MARK: - Settings in library.json
+
+    /// Starts with the settings of the library that opens. When it is the one that was open before (it was moved, or its
+    /// drive came back), what isn't saved yet stays on top. Another library never gets that.
+    private func openSettings(_ read: CalendarSettings, libraryID: LibraryID) {
+        if libraryID != settingsLibraryID {
+            settingsLibraryID = libraryID
+            // Nothing that was shown for the library before is a change to this one.
+            savedSettings = calendarSettings
+            settingsBeingSaved = nil
+            tellsOfUnsavedSettings = false
         }
+        takeIn(read)
+        // Nobody hears any more how a save ended that was on its way when the library closed.
+        settingsBeingSaved = nil
+        saveChangedSettings()
+    }
+
+    /// library.json holds these settings now. What it doesn't hold yet is shown on top of them: first what a save on its
+    /// way changes, then what was changed here since it began. A home that was set back since then counts as a change
+    /// too, though library.json may say the same.
+    private func takeIn(_ settings: CalendarSettings) {
+        var shown = settings.applying(changesFrom: savedSettings, to: settingsBeingSaved ?? calendarSettings)
+        if let before = settingsBeingSaved {
+            settingsBeingSaved = shown
+            shown = shown.applying(changesFrom: before, to: calendarSettings)
+        }
+        savedSettings = settings
+        if shown != calendarSettings {
+            calendarSettings = shown
+        }
+    }
+
+    private func changeSettings(to updated: CalendarSettings) {
+        calendarSettings = updated
+        tellsOfUnsavedSettings = true
+        saveChangedSettings()
+    }
+
+    /// Saves the settings that aren't saved yet: one save at a time, and round again for what was changed meanwhile. When
+    /// that fails the changes stay, shown and unsaved, until this is called again. Nothing is saved while the library
+    /// moves, or while none is open: what was on its way when it closed has to be known when it opens again.
+    private func saveChangedSettings() {
+        guard state != .closed, !isMovingLibrary, !isSavingSettings, calendarSettings != savedSettings, let saveSettings
+        else { return }
+        let generation = loadGeneration
+        settingsSaveGeneration = generation
+        Task {
+            var wasRefused = false
+            // After every wait another library can be open, with settings and saves of its own.
+            while generation == loadGeneration, calendarSettings != savedSettings {
+                settingsBeingSaved = calendarSettings
+                do {
+                    let saved = try await saveSettings(calendarSettings, savedSettings)
+                    guard generation == loadGeneration else { return }
+                    takeIn(saved)
+                    wasRefused = false
+                } catch DocumentStoreError.changedOnDisk where !wasRefused {
+                    // Nobody has read library.json as it is now. Read again, it comes back through `libraryChanged`.
+                    guard generation == loadGeneration else { return }
+                    wasRefused = true
+                    await readLibraryAgain?()
+                } catch {
+                    guard generation == loadGeneration else { return }
+                    settingsNotSaved(error)
+                    break
+                }
+            }
+            guard generation == loadGeneration else { return }
+            settingsBeingSaved = nil
+            settingsSaveGeneration = nil
+        }
+    }
+
+    private func settingsNotSaved(_ error: any Error) {
+        guard !(error is CancellationError) else { return }
+        let reason = String(describing: error)
+        logger.error("Could not save the calendar settings: \(reason, privacy: .private)")
+        guard tellsOfUnsavedSettings, calendarSettings != savedSettings else { return }
+        tellsOfUnsavedSettings = false
+        settingsSaveError = CalendarMessages.settingsSaveFailed(error)
     }
 
     // MARK: - Clock

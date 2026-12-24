@@ -61,7 +61,7 @@ extension DemoLibrary {
                 settings.setHome(SubjectHome(space: space.id, folder: path), forSubject: subject.id)
             }
         }
-        try await catalog.saveCalendarSettings(settings)
+        try await catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings())
 
         // Files in a few events' folders: one sealed (the shift's), two in Uni.
         let expander = OccurrenceExpander(displayTimeZone: timeZone)

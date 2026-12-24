@@ -14,7 +14,7 @@ TAKEN = [
     ("Elenath/App/DemoSelfCheck.swift", "DemoSelfCheck", ["step", "settle", "waitFor", "check", "say"]),
     ("Elenath/App/DemoSelfCheck+Calendar.swift", "DemoSelfCheck", [
         "calendarChangesOutside", "libraryChangesOutside", "spaceChangesOutside", "newerCalendarArrives",
-        "jsonObject", "setReadable", "holdWatcher", "releaseWatcher", "closeAlerts"]),
+        "jsonObject", "homeInFile", "setReadable", "holdWatcher", "releaseWatcher", "closeAlerts"]),
 ]
 
 

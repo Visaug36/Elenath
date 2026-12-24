@@ -1154,8 +1154,7 @@ public struct CalendarSettings: Hashable, Sendable {
     public func applying(changesFrom shown: CalendarSettings, to edited: CalendarSettings) -> CalendarSettings
     public func written(into settings: inout [String: JSONValue])
 }
-// LibraryCatalog: calendarSettings(), saveCalendarSettings(_:changedFrom:); saveCalendarSettings(_:) saves whole
-// settings, compared with what library.json says by then; LibrarySnapshot.calendarSettings
+// LibraryCatalog: calendarSettings(), saveCalendarSettings(_:changedFrom:); LibrarySnapshot.calendarSettings
 ```
 
 - A subject without a home, and an event without a subject, have **no home**: never sealed, and their notes
@@ -1308,21 +1307,36 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   newest wins) into `CalendarStore`, and tells its observers (`FilesController`, `NotificationsController`)
   what changed. `AppModel+Calendar` opens it with the library and gives it the spaces, the calendar settings
   from library.json and the window's undo manager.
-- **A home that was just chosen is newer than what is read.** Its save waits its turn in the catalog, behind an `open()`
-  that is running, and that one returns the homes as they were. So while settings are on their way to library.json,
-  `CalendarModel` keeps its own. Quitting and moving the library wait for them, as for events.json.
-- **A change that was refused is made again by the user**, in what the file says now. A save throws `changedOnDisk` when
-  its file changed and nobody had read it, and so does every later one until the file was read. So the app reads it at
-  once, shows what it read, and only then says that the change wasn't saved:
+- **A home stays as the user chose it until it is saved.** The one before it may not be sealed. What `CalendarModel`
+  shows (`calendarSettings`) is what library.json said last (`savedSettings`), with the changes on top that aren't saved
+  yet. A change is unsaved while the two differ.
+  - *Whatever is read* goes under those changes (`CalendarSettings.applying(changesFrom:to:)`): a home that another Mac
+    gave another subject arrives, and one that was chosen here isn't put back. What is read is never older than
+    `savedSettings`, because reading and saving take turns in the catalog, and it answers in that order.
+  - *During a save* they are two layers: what the save changes, and what was changed here since it began
+    (`settingsBeingSaved` tells them apart). So a home that is set back meanwhile counts as a change too, though
+    library.json may say the same at that moment. The same holds when the library closes during the save and is opened
+    again, because nobody hears then how the save ended.
+  - *Saving* is a loop: one save at a time, and round again for what was changed meanwhile. Every change starts it, Try
+    Again does, and so does each reading of the library.
+  - *A save that is refused* with `changedOnDisk` has the library read again (`CalendarModel.readLibraryAgain`, which
+    `AppModel` sets to `reloadSpaces()`) and is made once more. Nobody has to choose again, because it is known what was
+    changed.
+  - *When it fails*, for the second time in a row or for another reason, the loop ends and the change stands. The user is
+    told once about each change; what starts the loop again by itself only logs. `saveError` has one message for
+    events.json and one for the settings, and the alert shows both.
+  - *Quitting and moving the library* wait for the loop, not for a change that stands. No loop starts while the library
+    moves or none is open; one does when the move has failed and when a library opens. A library that is opened again, also
+    in another place, still has the change on top; another library never gets it.
+- **Any other change that was refused is made again by the user**, in what the file says now. A save throws
+  `changedOnDisk` when its file changed and nobody had read it, and so does every later one until the file was read. So
+  the app reads it at once, shows what it read, and only then says that the change wasn't saved:
   - *events.json:* `CalendarModel` reads it when the newest save was refused too, and counts that save as finished only
     afterwards. What it read is always shown: from then on the store saves over it. So nothing is saved while it reads,
     and a change made meanwhile goes with the refused one. When the file can't be read, the changes stay open, and Try
     Again has the store look at the file first.
-  - *The calendar's settings* in library.json: `CalendarModel.readLibraryAgain`, which `AppModel` sets to
-    `reloadSpaces()`. It is called when no save of them is on its way any more, because `CalendarModel` keeps its own
-    settings until then, and those are the ones that were refused.
-  - *Any other change to the library or a space:* `AppModel.changeFailed(_:)` reads the library again before the step
-    ends, so the next step starts from what the files say.
+  - *A change to the library or a space:* `AppModel.changeFailed(_:)` reads the library again before the step ends, so
+    the next step starts from what the files say.
 - **A calendar read from the disk while it is open** is shown by one function, `CalendarModel.takeIn(_:)`, after a refused
   save and after a change the watcher saw: undo steps of the calendar shown before are dropped, the observers hear
   `restored`, and a selection that is gone is cleared. It takes in another calendar put in the file's place too, which the

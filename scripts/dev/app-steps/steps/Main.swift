@@ -7,7 +7,7 @@ import os
     @MainActor static func main() async {
         let folder = URL(filePath: CommandLine.arguments[1], directoryHint: .isDirectory)
         let text = CommandLine.arguments.dropFirst(2).first ?? ""
-        let chosen = allSteps.filter { text.isEmpty || $0.name.contains(text) }
+        let chosen = (calendarSteps + homeSteps).filter { text.isEmpty || $0.name.contains(text) }
         var failed: [String] = []
         for (number, step) in chosen.enumerated() {
             do {
@@ -32,23 +32,15 @@ import os
         try files.createDirectory(at: safety)
         _ = try await DemoLibrary.write(
             to: root, safetyDirectory: safety, now: Date(), timeZone: .current, fileSystem: files)
-        let catalog = LibraryCatalog(
-            root: root, safetyDirectory: safety, fileSystem: files, timeSource: SystemTimeSource())
-        let snapshot = try await catalog.open()
 
         let calendar = CalendarModel(options: LaunchOptions(), settings: AppSettings(), defaults: .standard)
         let model = AppModel(calendar: calendar)
         let undoManager = UndoManager()
         calendar.undoManager = undoManager
         model.undoManager = undoManager
-        model.services = Services(catalog: catalog, root: root)
         model.connectCalendar()
-        model.apply(snapshot)
-        calendar.open(libraryRoot: root, libraryID: snapshot.id, safetyDirectory: safety, snapshot: snapshot)
         let check = DemoSelfCheck(model: model, safetyDirectory: safety)
-        try await check.waitFor("the calendar to open", seconds: 30) {
-            calendar.state == .ready && !calendar.hasPendingSaves
-        }
+        try await check.openLibrary(at: root)
 
         os.onError = nil
         NSApp.windows[0].attachedSheet = nil

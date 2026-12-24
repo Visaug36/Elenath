@@ -542,9 +542,15 @@ changes are still open in Elenath. Try again in a moment.", with Try Again.
 **A calendar that changed outside Elenath** while its file couldn't be read: a change made in Elenath isn't saved over
 it. The calendar is shown as it is on the disk, and the alert says "Your calendar was changed outside Elenath, so your
 latest change couldn't be saved. The calendar is shown as it is now. Make your change again." When the file still can't
-be read, the change stays open and the alert is the one above. A subject's home is in the library file. There the alert
-says "Elenath couldn't save the calendar's settings. The library file was changed outside Elenath. Make your change
-again.", and the home is shown as it is in the file.
+be read, the change stays open and the alert is the one above.
+
+**A subject's home that isn't saved yet** stays as the user chose it. It is in the library file. When that one changed
+outside Elenath, nobody has to choose again: Elenath reads the file and saves the home in what it says now, without a
+word. When it can't be saved, the alert says "Elenath couldn't save the calendar's settings.", then why (for a file that
+can't be read "Elenath couldn't read the library file just now."), then "Your changes are still open in Elenath. Try
+again in a moment.", with Try Again. It says so once for each change. When the calendar's own file can't be saved either,
+one alert says both, a blank line apart, and Try Again tries both. Elenath also tries again by itself whenever it reads
+the library, and when the user chooses the same home again.
 
 **Notifications** (drawn by macOS): Ithil's. Title "Physics Lecture in 10 min", body "14:00 – 15:30 · Room B204 ·
 4 files", the "Open Files" action. The same for sealed events. Identifiers start with `elenath.alert.`.

@@ -41,7 +41,7 @@ public struct RecoveryReport: Hashable, Sendable {
     public var recoveredSavedAt: Date?
     /// Where the damaged file was set aside; nil when it was missing.
     public var damagedFileMovedTo: URL?
-    /// Whether the document isn't the backup as it was: `DocumentStore.load(restoring:)` changed it.
+    /// Whether the document isn't the copy as it was: `DocumentStore.load(restoring:)` changed it.
     public var wasChanged: Bool
 
     public init(source: Source, recoveredSavedAt: Date?, damagedFileMovedTo: URL?, wasChanged: Bool = false) {
@@ -88,8 +88,9 @@ public struct DocumentLoad<Document: VersionedDocument>: Hashable, Sendable {
 /// everything throws `unavailable` and changes nothing.
 public actor DocumentStore<Document: VersionedDocument> {
     /// The folder the document belongs to: the library folder, or a space's folder.
-    public nonisolated let owner: URL
+    public private(set) var owner: URL
 
+    private let metadataFolderName: String
     private let safetyDirectory: URL
     private var knownDocumentID: UUID?
     private let fileSystem: any FileSystem
@@ -97,10 +98,17 @@ public actor DocumentStore<Document: VersionedDocument> {
     private let backupInterval: TimeInterval
     private let maxBackups: Int
 
-    private let metadataFolder: URL
-    private let file: URL
-    private let backupsFolder: URL
     private let log = CoreLog(category: "DocumentStore")
+
+    private var metadataFolder: URL {
+        owner.appending(component: metadataFolderName, directoryHint: .isDirectory)
+    }
+    private var file: URL {
+        metadataFolder.appending(component: Document.fileName, directoryHint: .notDirectory)
+    }
+    private var backupsFolder: URL {
+        metadataFolder.appending(component: LibraryLayout.backupsFolderName, directoryHint: .isDirectory)
+    }
 
     /// Set when the file was written by a newer Elenath.
     private var isReadOnly = false
@@ -139,17 +147,13 @@ public actor DocumentStore<Document: VersionedDocument> {
         maxBackups: Int
     ) {
         self.owner = owner
+        self.metadataFolderName = metadataFolderName
         self.safetyDirectory = safetyDirectory
         self.knownDocumentID = knownDocumentID
         self.fileSystem = fileSystem
         self.timeSource = timeSource
         self.backupInterval = backupInterval
         self.maxBackups = maxBackups
-        let metadataFolder = owner.appending(component: metadataFolderName, directoryHint: .isDirectory)
-        self.metadataFolder = metadataFolder
-        self.file = metadataFolder.appending(component: Document.fileName, directoryHint: .notDirectory)
-        self.backupsFolder = metadataFolder.appending(
-            component: LibraryLayout.backupsFolderName, directoryHint: .isDirectory)
     }
 
     // MARK: - Loading
@@ -163,6 +167,10 @@ public actor DocumentStore<Document: VersionedDocument> {
     /// A backup can be older than the last save, the safety copy is the newest state. `change` is applied to a document
     /// from a backup before it is written, so that the file never holds what must not come back, even when nothing
     /// else can be written afterwards. A changed document goes to the safety copy too, like a save.
+    ///
+    /// A folder copied in Finder has the backups of its original. So when no id was known and it comes from the newest
+    /// backup, it can be another document's, and so can the safety copy under it: what comes from that copy is changed
+    /// too, and nothing is written over it. Whoever makes sure of the id calls `writeSafetyCopy(of:)`.
     ///
     /// Throws `missing` when there's nothing to load (or `owner` is missing), `unreadable` when
     /// the file is damaged and nothing could be recovered (it is then left untouched), `newerSchema` for a
@@ -210,7 +218,8 @@ public actor DocumentStore<Document: VersionedDocument> {
         }
         var restored = winner.decoded
         var data = winner.data
-        if !winner.isSafetyCopy {
+        // Without a known id the safety copy was found by a backup's, and can be another document's.
+        if !winner.isSafetyCopy || knownDocumentID == nil {
             change(&restored.document)
         }
         let wasChanged = restored.document != winner.decoded.document
@@ -230,7 +239,7 @@ public actor DocumentStore<Document: VersionedDocument> {
             try fileSystem.createDirectory(at: metadataFolder)
             try fileSystem.writeAtomically(data, to: file)
             written = data
-            if wasChanged {
+            if wasChanged, restored.document.documentID == knownDocumentID {
                 writeSafetyCopy(data, documentID: restored.document.documentID)
             }
         } catch {
@@ -312,11 +321,37 @@ public actor DocumentStore<Document: VersionedDocument> {
         }
     }
 
+    /// Writes only the safety copy, for a document that `load(restoring:)` changed under an id that wasn't known, once
+    /// it is certain that the id is its own. The copy there can be as old as the backup that the document came from. A
+    /// failure is only logged.
+    public func writeSafetyCopy(of document: Document) {
+        do {
+            let data = try DocumentCodec.encode(document, savedAt: timeSource.now)
+            writeSafetyCopy(data, documentID: document.documentID)
+        } catch {
+            log.error("Could not encode the safety copy", private: String(describing: error))
+        }
+    }
+
     /// Makes the next save look at the file first, as after a `load()` that failed. For whoever can fail before getting
     /// to `load()`: the file can change just the same without anyone reading it.
     public func lookBeforeSaving() {
         isReadOnly = false
         beforeSaving = .compare
+    }
+
+    // MARK: - Going on with the same file
+
+    /// Goes on in `folder`, which is the owner under a new name. The file went with it, so everything the store knows
+    /// about the file still holds: its version, its schema and what to do before saving.
+    public func goOn(in folder: URL) {
+        owner = folder
+    }
+
+    /// Goes on with the document under an id of its own, which the next save writes. The rest of what the store knows
+    /// still holds. The safety copy is looked for under the new id: the one under the old id is another document's.
+    public func goOn(as documentID: UUID) {
+        knownDocumentID = documentID
     }
 
     // MARK: - Helpers

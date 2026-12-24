@@ -234,7 +234,7 @@ public struct RecoveryReport: Hashable, Sendable {
     public var source: Source
     public var recoveredSavedAt: Date?
     public var damagedFileMovedTo: URL?
-    public var wasChanged: Bool                      // load(restoring:) changed what the backup held
+    public var wasChanged: Bool                      // load(restoring:) changed what the copy held
 }
 public struct DocumentLoad<Document: VersionedDocument>: Sendable {
     public var document: Document
@@ -251,7 +251,10 @@ public actor DocumentStore<Document: VersionedDocument> {
     public func load(restoring change: @Sendable (inout Document) -> Void = { _ in }) throws -> DocumentLoad<Document>
     public func create(_ document: Document) throws    // refuses when the file already exists
     public func save(_ document: Document) throws
+    public func writeSafetyCopy(of document: Document) // once the id that a restored document came with is certain
     public func lookBeforeSaving()                     // the next save looks first, as after a load() that failed
+    public func goOn(in folder: URL)                   // the owner has a new name; what the store knows still holds
+    public func goOn(as documentID: UUID)              // the same for a document that gets an id of its own
 }
 
 public enum LibraryFolderPolicy {                      // Ithil's RootFolderPolicy, for ".elenath"
@@ -278,8 +281,11 @@ public enum LibraryPathClassifier {
   `load(restoring:)` hands the caller a document restored from one first. The file gets the changed document in the
   one write that restores it, so it never holds what must not come back, even when that is the last write that
   works. A changed document goes to the safety copy too, like a save, and `RecoveryReport.wasChanged` tells of it.
-  The safety copy is the newest state, so what comes from it is never changed. It is restored byte for byte, and so
-  is a backup that needs no change.
+  The safety copy is the newest state, so what comes from it isn't changed. It is restored byte for byte, and so is a
+  backup that needs no change. A safety copy under an id the store didn't know is another matter: a folder copied in
+  Finder has the backups of its original, so the id in the newest one, and the safety copy under it, can be another
+  document's. What comes from that copy is changed too, and nothing is written over it until whoever settles the ids
+  says so (`writeSafetyCopy(of:)`).
 - **A file that can't be read just now isn't damaged.** Damage is bytes that were read and don't decode, or a
   link, a folder or a pipe in the file's place, which certainly holds no settings (a link itself is set aside,
   and what it points at is never read or touched). When reading a file fails (a disk error, no permission, a file
@@ -292,8 +298,8 @@ public enum LibraryPathClassifier {
   makes the store read-only. A file that can be read is saved over only when it is the version the store knows.
   Otherwise `save(_:)` throws `changedOnDisk` and writes nothing, and so does every later one, until a `load()` works.
   Whoever can fail before getting to `load()` calls `lookBeforeSaving()` first: `CalendarStore`, and the catalog for
-  its spaces, which it reads after library.json. A store that never tried to load looks only for a damaged or a newer
-  file: a renamed space saves that way on purpose.
+  its spaces, which it reads after library.json. A space keeps the store its folder was read or adopted with, also when
+  it is renamed (`goOn(in:)`) or gets an id of its own (`goOn(as:)`): a new one would know nothing about the file.
 - **An older backup never takes the place of a newer copy.** The safety copy is the newest state. While it is there, or
   may be, and can't be read, `load()` throws `unavailable` instead of restoring a backup, and nothing is set aside or
   written. It is skipped only when it is missing for certain (asked from the root of the disk, since a new Mac has no
@@ -360,16 +366,22 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
 - **A space restored from a backup is sealed** in the write that restores it (`load(restoring:)`), since the backup
   can be older than the last sealing. So it stays sealed when nothing more can be written, in a read-only library
   too, and when its settings are only read for a change. `sealedByDefault` lists it if the backup had it unsealed.
+  The same goes for a space that comes from a safety copy while its folder isn't on record: the copy can be another
+  space's. When `open()` has settled who has which id, it writes the safety copies of the restored spaces in that list,
+  never of a stand-in, and only then records the folders.
 - **Two folders with one id.** A stand-in for settings that weren't read has the id recorded for its folder's name,
   and folders can have been renamed in Finder since. So a space that was read keeps its id over a stand-in,
   whichever comes first. The stand-in gets another id, which `open()` writes into folders.json and into no
   space.json. Of two that were read (a folder copied in Finder), the one Elenath knew keeps the id, and the other
   gets a new one in its space.json. Only `open()` settles this: `update(_:changedFrom:)` throws `unavailable`,
   writing nothing, when the settings it reads have the id of another stand-in.
+- **A new space is in library.json before it has a folder.** `createSpace` saves the order with the new id first. When
+  that throws, nothing was made and nothing in memory changed, so the space can be made again under the same name. An
+  id without a folder does no harm there: a space in the Trash keeps its place the same way.
 - **Settings that can't be read just now** (`DocumentStoreError.unavailable`): `open()` passes the error on for
-  library.json. Until it works, a change to library.json or to a space throws `changedOnDisk` when its file isn't the
-  version the catalog knows, such as a space.json that another Mac sealed. A space's gives a sealed stand-in, listed
-  in `sealedByDefault`, and its space.json is left alone.
+  library.json. Until it works, a change to library.json or to a space, renamed or not, throws `changedOnDisk` when
+  its file isn't the version the catalog knows, such as a space.json that another Mac sealed. A space's gives a sealed
+  stand-in, listed in `sealedByDefault`, and its space.json is left alone.
   The catalog remembers that the stand-in isn't what the file says, also when the space is renamed or needs an id
   of its own (which is then not written). `update(_:changedFrom:)` reads the settings first and throws, writing
   nothing, while they still can't be read. Then it changes in them only what the user changed in the stand-in, so

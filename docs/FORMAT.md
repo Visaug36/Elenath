@@ -174,7 +174,7 @@ When `calendar` or `calendar.homes` isn't an object, every subject's home counts
   symbol by default) the first time it opens the library.
 - **Sealed fails closed.** If a `space.json` is missing or damaged, Elenath restores it from its newest backup
   or safety copy and says so. If nothing can be restored, the space counts as sealed until you decide, so its
-  content is never shown elsewhere by mistake. A space restored from a backup (not from the safety copy,
+  content is never shown elsewhere by mistake. A space restored from a backup (not from its own safety copy,
   which is always current) is sealed too until you decide, since the backup may be older than the last time
   the space was sealed. Sealing or unsealing a space backs its `space.json` up at once.
 - **Copied folders.** Two folders with the same `id` in `space.json` are a folder copied in Finder. The

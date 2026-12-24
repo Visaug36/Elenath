@@ -23,7 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   once it can. A space whose settings can't be read stays sealed meanwhile, and keeps its color, description and
   keywords when you decide.
 - **Nothing is saved over a settings file or a calendar that changed while Elenath couldn't read it.** It reads the file
-  first, so a space sealed on another Mac meanwhile stays sealed.
+  first, so a space sealed on another Mac meanwhile stays sealed, also when you rename it here.
+- **A copy of a sealed space, made in Finder, stays sealed when its settings are lost.** They used to come back from the
+  original's, which may be open by now.
+- **A new space that can't be added to your library leaves nothing behind**, so you can make it again under the same name.
 - **An older backup no longer takes the place of a newer copy** that can't be read for a moment.
 - **A space brought back from a backup is sealed on the disk at once**, not a moment later, so it can't open by itself
   if something goes wrong in between.

@@ -231,7 +231,7 @@ struct DocumentStoreTests {
         let files = FaultyFileSystem(failingWritesUnder: fixture.metadata)
         files.allowWrites(1)
 
-        let loaded = try await fixture.store(fileSystem: files).load { $0.spaces = [] }
+        let loaded = try await fixture.store(knownID: document.documentID, fileSystem: files).load { $0.spaces = [] }
         #expect(loaded.document.spaces.isEmpty)
         #expect(loaded.document.settings == document.settings)
         #expect(loaded.recovery?.wasChanged == true)

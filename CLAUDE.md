@@ -213,6 +213,17 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2b (2026-12-24): a file nobody read is never saved over.**
+  - `DocumentStore` knows one version of its file, the hash of the bytes it last read or wrote. After a `load()` that failed,
+    whatever the reason, the next save looks first: another version throws `DocumentStoreError.changedOnDisk` and
+    nothing is written until a `load()` works. Whoever can fail before getting to `load()` calls `lookBeforeSaving()`.
+  - The safety copy is the newest state. While it is there, or may be, and can't be read, no older backup is restored.
+  - The check found that a rename forgets the version, because the catalog gives the space a fresh store. The user wants
+    small pieces saved at once, and 2b stands on its own, so that is a chunk of its own: 2e.
+- **Fully local, still (user, 2026-12-24):** "i want elenath fully locally uk so this should change nothing". A Documents
+  folder that macOS keeps in iCloud Drive changes nothing in the plan or its order. Elenath can't stop macOS from
+  uploading what is in such a folder; the user was told, and how to keep the library elsewhere. Before part 7 of PLAN.md
+  (iCloud Drive as a supported place) starts, ask whether they still want it.
 - **A chunk has to fit one helper (2026-12-24).** 2b was four faults in ten files: its helper had filled its memory with
   reading before it wrote a line, and then the usage limit ran out. A job names the few files it needs, holds the design
   already worked out, and is cut where the tests change place (the core here, the app on CI). 2b is the core now, 2d
@@ -744,12 +755,14 @@ Keep this section current. Newest first.
 
 ### Open items
 - The defaults listed under Decisions were shown to the user on 2026-11-11. They stand unless the user changes them.
-- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives), and whether their Documents folder is kept in iCloud Drive (part 7 of PLAN.md starts from the answer).
+- Waiting for: the user's diagnostics report from 0.3.0 on macOS 27 (it comes first when it arrives).
 - Needs a check on a real Mac (CI can't do it): Does the on-device model answer from the sandboxed, ad-hoc-signed app? Do the folder bookmarks and the notification permission survive installing a new ad-hoc-signed build over the old one? Phase 6 widens the diagnostics report for these.
 - In phase 6: `[[Space/Title]]` links after a space folder is renamed in Finder; vectors in one block of memory, scored with one matrix product and refreshed by note (review C, 9 and 5); search by meaning beyond Apple's models (on the new benchmark, 34% shown in the first five, with 4.0 strays per unrelated question). Related shows nothing for Lecture 7 in the demo on the runner, in every crash check of this phase: tuned with the settings in 6.6.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash
+  check for the first time since 2026-12-22 (6 min 29 s). Next: 2e, then 2d and 2c.
 - 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux, and the build, its tests and the screenshots on macOS 27).
   Chunk 2a too (731 core tests). The jobs of the chunks up to 18 are worked out in `plan/`. Next: 2b.
 - 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this

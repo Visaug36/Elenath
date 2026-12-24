@@ -59,7 +59,7 @@ Checked on 2026-12-22:
   - How all this behaves on the user's own Mac is **UNVERIFIED**: their diagnostics report from 0.3.0 hasn't
     arrived.
 
-Phase 6 so far. All of it is on the branch and green on CI, except the crash check at the head (see below):
+Phase 6 so far. All of it is on the branch and green on CI (last full run: `b6df427`, the crash check included):
 
 - **6.1, macOS 27 only:** deployment target 27.0, arm64 only. Every workflow runs on `xcode-27` with the newest
   stable Xcode, picked by `scripts/ci/select-xcode.sh` (no betas, no release candidates).
@@ -222,12 +222,9 @@ Full revisions, and the SHA-256 of each `model.safetensors` (each file downloade
 
 ## Half done, broken or waiting
 
-1. **The crash check hasn't run since `cee349e`** (2026-12-22). GitHub had no Mac free for it eight times in a row.
-   It had a job of its own; since 2026-12-23 it is the last step of "Build and test", so one Mac is enough. What
-   changed in it since it last ran: the diagnostics run without their benchmark
-   (`Diagnostics.run(model:includingBenchmark: false)`), and the limit in `scripts/selfcheck/run.sh` went from 600 to
-   900 s. That it fits the new limit is **UNVERIFIED**: the one job got no Mac at its first two tries either
-   (`120210c`, `64a19eb`).
+1. **The crash check** is the last step of "Build and test" since 2026-12-23, so one Mac is enough for a run. It passed that
+   way at `b6df427` (6 min 29 s of its 900), with chunks 1 to 2a in it. When GitHub has no Mac free, a run ends
+   without a result and says nothing about the code.
 2. **6.5 is under way.** Done: the four exports, checked on Linux; the contract (docs/ARCHITECTURE.md, "The
    bundled model (phase 6: being built)"); a text's role, `SentenceModel` and `SentenceBatches`. Not in the repo
    yet:

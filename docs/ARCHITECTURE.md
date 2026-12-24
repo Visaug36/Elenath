@@ -226,6 +226,7 @@ public enum DocumentStoreError: Error, Equatable, Sendable {
     case newerSchema(found: Int, supported: Int)     // never overwritten: opened read-only
     case unreadable(String)                          // damaged, and no good backup or safety copy
     case unavailable(String)                         // there, or may be, but can't be read just now
+    case changedOnDisk                               // save() after a failed load(): not the version the store knows
     case readOnly                                    // save() after a newerSchema load
 }
 public struct RecoveryReport: Hashable, Sendable {
@@ -250,6 +251,7 @@ public actor DocumentStore<Document: VersionedDocument> {
     public func load(restoring change: @Sendable (inout Document) -> Void = { _ in }) throws -> DocumentLoad<Document>
     public func create(_ document: Document) throws    // refuses when the file already exists
     public func save(_ document: Document) throws
+    public func lookBeforeSaving()                     // the next save looks first, as after a load() that failed
 }
 
 public enum LibraryFolderPolicy {                      // Ithil's RootFolderPolicy, for ".elenath"
@@ -282,8 +284,21 @@ public enum LibraryPathClassifier {
   link, a folder or a pipe in the file's place, which certainly holds no settings (a link itself is set aside,
   and what it points at is never read or touched). When reading a file fails (a disk error, no permission, a file
   iCloud can't deliver), what it holds isn't known, so `load()` and `save(_:)` throw `unavailable`, and nothing is
-  recovered, set aside, made or written. Trying again can work: the store refuses nothing for good, and a later
-  `save(_:)` checks the file again.
+  recovered, set aside, made or written. Trying again can work: a later `save(_:)` looks at the file again.
+- **Nothing is saved over a file nobody read.** The store knows one version of the file: the hash (`ContentHash`) of
+  the bytes it last read or wrote there, or none when a recovery couldn't write the file. After a `load()` that
+  failed, whatever the reason, the file can be another one that nobody has read (a sync, a restored copy). So the next
+  `save(_:)` looks first. It writes a file that is missing for certain, sets a damaged one aside, and a newer one
+  makes the store read-only. A file that can be read is saved over only when it is the version the store knows.
+  Otherwise `save(_:)` throws `changedOnDisk` and writes nothing, and so does every later one, until a `load()` works.
+  Whoever can fail before getting to `load()` calls `lookBeforeSaving()` first: `CalendarStore`, and the catalog for
+  its spaces, which it reads after library.json. A store that never tried to load looks only for a damaged or a newer
+  file: a renamed space saves that way on purpose.
+- **An older backup never takes the place of a newer copy.** The safety copy is the newest state. While it is there, or
+  may be, and can't be read, `load()` throws `unavailable` instead of restoring a backup, and nothing is set aside or
+  written. It is skipped only when it is missing for certain (asked from the root of the disk, since a new Mac has no
+  folder of safety copies yet), when it was read and makes no sense, or when a link, a folder or a pipe is in its
+  place.
 - **Missing has to be certain.** A file counts as missing only when the folder it would be in was listed without
   it or, when that folder isn't there either, when the owner was listed without that folder
   (`FileSystem.isThere(_:inside:)`, which `CalendarStore` asks too). Otherwise `load()`, `create(_:)` and `save(_:)`
@@ -352,7 +367,9 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   gets a new one in its space.json. Only `open()` settles this: `update(_:changedFrom:)` throws `unavailable`,
   writing nothing, when the settings it reads have the id of another stand-in.
 - **Settings that can't be read just now** (`DocumentStoreError.unavailable`): `open()` passes the error on for
-  library.json. A space's gives a sealed stand-in, listed in `sealedByDefault`, and its space.json is left alone.
+  library.json. Until it works, a change to library.json or to a space throws `changedOnDisk` when its file isn't the
+  version the catalog knows, such as a space.json that another Mac sealed. A space's gives a sealed stand-in, listed
+  in `sealedByDefault`, and its space.json is left alone.
   The catalog remembers that the stand-in isn't what the file says, also when the space is renamed or needs an id
   of its own (which is then not written). `update(_:changedFrom:)` reads the settings first and throws, writing
   nothing, while they still can't be read. Then it changes in them only what the user changed in the stand-in, so
@@ -1064,8 +1081,10 @@ public enum CalendarStoreError { case nameTakenBySpace, notAFolder }
   library folder is never recreated.
 - **An events.json that can't be read just now**, or that may be there but can't be seen, throws
   `DocumentStoreError.unavailable`, in a read-only library too: no calendar is made, recovered or written, none is
-  shown as empty (which would cancel its alerts), and it opens as it was once the file can be read. A `save` after a
-  failed `load` throws the same way until then.
+  shown as empty (which would cancel its alerts), and it opens as it was once the file can be read. After a `load` that
+  failed, also one that didn't get as far as events.json (the library folder was gone for a moment), a `save` looks at
+  the file first: it throws `unavailable` while the file can't be read, and `changedOnDisk` when it isn't the version
+  Elenath knows.
 - **Backups, the safety copy and recovery** are `DocumentStore`'s: `SafetyCopies/<library id>/` holds the
   calendar's safety copy as `<calendar id>.json`, beside the spaces'. The calendar's id is kept in
   library.json (`CalendarSettings.calendarID`), so the safety copy is found when the calendar's own

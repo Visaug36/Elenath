@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   damaged one and put an older copy in its place. Now it says that it couldn't read it, changes nothing, and reads it
   once it can. A space whose settings can't be read stays sealed meanwhile, and keeps its color, description and
   keywords when you decide.
+- **Nothing is saved over a settings file or a calendar that changed while Elenath couldn't read it.** It reads the file
+  first, so a space sealed on another Mac meanwhile stays sealed.
+- **An older backup no longer takes the place of a newer copy** that can't be read for a moment.
 - **A space brought back from a backup is sealed on the disk at once**, not a moment later, so it can't open by itself
   if something goes wrong in between.
 - **In a library opened read-only, a calendar that can't be read** no longer looks empty, which would have cancelled its

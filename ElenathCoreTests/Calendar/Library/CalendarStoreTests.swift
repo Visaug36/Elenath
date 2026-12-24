@@ -332,6 +332,35 @@ struct CalendarStoreTests {
         #expect(fixture.names(in: "Calendar/.ithil") == ["backups", "events.json"])
     }
 
+    /// A reload can fail before it gets to events.json, and another version can have come by the time the calendar
+    /// is saved.
+    @Test func aCalendarThatChangedWhileTheLibraryWasGoneIsNotSavedOver() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let store = fixture.calendarStore()
+        _ = try await store.load()
+        var calendar = CalendarFixtures.sampleCalendar()
+        try await store.save(calendar)
+
+        let away = fixture.folder.child("Away")
+        try FileManager.default.moveItem(at: fixture.root, to: away)
+        await #expect(throws: DocumentStoreError.missing) { try await store.load() }
+        try FileManager.default.moveItem(at: away, to: fixture.root)
+        var other = calendar
+        other.events.removeLast()
+        try DocumentCodec.encode(other, savedAt: fixture.clock.now).write(
+            to: fixture.url("Calendar/.ithil/events.json"))
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        calendar.events.removeFirst()
+        await #expect(throws: DocumentStoreError.changedOnDisk) { try await store.save(calendar) }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        #expect(try await store.load().document == other)
+        try await store.save(calendar)
+        #expect(try await fixture.calendarStore().load().document == calendar)
+    }
+
     @Test func aMissingLibraryIsNeverRecreated() async throws {
         let fixture = try await LibraryFixture()
         defer { fixture.remove() }

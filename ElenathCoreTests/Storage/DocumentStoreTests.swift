@@ -267,7 +267,7 @@ struct DocumentStoreTests {
         #expect(!TestFiles.exists(fixture.safety))
     }
 
-    @Test func undecodableBackupsAreSkipped() async throws {
+    @Test func undecodableCopiesAreSkipped() async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         let store = fixture.store(backupInterval: 0)
@@ -277,7 +277,7 @@ struct DocumentStoreTests {
         fixture.clock.advance(by: 60)
         document.spaces.append(SpaceID())
         try await store.save(document)
-        try FileManager.default.removeItem(at: fixture.safety)
+        try Data("garbage".utf8).write(to: fixture.safetyCopy(of: document))
         let broken = fixture.backups.appending(component: "library-20270101-000000.json", directoryHint: .notDirectory)
         try Data("garbage".utf8).write(to: broken)
         try Data("garbage".utf8).write(to: fixture.file)
@@ -485,7 +485,7 @@ struct DocumentStoreTests {
         #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
     }
 
-    /// The calendar saves again after a reload that failed, so a store never refuses for good.
+    /// The calendar saves again after a reload that failed, when the file is still the one it knows.
     @Test(arguments: [false, true])
     func aSaveOverAFileThatCannotBeReadFailsUntilItCan(afterALoad: Bool) async throws {
         let fixture = try Fixture()
@@ -516,6 +516,144 @@ struct DocumentStoreTests {
         #expect(TestFiles.names(in: fixture.metadata) == ["library.json", "backups"])
         let newest = try #require(fixture.backupNames.last)
         #expect(try Data(contentsOf: fixture.backups.appending(component: newest)) == current)
+    }
+
+    /// How a `load()` fails while another version of the file arrives.
+    enum FailedLoad: CaseIterable {
+        /// The file can't be read for a moment.
+        case unreadable
+        /// The same, at the first `load()` of the store, which therefore knows no version at all.
+        case unreadableAtFirst
+        /// The library folder is gone for a moment.
+        case folderGone
+    }
+
+    @Test(arguments: FailedLoad.allCases)
+    func aFileThatChangedUnreadIsNotSavedOver(failure: FailedLoad) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let files = UnreadableFileSystem(base: LocalFileSystem())
+        let store = fixture.store(knownID: document.documentID, fileSystem: files)
+        if failure != .unreadableAtFirst {
+            _ = try await store.load()
+        }
+        if failure == .folderGone {
+            try await Self.loadWhileTheFolderIsGone(store, in: fixture)
+        } else {
+            files.forbid("library.json")
+            let caught = await #expect(throws: DocumentStoreError.self) { try await store.load() }
+            #expect(storeErrorIsUnavailable(caught))
+            files.allow("library.json")
+        }
+        // From a sync, or a copy the user put back.
+        var other = document
+        other.settings["later"] = .string("from another Mac")
+        try DocumentCodec.encode(other, savedAt: fixture.clock.now).write(to: fixture.file)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        document.spaces.append(SpaceID())
+        for _ in 0..<2 {
+            await #expect(throws: DocumentStoreError.changedOnDisk) { try await store.save(document) }
+            #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        }
+        #expect(try await store.load().document == other)
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+    }
+
+    private static func loadWhileTheFolderIsGone(
+        _ store: DocumentStore<LibraryDocument>, in fixture: Fixture
+    ) async throws {
+        let away = fixture.folder.child("Away")
+        try FileManager.default.moveItem(at: fixture.owner, to: away)
+        await #expect(throws: DocumentStoreError.missing) { try await store.load() }
+        try FileManager.default.moveItem(at: away, to: fixture.owner)
+    }
+
+    /// How the version a store knows got into the file.
+    enum Writing: CaseIterable {
+        case created, saved, restored
+    }
+
+    @Test(arguments: Writing.allCases)
+    func aFileTheStoreWroteItselfIsSavedOverAfterAFailedLoad(writing: Writing) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let store = fixture.store()
+        var document = Self.sample()
+        try await store.create(document)
+        switch writing {
+        case .created:
+            break
+        case .saved:
+            document.spaces.append(SpaceID())
+            try await store.save(document)
+        case .restored:
+            try Data("damaged".utf8).write(to: fixture.file)
+            #expect(try await store.load().recovery != nil)
+        }
+        let aside = TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") }
+        try await Self.loadWhileTheFolderIsGone(store, in: fixture)
+
+        document.spaces.append(SpaceID())
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+        // Replaced, not set aside as damaged.
+        #expect(TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") } == aside)
+    }
+
+    /// The safety copy is the newest state. A backup in its place would bring back what was changed since.
+    @Test(arguments: [false, true], [false, true])
+    func anOlderBackupNeverTakesThePlaceOfASafetyCopy(fileIsMissing: Bool, copyIsSeen: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        if fileIsMissing {
+            try FileManager.default.removeItem(at: fixture.file)
+        } else {
+            try Data("damaged".utf8).write(to: fixture.file)
+        }
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        let folders = UnlistableFileSystem(base: LocalFileSystem())
+        let files = UnreadableFileSystem(base: folders)
+        let copy = fixture.safetyCopy(of: document)
+        if copyIsSeen {
+            files.forbid(copy.lastPathComponent)
+        } else {
+            files.hide(copy.lastPathComponent)
+            folders.forbid("Safety")
+        }
+
+        // With a change to what comes from a backup, which would go to the safety copy too.
+        let store = fixture.store(knownID: document.documentID, fileSystem: files)
+        let caught = await #expect(throws: DocumentStoreError.self) { try await store.load { $0.settings = [:] } }
+        #expect(storeErrorIsUnavailable(caught))
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        files.allow(copy.lastPathComponent)
+        folders.allow("Safety")
+        let loaded = try await store.load { $0.settings = [:] }
+        #expect(loaded.document == document)
+        #expect(loaded.recovery?.source == .safetyCopy(copy))
+    }
+
+    /// A new Mac has no folder of safety copies yet, and what isn't a file holds no settings.
+    @Test(arguments: [Impostor?.none, .link, .brokenLink, .folder, .pipe])
+    func aBackupComesBackWhereThereIsNoSafetyCopy(impostor: Impostor?) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        let current = fixture.folder.child("current.json")
+        try FileManager.default.moveItem(at: fixture.file, to: current)
+        try FileManager.default.removeItem(at: fixture.safety)
+        if let impostor {
+            try FileManager.default.createDirectory(at: fixture.safety, withIntermediateDirectories: false)
+            try impostor.take(fixture.safetyCopy(of: document), pointingAt: current)
+        }
+        let loaded = try await fixture.store(knownID: document.documentID).load()
+        #expect(loaded.document.spaces == Array(document.spaces.dropLast()))
+        #expect(loaded.recovery != nil)
     }
 
     /// What the disk says about a file that is there but can't be looked at.

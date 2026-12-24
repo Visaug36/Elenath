@@ -1129,4 +1129,33 @@ struct LibraryCatalogTests {
         #expect(opened.spaces == [uni])
         #expect(opened.recoveries.isEmpty)
     }
+
+    /// `open()` can fail on library.json before it gets to the spaces, whose settings can have changed just the same.
+    @Test func aSpaceSealedElsewhereIsNotUnsealedAfterTheLibraryFileCouldNotBeRead() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.open()
+        files.forbidOnce(".elenath/library.json")
+        await #expect(throws: DocumentStoreError.self) { try await catalog.open() }
+        // The space's file is still the one the catalog knows.
+        var edited = uni
+        edited.symbol = "star"
+        #expect(try await catalog.update(edited, changedFrom: uni) == edited)
+
+        let file = fixture.spaceFile("Uni")
+        var sealed = try DocumentCodec.decode(SpaceDocument.self, from: Data(contentsOf: file)).document
+        sealed.sealed = true
+        try DocumentCodec.encode(sealed, savedAt: fixture.clock.now).write(to: file)
+        files.forbidOnce(".elenath/library.json")
+        await #expect(throws: DocumentStoreError.self) { try await catalog.open() }
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        await #expect(throws: DocumentStoreError.changedOnDisk) {
+            try await catalog.update(uni, changedFrom: edited)
+        }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        #expect(try await catalog.open().spaces.first?.isSealed == true)
+    }
 }

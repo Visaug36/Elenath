@@ -46,8 +46,9 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
   - Coordinator, docs only: `HANDOFF.md`, `CLAUDE.md` (status). No absolute paths, nothing personal.
 - [x] **2.** A settings or calendar file that can't be read for a moment is left alone. No older copy takes its place. (here)
 - [x] **2a.** A space brought back from a backup is sealed on disk at once, and a space that can't be read never takes another's identity. (here)
-- [ ] **2b.** Nothing is saved over a settings or calendar file that changed while it couldn't be read, and an older backup never takes the place of a newer copy. (here)
-  - Found by the checks of chunks 2 and 2a. The job: `plan/02b.md`.
+- [x] **2b.** Nothing is saved over a settings or calendar file that changed while it couldn't be read, and an older backup never takes the place of a newer copy. (here)
+- [ ] **2e.** The same when a space was renamed in between, and a space that couldn't be made leaves nothing behind. (here)
+  - Found by the check of 2b. The job: `plan/02e.md`.
 - [ ] **2d.** Elenath reads such a file again by itself, and tells you when a change has to be made again. A space you seal is sealed in the calendar at once. (here, Mac)
   - The app's half of 2b. The job: `plan/02d.md`. Before chunk 3, which uses its waits.
 - [ ] **2c.** Elenath recognizes a space's folder even after you renamed it in Finder, also when its settings are damaged. (here)
@@ -202,6 +203,8 @@ A first estimate on this machine: Apple's model puts the right note in its first
 
 ## 7. iCloud Drive as a safe home
 
+**Before this part, ask the user whether they still want it:** on 2026-12-24 they said that Elenath is to be fully local.
+
 - [ ] **66.** The rules for iCloud, written down first. (here)
   - icloud-storage 3.1 to 3.11 into `docs/ARCHITECTURE.md`, `docs/FORMAT.md`, `docs/DESIGN.md`.
 - [ ] **67.** Elenath can tell "only in iCloud" from "missing" and "damaged". (here, Mac)
@@ -269,3 +272,8 @@ be made safe, the app and the README say so and recommend Time Machine instead.
   - an "Update Links" offer is forgotten when you quit
   - a note moved between spaces in Finder gets no such offer
   - one event that can't be read makes the whole calendar file unreadable (nothing is lost)
+
+Found while building, and small enough to wait until after 0.3.1 too:
+
+- a library file that is damaged while its safety copy can't be read for good (two faults at once) keeps the library closed.
+  Elenath could offer its newest backup then (check of 2b).

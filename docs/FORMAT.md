@@ -197,13 +197,15 @@ used elsewhere, to offer the space as a place to file something. Its folder name
   `library-yyyyMMdd-HHmmss.json` or `space-yyyyMMdd-HHmmss.json` (UTC; `-2`, `-3`… within one second), at most
   once every 15 minutes. The newest 50 are kept.
 - **Safety copy.** The same bytes are written into Elenath's container (see "Outside the library").
-- **Recovery.** A missing or damaged file is replaced by the newest backup or safety copy that can be read.
+- **Recovery.** A missing or damaged file is replaced by the newest backup or safety copy that makes sense.
   The damaged file is kept beside it as `library.corrupt-yyyyMMdd-HHmmss.json` or
-  `space.corrupt-yyyyMMdd-HHmmss.json`. Elenath tells you what it did.
+  `space.corrupt-yyyyMMdd-HHmmss.json`. Elenath tells you what it did. While the safety copy is there and can't be
+  read, nothing is replaced: every backup may be older.
 - **A file that can't be read just now** (a disk error, no permission, a file iCloud can't deliver) isn't damaged,
   and one is only missing when its folder could be listed without it. Until it can be read, nothing is restored,
-  set aside or written, and a space whose `space.json` can't be read counts as sealed. A link or a folder in the
-  file's place is damage: it is set aside, and a link is never followed.
+  set aside or written, and a space whose `space.json` can't be read counts as sealed. If it changed meanwhile, Elenath
+  reads it before it saves over it. A link or a folder in the file's place is damage: it is set aside, and a link is
+  never followed.
 - **Newer versions.** A file whose `schemaVersion` is higher than the reader knows is never changed. A newer
   `library.json` makes the whole library read-only; a newer `space.json` makes that space read-only.
 - **Older versions** are migrated in memory and written in the current schema at the next save, after a

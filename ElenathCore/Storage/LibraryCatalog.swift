@@ -170,6 +170,10 @@ public actor LibraryCatalog {
     /// just now: nothing was changed, and trying again can work. A library.json from a newer Elenath opens
     /// read-only.
     public func open() async throws -> LibrarySnapshot {
+        // This can fail on library.json, before it gets to the spaces, and their settings can change meanwhile.
+        for entry in entries.values {
+            await entry.store.lookBeforeSaving()
+        }
         var recoveries: [RecoveryReport] = []
         do {
             let load = try await libraryStore.load()
@@ -295,6 +299,9 @@ public actor LibraryCatalog {
     /// `DocumentStoreError.unavailable` and writes nothing. It does the same when they have the id of another
     /// stand-in, which opening the library again settles. Afterwards the space has the id in its file. With nothing
     /// changed, as after a rename, the settings stay unread and nothing is written.
+    ///
+    /// After an `open()` that failed, settings that aren't the version the catalog knows are never written over: this
+    /// throws `DocumentStoreError.changedOnDisk` until the library opens again.
     @discardableResult
     public func update(_ edited: Space, changedFrom shown: Space? = nil) async throws -> Space {
         let library = try editableLibrary()

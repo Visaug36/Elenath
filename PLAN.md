@@ -46,8 +46,10 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
   - Coordinator, docs only: `HANDOFF.md`, `CLAUDE.md` (status). No absolute paths, nothing personal.
 - [x] **2.** A settings or calendar file that can't be read for a moment is left alone. No older copy takes its place. (here)
 - [x] **2a.** A space brought back from a backup is sealed on disk at once, and a space that can't be read never takes another's identity. (here)
-- [ ] **2b.** Nothing is written over a settings or calendar file that changed and hasn't been read yet, and a seal takes effect at once even then. (here, Mac)
-  - Found by the check of chunk 2. The job: `plan/02b.md`.
+- [ ] **2b.** Nothing is saved over a settings or calendar file that changed while it couldn't be read, and an older backup never takes the place of a newer copy. (here)
+  - Found by the checks of chunks 2 and 2a. The job: `plan/02b.md`.
+- [ ] **2d.** Elenath reads such a file again by itself, and tells you when a change has to be made again. A space you seal is sealed in the calendar at once. (here, Mac)
+  - The app's half of 2b. The job: `plan/02d.md`. Before chunk 3, which uses its waits.
 - [ ] **2c.** Elenath recognizes a space's folder even after you renamed it in Finder, also when its settings are damaged. (here)
   - Found while building 2a. The job: `plan/02c.md`. Before chunk 3, which changes the same record.
 - [ ] **3.** If the library folder can't be read for a moment, Elenath says so and forgets no space. (here, Mac)

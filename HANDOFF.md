@@ -226,7 +226,8 @@ Full revisions, and the SHA-256 of each `model.safetensors` (each file downloade
    It had a job of its own; since 2026-12-23 it is the last step of "Build and test", so one Mac is enough. What
    changed in it since it last ran: the diagnostics run without their benchmark
    (`Diagnostics.run(model:includingBenchmark: false)`), and the limit in `scripts/selfcheck/run.sh` went from 600 to
-   900 s.
+   900 s. That it fits the new limit is **UNVERIFIED**: the one job got no Mac at its first two tries either
+   (`120210c`, `64a19eb`).
 2. **6.5 is under way.** Done: the four exports, checked on Linux; the contract (docs/ARCHITECTURE.md, "The
    bundled model (phase 6: being built)"); a text's role, `SentenceModel` and `SentenceBatches`. Not in the repo
    yet:

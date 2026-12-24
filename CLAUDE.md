@@ -213,6 +213,10 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **A chunk has to fit one helper (2026-12-24).** 2b was four faults in ten files: its helper had filled its memory with
+  reading before it wrote a line, and then the usage limit ran out. A job names the few files it needs, holds the design
+  already worked out, and is cut where the tests change place (the core here, the app on CI). 2b is the core now, 2d
+  the app. What a helper has written is only in the container until it is committed, and a restart loses it.
 - **Chunk 2a (2026-12-23): what comes from a backup is changed before it is written.** `DocumentStore.load(restoring:)` seals a
   restored space in the one write that restores it. A space whose settings were read keeps its id over a stand-in, and
   "missing" is decided in one place (`FileSystem.isThere(_:inside:)`), for the calendar too. Building it showed that a

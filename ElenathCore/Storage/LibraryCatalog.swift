@@ -85,6 +85,10 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
 /// elsewhere by mistake. A file that merely can't be read just now is left alone, and read before the user's
 /// decision is written (`update(_:changedFrom:)`).
 ///
+/// **One change at a time.** `create`, `open` and every function that changes something wait for the disk in the
+/// middle, so they take turns, in the order they were called: each works with what the one before it left. None of them
+/// calls another one, which would wait forever. Functions that only read, and `ensureInbox()`, don't wait for a turn.
+///
 /// All disk work happens on the actor. Nothing is created, written, moved or trashed outside `root`,
 /// except the safety copies in `safetyDirectory`.
 public actor LibraryCatalog {
@@ -104,6 +108,11 @@ public actor LibraryCatalog {
     private var entries: [SpaceID: Entry] = [:]
     /// What `update(_:changedFrom:)` restored, for the next `open()` to report.
     private var unreportedRecoveries: [RecoveryReport] = []
+    /// `create`, `open` or one change at a time.
+    private let turns = TurnQueue()
+
+    /// How many calls are waiting for their turn now; for the tests.
+    var waitingTurnCount: Int { turns.waitingCount }
 
     private struct Entry {
         var space: Space
@@ -156,6 +165,8 @@ public actor LibraryCatalog {
     /// the folder already holds a library, or when that can't be told just now
     /// (`DocumentStoreError.unavailable`).
     public func create(id: LibraryID = LibraryID()) async throws -> LibrarySnapshot {
+        await turns.begin()
+        defer { turns.end() }
         let document = LibraryDocument(id: id)
         try await libraryStore.create(document)
         library = document
@@ -172,6 +183,8 @@ public actor LibraryCatalog {
     /// just now: nothing was changed, and trying again can work. A library.json from a newer Elenath opens
     /// read-only.
     public func open() async throws -> LibrarySnapshot {
+        await turns.begin()
+        defer { turns.end() }
         // This can fail on library.json, before it gets to the spaces, and their settings can change meanwhile.
         for entry in entries.values {
             await entry.store.lookBeforeSaving()
@@ -261,6 +274,8 @@ public actor LibraryCatalog {
     /// up at once, as a space's seal is: a subject's home decides what is sealed, and a library recovered
     /// from a backup must not have forgotten it.
     public func saveCalendarSettings(_ settings: CalendarSettings) async throws {
+        await turns.begin()
+        defer { turns.end() }
         var library = try editableLibrary()
         let changed = CalendarSettings(from: library.settings) != settings
         settings.written(into: &library.settings)
@@ -281,6 +296,8 @@ public actor LibraryCatalog {
         keywords: [String] = [],
         id: SpaceID = SpaceID()
     ) async throws -> Space {
+        await turns.begin()
+        defer { turns.end() }
         var library = try editableLibrary()
         let folderName = try freeSpaceName(name)
         let folder = root.appending(component: folderName, directoryHint: .isDirectory)
@@ -302,8 +319,7 @@ public actor LibraryCatalog {
         do {
             try await store.create(document)
             await store.goOn(in: folder)
-            // The name can have been taken meanwhile. From here on nothing waits, so no other call can take it or find
-            // the folder before the catalog knows the space.
+            // The name can have been taken in Finder meanwhile.
             try checkSpaceNameIsFree(folderName)
             try fileSystem.moveItem(at: unfinished, to: folder)
         } catch {
@@ -333,6 +349,8 @@ public actor LibraryCatalog {
     /// throws `DocumentStoreError.changedOnDisk` until the library opens again.
     @discardableResult
     public func update(_ edited: Space, changedFrom shown: Space? = nil) async throws -> Space {
+        await turns.begin()
+        defer { turns.end() }
         let library = try editableLibrary()
         guard var entry = entries[edited.id] else { throw LibraryCatalogError.unknownSpace }
         guard !entry.space.isReadOnly else { throw LibraryCatalogError.readOnly }
@@ -365,6 +383,8 @@ public actor LibraryCatalog {
     /// Renames a space's folder. The name is made safe first; a name already taken is refused. Links that
     /// name the space are the caller's to rewrite, in the same undo step.
     public func renameSpace(_ id: SpaceID, to name: String) async throws -> Space {
+        await turns.begin()
+        defer { turns.end() }
         let library = try editableLibrary()
         guard var entry = entries[id] else { throw LibraryCatalogError.unknownSpace }
         guard !entry.space.isReadOnly else { throw LibraryCatalogError.readOnly }
@@ -387,13 +407,15 @@ public actor LibraryCatalog {
         entry.space.name = newName
         entries[id] = entry
         writeKnownFolders(of: library.id)
-        // Last, because the catalog can be asked for something else while this waits.
+        // Last, because what only reads doesn't wait for this call, and has to find the folder under its new name.
         await entry.store.goOn(in: newFolder)
         return entry.space
     }
 
     /// Sets the order of the spaces in the sidebar. Spaces left out keep their place after the ones named.
     public func reorderSpaces(_ order: [SpaceID]) async throws {
+        await turns.begin()
+        defer { turns.end() }
         var library = try editableLibrary()
         var seen = Set<SpaceID>()
         var result: [SpaceID] = []
@@ -407,6 +429,8 @@ public actor LibraryCatalog {
     /// Moves a space's whole folder to the Trash and returns where it went, when the file system says.
     /// Its place in the sidebar order is kept, so putting the folder back restores it where it was.
     public func trashSpace(_ id: SpaceID) async throws -> URL? {
+        await turns.begin()
+        defer { turns.end() }
         _ = try editableLibrary()
         guard let entry = entries[id] else { throw LibraryCatalogError.unknownSpace }
         let folder = root.appending(component: entry.space.name, directoryHint: .isDirectory)
@@ -418,7 +442,9 @@ public actor LibraryCatalog {
 
     /// Puts a space's folder back from the Trash: the undo of `trashSpace`. If its name is taken by now
     /// it gets a number. Open the library again afterwards to see it.
-    public func restoreSpace(from trashed: URL, named name: String) throws {
+    public func restoreSpace(from trashed: URL, named name: String) async throws {
+        await turns.begin()
+        defer { turns.end() }
         _ = try editableLibrary()
         guard fileSystem.isDirectory(at: trashed) else { throw NoteStoreError.cannotPutBack(name) }
         let taken = Set(

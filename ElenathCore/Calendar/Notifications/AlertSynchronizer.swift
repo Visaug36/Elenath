@@ -33,13 +33,11 @@ public struct AlertSyncResult: Hashable, Sendable {
 public actor AlertSynchronizer {
     private let scheduler: any NotificationScheduling
     private let planner: AlertPlanner
-    /// Whether a sync or cancel is running.
-    private var isBusy = false
-    /// Calls waiting for their turn, oldest first.
-    private var waitingTurns: [CheckedContinuation<Void, Never>] = []
+    /// One sync or cancel at a time.
+    private let turns = TurnQueue()
 
     /// How many calls are waiting for their turn now; for the tests.
-    var waitingTurnCount: Int { waitingTurns.count }
+    var waitingTurnCount: Int { turns.waitingCount }
 
     public init(scheduler: any NotificationScheduling, planner: AlertPlanner) {
         self.scheduler = scheduler
@@ -54,8 +52,8 @@ public actor AlertSynchronizer {
     /// notifications is never exceeded on the way. If scheduling throws, the next sync tries again.
     @discardableResult
     public func sync(library: CalendarDocument, now: Date) async throws -> AlertSyncResult {
-        await beginTurn()
-        defer { endTurn() }
+        await turns.begin()
+        defer { turns.end() }
         let planned = planner.plan(library, now: now)
         let reported = await scheduler.pendingAlertIdentifiers()
         let pending = Self.ownIdentifiers(reported)
@@ -76,35 +74,12 @@ public actor AlertSynchronizer {
     /// Waits for a running sync to finish first, so nothing it schedules survives the cancel. A later
     /// `sync(library:now:)` schedules everything again.
     public func cancelAll() async {
-        await beginTurn()
-        defer { endTurn() }
+        await turns.begin()
+        defer { turns.end() }
         let reported = await scheduler.pendingAlertIdentifiers()
         let pending = Self.ownIdentifiers(reported)
         if !pending.isEmpty {
             await scheduler.cancel(identifiers: pending)
-        }
-    }
-
-    // MARK: - Turns
-
-    /// Returns when it is this call's turn: at once if nothing is running, otherwise after every call
-    /// that arrived earlier has finished.
-    private func beginTurn() async {
-        guard isBusy else {
-            isBusy = true
-            return
-        }
-        await withCheckedContinuation { continuation in
-            waitingTurns.append(continuation)
-        }
-    }
-
-    /// Hands the turn to the oldest waiting call, if any.
-    private func endTurn() {
-        if waitingTurns.isEmpty {
-            isBusy = false
-        } else {
-            waitingTurns.removeFirst().resume()
         }
     }
 

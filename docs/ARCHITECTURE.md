@@ -115,6 +115,11 @@ public struct CoreLog: Sendable {
 
 `CoreLog` has no way to log a dynamic value publicly, so the privacy rule can't be broken by accident.
 
+`TurnQueue` (internal) lets an actor do one thing at a time. A function that waits for something in the middle, and must
+not meet another one there, begins with `await turns.begin()` and `defer { turns.end() }`. The calls then run one after
+another, in the order they reached the actor. One that throws, or whose task was cancelled, hands its turn on. A function
+that has the turn never calls another one that asks for it. `LibraryCatalog` and `AlertSynchronizer` use it.
+
 ## Model (`ElenathCore/Model`): built
 
 ```swift
@@ -357,6 +362,11 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
 }
 ```
 
+- **One change at a time.** `create`, `open` and every function that changes something take turns (`TurnQueue`), because
+  they wait for the disk in the middle: a change to library.json is made in a copy of it, and `open()` puts what it has
+  read in the place of what the catalog knew. Each works with what the one before it left. Functions that only read
+  (`spaces()`, `calendarSettings()`, `url(for:in:isDirectory:)`, listings) and `ensureInbox()` don't wait. Finder and
+  other Macs know no turns: what they do can still come in the middle.
 - `open()` reads every visible top-level folder except `Inbox` as a space. A folder Elenath has never seen
   gets a `space.json` (not sealed). A `space.json` that can't be read or restored makes the space sealed and
   lists it in `sealedByDefault`; so does a `.space` folder that vanished from a space Elenath knows, when
@@ -381,8 +391,8 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
 - **A new space shows up only when it is complete.** `open()` takes a folder without settings for one made in Finder,
   which mixes, whatever the user asked for. So `createSpace` makes the folder as `.elenath/new-space-<id>`, where the
   watcher ignores it, writes its space.json there and moves it to its place in one step, where its store goes on
-  (`goOn(in:)`). The name is checked again right before the move, and nothing waits between that check and the
-  catalog's own record of the space. When any of it fails, the unfinished folder is removed and the error thrown. One
+  (`goOn(in:)`). The name is checked again right before the move, because it can have been taken in Finder
+  meanwhile. When any of it fails, the unfinished folder is removed and the error thrown. One
   that a crash left there does no harm: nothing reads it, and it goes along when the library is moved. `.elenath`
   itself is never made for it: a folder that has one is a library, so when the library has gone meanwhile,
   `createSpace` throws.
@@ -1275,6 +1285,9 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   newest wins) into `CalendarStore`, and tells its observers (`FilesController`, `NotificationsController`)
   what changed. `AppModel+Calendar` opens it with the library and gives it the spaces, the calendar settings
   from library.json and the window's undo manager.
+- **A home that was just chosen is newer than what is read.** Its save waits its turn in the catalog, behind an `open()`
+  that is running, and that one returns the homes as they were. So while settings are on their way to library.json,
+  `CalendarModel` keeps its own. Quitting and moving the library wait for them, as for events.json.
 - **Where it shows:** the `calendar` route (`CalendarDetailView`: Ithil's week and day grid, month, details,
   editor, files and search), the mini month and subjects in the sidebar under Calendar, `CalendarToolbar`
   while it's open, Up next on Today, the menu bar extra and Quick Capture's event line.

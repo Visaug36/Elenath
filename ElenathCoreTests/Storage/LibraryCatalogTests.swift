@@ -1357,7 +1357,7 @@ struct LibraryCatalogTests {
         #expect(try DocumentCodec.decode(LibraryDocument.self, from: library).document.spaces == [uni.id])
     }
 
-    /// Both ask for the name while neither has its folder yet.
+    /// The one that comes second waits its turn, and finds the name taken.
     @Test func twoSpacesMadeAtOnceDoNotGetTheSameFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }

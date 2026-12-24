@@ -129,8 +129,17 @@ extension DemoSelfCheck {
         let subject = Subject(name: "Self-check subject", color: .palette(.iris))
         try await calendarAct("add a subject") { calendar.addSubject(subject) }
         if let uni = model.spaces.first(where: { $0.name == "Uni" }) {
-            calendar.setHome(SubjectHome(space: uni.id), forSubject: subject.id)
-            try await settle(seconds: 0.5)
+            // The library is being read again at that moment, with the homes as they were. The new one stays.
+            let home = SubjectHome(space: uni.id)
+            var reading: Task<Void, Never>?
+            try await calendarAct("choose its home while the library is read") {
+                reading = Task { await self.model.reloadSpaces() }
+                calendar.setHome(home, forSubject: subject.id)
+            }
+            await reading?.value
+            try check(calendar.calendarSettings.homes[subject.id] == home, "reading the library took the home back")
+            await model.reloadSpaces()
+            try check(calendar.calendarSettings.homes[subject.id] == home, "the home isn't in library.json")
         }
         var renamed = subject
         renamed.name = "Self-check subject, renamed"

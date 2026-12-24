@@ -29,6 +29,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A new space that can't be finished never shows up.** Its folder used to stay when only its settings couldn't be saved, and
   it came back as a space that mixes, even when you had asked for a sealed one. Now nothing is left behind, and you can make
   the space again under the same name.
+- **Two changes to your library at the same moment are both kept.** One of them could be lost: a new space's place in the
+  sidebar, or a subject's home, and with it the seal on that subject's events. A space renamed while the library was being
+  read no longer gets its old name back.
+- **Quitting, and moving the library, wait until a subject's new home is saved.**
 - **An older backup no longer takes the place of a newer copy** that can't be read for a moment.
 - **A space brought back from a backup is sealed on the disk at once**, not a moment later, so it can't open by itself
   if something goes wrong in between.

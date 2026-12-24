@@ -167,6 +167,8 @@ final class CalendarModel {
     @ObservationIgnored private var saveQueue: CalendarSaveQueue?
     /// Numbers every snapshot handed to the save queue, retries included.
     @ObservationIgnored private var saveNumber = 0
+    /// Calendar settings on their way to library.json: how many saves of them haven't finished.
+    @ObservationIgnored private var settingsSavesInProgress = 0
     @ObservationIgnored private var lastFinishedSaveNumber = 0
     @ObservationIgnored private var occurrenceCache = OccurrenceCache()
     @ObservationIgnored private var cacheStamp: CacheStamp?
@@ -625,10 +627,13 @@ final class CalendarModel {
 
     // MARK: - Saving
 
-    /// Whether a change hasn't finished saving (successfully or not) yet.
-    var hasPendingSaves: Bool { lastFinishedSaveNumber < saveNumber }
+    /// Whether a change hasn't finished saving (successfully or not) yet: one of the calendar, or a subject's home.
+    var hasPendingSaves: Bool { isSavingCalendar || settingsSavesInProgress > 0 }
 
-    /// Waits until every change handed to the save queue has been written, or `timeout` passes.
+    /// Whether events.json hasn't got the latest change yet.
+    private var isSavingCalendar: Bool { lastFinishedSaveNumber < saveNumber }
+
+    /// Waits until every change has been saved, or `timeout` passes.
     func finishPendingSaves(timeout: Duration) async {
         let deadline = ContinuousClock.now + timeout
         while hasPendingSaves, ContinuousClock.now < deadline {
@@ -759,11 +764,14 @@ final class CalendarModel {
 
     /// The library's spaces or calendar settings changed (a space was sealed, renamed, added or trashed,
     /// or a home was set). What may be read follows at once.
+    ///
+    /// Settings that are still on their way to library.json stay: their save waits for a library that is being read,
+    /// and what was read then is older.
     func libraryChanged(spaces: [Space], calendarSettings: CalendarSettings) {
         if spaces != self.spaces {
             self.spaces = spaces
         }
-        if calendarSettings != self.calendarSettings {
+        if settingsSavesInProgress == 0, calendarSettings != self.calendarSettings {
             self.calendarSettings = calendarSettings
         }
         if case .space(let id) = workplace, !spaces.contains(where: { $0.id == id }) {
@@ -786,12 +794,12 @@ final class CalendarModel {
     /// a change of Elenath's own is still being saved (that save wins). Undo steps of the calendar shown
     /// before are dropped.
     func reloadFromDisk() {
-        guard state == .ready, !isReadOnly, !hasPendingSaves, let store else { return }
+        guard state == .ready, !isReadOnly, !isSavingCalendar, let store else { return }
         let generation = loadGeneration
         let session = librarySession
         Task {
             guard let load = try? await store.load() else { return }
-            guard generation == loadGeneration, session == librarySession, !hasPendingSaves else { return }
+            guard generation == loadGeneration, session == librarySession, !isSavingCalendar else { return }
             // A file from a newer version (through a synced folder) makes the calendar read-only, as at open:
             // a change made now couldn't be saved. A file recovered from a backup is said, as at open.
             if load.isReadOnly, !isReadOnly {
@@ -898,7 +906,9 @@ final class CalendarModel {
 
     private func persistSettings(_ updated: CalendarSettings) {
         guard let saveSettings else { return }
+        settingsSavesInProgress += 1
         Task {
+            defer { settingsSavesInProgress -= 1 }
             do {
                 try await saveSettings(updated)
             } catch {

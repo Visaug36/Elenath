@@ -52,8 +52,8 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2h.** A new space that can't be finished never shows up, so one you wanted sealed can't turn up open. (here)
 - [x] **2i.** Two changes to your library at the same moment are both kept. (here, Mac)
 - [x] **2d.** When your calendar or a settings file changed outside Elenath, you see it as it is now, and Elenath tells you to make your change again. (Mac)
-- [ ] **2j.** Saving a subject's home changes only that home, so two Macs changing homes don't undo each other. (here)
-  - Older faults, found by the check of 2d. The jobs: `plan/02j.md` and `plan/02k.md`.
+- [x] **2j.** Saving a subject's home changes only that home, so two Macs changing homes don't undo each other. (here)
+  - An older fault, found by the check of 2d. The app uses it from 2k on: `plan/02k.md`.
 - [ ] **2k.** A subject's home that couldn't be saved stays, and Try Again saves it. (Mac)
 - [ ] **2f.** The calendar reads its file again by itself when it couldn't at first. (Mac)
   - The job: `plan/02f.md`. Before chunk 3, which uses its waits.
@@ -233,6 +233,10 @@ A first estimate on this machine: Apple's model puts the right note in its first
   - index 7.2 step 20, app-core A6c.
 - [ ] **74.** Saving never overwrites a newer version from another Mac. (here, Mac)
   - icloud-storage 6 steps 11, 16 and 17; calendar 8 step 5.
+  - Known gaps: after an `open()` that failed, the first save that works ends the comparing, so what another Mac writes later is
+    saved over until the next `open()` (`DocumentStore.adopt`). A change made while `CalendarModel.reloadFromDisk` reads
+    events.json wins over what it read. And a library.json that another Mac wrote whole can lack an entry for a subject its
+    calendar didn't have, which then counts as one without a home, never sealed.
 - [ ] **75.** When iCloud has two versions of a file, both are kept and you are told. (here, Mac)
   - icloud-storage 6 step 18, calendar 8 steps 13 and 15, notes-import N16.
 - [ ] **76.** Moving the library into iCloud checks everything first. (here, Mac)

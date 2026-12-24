@@ -1593,4 +1593,104 @@ struct LibraryCatalogTests {
         #expect(try Self.safetyCopy(of: uni, in: fixture) == before)
         #expect(try await fixture.catalog().open().spaces == [uni, copy])
     }
+
+    // MARK: - Homes of the calendar's subjects
+
+    private static let physics = UUID(uuidString: "8E2F0000-0000-4000-8000-000000000001")!
+    private static let shifts = UUID(uuidString: "8E2F0000-0000-4000-8000-000000000002")!
+    private static let inUni = SubjectHome(space: SpaceID())
+    private static let inRedCross = SubjectHome(space: SpaceID())
+
+    /// The home was chosen when the app hadn't been shown yet what `open()` read.
+    @Test func aHomeKeepsTheOneThatAnotherMacChose() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let catalog = fixture.catalog()
+        let shown = try await catalog.create().calendarSettings
+        let there = fixture.catalog(safety: fixture.folder.child("Other safety"))
+        _ = try await there.open()
+        let sealed = CalendarSettings(homes: [Self.shifts: Self.inRedCross])
+        #expect(try await there.saveCalendarSettings(sealed, changedFrom: shown) == sealed)
+        #expect(try await catalog.open().calendarSettings == sealed)
+
+        let edited = CalendarSettings(homes: [Self.physics: Self.inUni])
+        let saved = try await catalog.saveCalendarSettings(edited, changedFrom: shown)
+        #expect(saved.homes == [Self.physics: Self.inUni, Self.shifts: Self.inRedCross])
+        #expect(await catalog.calendarSettings() == saved)
+        #expect(try await there.open().calendarSettings == saved)
+    }
+
+    @Test func theSameHomeTwiceIsWrittenOnce() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let catalog = fixture.catalog()
+        let shown = try await catalog.create().calendarSettings
+        let edited = CalendarSettings(homes: [Self.physics: Self.inUni])
+        #expect(try await catalog.saveCalendarSettings(edited, changedFrom: shown) == edited)
+
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        fixture.clock.advance(by: 60 * 60)
+        #expect(try await catalog.saveCalendarSettings(edited, changedFrom: shown) == edited)
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+    }
+
+    /// What the catalog has is what library.json says, so the home is still a change the next time.
+    @Test func aHomeThatCouldNotBeSavedIsSavedTheNextTime() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let files = HookedFileSystem()
+        let catalog = fixture.catalog(fileSystem: files)
+        let shown = try await catalog.create().calendarSettings
+        let edited = CalendarSettings(homes: [Self.physics: Self.inUni])
+        files.setHook { change, url in
+            if change == .write, url.lastPathComponent == "library.json" {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        }
+        await #expect(throws: CocoaError.self) {
+            try await catalog.saveCalendarSettings(edited, changedFrom: shown)
+        }
+        #expect(await catalog.calendarSettings() == shown)
+
+        files.setHook(nil)
+        #expect(try await catalog.saveCalendarSettings(edited, changedFrom: shown) == edited)
+        #expect(try await fixture.catalog().open().calendarSettings == edited)
+    }
+
+    /// Damage is written back as it was found, so the home would be lost.
+    @Test func aHomeOnTopOfDamageThatNobodySettledIsRefused() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let catalog = fixture.catalog()
+        let created = try await catalog.create()
+        let damaged = LibraryDocument(id: created.id, settings: ["calendar": .object(["homes": .array([])])])
+        let data = try DocumentCodec.encode(damaged, savedAt: fixture.clock.now)
+        try fixture.write(String(decoding: data, as: UTF8.self), to: ".elenath/library.json")
+        let read = try await catalog.open().calendarSettings
+        #expect(read.isDamaged)
+
+        let shown = created.calendarSettings
+        let edited = CalendarSettings(homes: [Self.physics: Self.inUni])
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        fixture.clock.advance(by: 60 * 60)
+        await #expect(throws: DocumentStoreError.changedOnDisk) {
+            try await catalog.saveCalendarSettings(edited, changedFrom: shown)
+        }
+        // A home that is taken away leaves the damage as it is, but it is a change too.
+        await #expect(throws: DocumentStoreError.changedOnDisk) {
+            try await catalog.saveCalendarSettings(shown, changedFrom: edited)
+        }
+        #expect(try await catalog.saveCalendarSettings(edited, changedFrom: edited) == read)
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        #expect(await catalog.calendarSettings() == read)
+
+        // The app settles it for the calendar's subjects, with the home on top, and saves once more.
+        var settled = read.applying(changesFrom: shown, to: edited)
+        _ = settled.settleDamage(subjects: [Self.physics, Self.shifts])
+        #expect(try await catalog.saveCalendarSettings(settled, changedFrom: read) == settled)
+        let opened = try await fixture.catalog().open().calendarSettings
+        #expect(opened == settled)
+        #expect(opened.entry(forSubject: Self.physics) == .home(Self.inUni))
+        #expect(opened.entry(forSubject: Self.shifts) == .unreadable)
+    }
 }

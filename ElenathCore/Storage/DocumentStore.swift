@@ -16,6 +16,7 @@ public enum DocumentStoreError: Error, Equatable, Sendable {
     case unavailable(String)
     /// `save(_:)` after a `load()` that failed: the file isn't the version the store last read or wrote, so nobody has
     /// read what saving would replace. Nothing was written. A `load()` that works brings the file's version.
+    /// `LibraryCatalog.saveCalendarSettings(_:changedFrom:)` also throws it for damage that nobody has settled.
     case changedOnDisk
     /// `save(_:)` after loading a file from a newer Elenath.
     case readOnly

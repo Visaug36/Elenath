@@ -126,10 +126,7 @@ public struct CalendarSettings: Hashable, Sendable {
     /// anything changed.
     public mutating func settleDamage(subjects: [UUID]) -> Bool {
         guard let damage else { return false }
-        for subject in subjects where homes[subject] == nil && !unreadableHomes.contains(subject) {
-            unreadableHomes.insert(subject)
-            keptHomeEntries[subject.uuidString] = .object([:])  // An entry that can't be read.
-        }
+        keepSealed(subjects)
         keptKeys[Keys.foundUnreadable] = damage.found
         self.damage = nil
         return true
@@ -142,6 +139,35 @@ public struct CalendarSettings: Hashable, Sendable {
         for key in keptHomeEntries.keys where UUID(uuidString: key) == subject {
             keptHomeEntries[key] = nil
         }
+    }
+
+    /// These settings with what was changed between `shown`, the settings as the user saw them, and `edited`: the
+    /// calendar's id, homes given or taken away, and damage that was settled. Everything else stays as it is here, such
+    /// as a home that another Mac wrote meanwhile.
+    ///
+    /// An entry that can't be read is nobody's choice, so one in `edited` takes no home away. A subject without an entry
+    /// gets it, because it would never be sealed otherwise. So does each subject for which `edited` settled the damage,
+    /// also when another Mac settled it here: its calendar may lack that subject. Damage that `edited` didn't settle
+    /// stays, and `written(into:)` then leaves out the homes given on top of it.
+    public func applying(changesFrom shown: CalendarSettings, to edited: CalendarSettings) -> CalendarSettings {
+        var settings = self
+        if shown.isDamaged, !edited.isDamaged {
+            _ = settings.settleDamage(subjects: [])
+            settings.keepSealed(edited.namedSubjects)
+        }
+        if edited.calendarID != shown.calendarID {
+            settings.calendarID = edited.calendarID
+        }
+        for subject in shown.namedSubjects.union(edited.namedSubjects) {
+            let entry = edited.entry(forSubject: subject)
+            guard entry != shown.entry(forSubject: subject) else { continue }
+            switch entry {
+            case .home(let home): settings.setHome(home, forSubject: subject)
+            case .none: settings.setHome(nil, forSubject: subject)
+            case .unreadable: settings.keepSealed([subject])
+            }
+        }
+        return settings
     }
 
     /// Writes these settings into library.json's settings, replacing `settings["calendar"]`. Damage that
@@ -173,6 +199,20 @@ public struct CalendarSettings: Hashable, Sendable {
     }
 
     // MARK: - Private
+
+    /// The subjects with an entry, one that can't be read included.
+    private var namedSubjects: Set<UUID> {
+        unreadableHomes.union(homes.keys)
+    }
+
+    /// Gives each of these subjects that has no entry one that can't be read, so its events stay sealed until the user
+    /// gives it a home.
+    private mutating func keepSealed(_ subjects: some Sequence<UUID>) {
+        for subject in subjects where homes[subject] == nil && !unreadableHomes.contains(subject) {
+            unreadableHomes.insert(subject)
+            keptHomeEntries[subject.uuidString] = .object([:])
+        }
+    }
 
     private enum Keys {
         static let id = "id"

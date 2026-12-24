@@ -354,6 +354,10 @@ public actor LibraryCatalog {
     public func renameSpace(_ id: SpaceID, to name: String) async throws -> Space
     public func reorderSpaces(_ order: [SpaceID]) async throws
     public func trashSpace(_ id: SpaceID) async throws -> URL?   // the whole folder goes to the Trash
+    public func calendarSettings() -> CalendarSettings    // "Subjects and their homes"
+    /// Changes only what differs between `shown` and `edited`, and returns the settings as library.json has them then.
+    public func saveCalendarSettings(_ edited: CalendarSettings, changedFrom shown: CalendarSettings) async throws
+        -> CalendarSettings
     public func folderURL(of container: Container) throws -> URL
     public func url(for path: ItemPath, in container: Container, isDirectory: Bool) throws -> URL
     public func ensureInbox() throws
@@ -1146,9 +1150,12 @@ public struct CalendarSettings: Hashable, Sendable {
     public mutating func setHome(_ home: SubjectHome?, forSubject: UUID)
     public var isDamaged: Bool                            // settings.calendar or its homes isn't an object
     public mutating func settleDamage(subjects: [UUID]) -> Bool
+    /// These settings with what differs between `shown` and `edited` taken from `edited`.
+    public func applying(changesFrom shown: CalendarSettings, to edited: CalendarSettings) -> CalendarSettings
     public func written(into settings: inout [String: JSONValue])
 }
-// LibraryCatalog: calendarSettings(), saveCalendarSettings(_:); LibrarySnapshot.calendarSettings
+// LibraryCatalog: calendarSettings(), saveCalendarSettings(_:changedFrom:); saveCalendarSettings(_:) saves whole
+// settings, compared with what library.json says by then; LibrarySnapshot.calendarSettings
 ```
 
 - A subject without a home, and an event without a subject, have **no home**: never sealed, and their notes
@@ -1162,6 +1169,19 @@ public struct CalendarSettings: Hashable, Sendable {
   When the calendar opens, the app settles it (`settleDamage(subjects:)`): each of the calendar's subjects
   gets an entry that can't be read, so its events stay sealed until it gets a home again, and what was
   found is kept under `foundUnreadable`. A subject made later has no home, as usual.
+- **A change to a home is what differs** between the settings as they were shown and what the user made of them
+  (`CalendarSettings.applying(changesFrom:to:)`), never whole settings: another Mac can have written library.json
+  meanwhile, and a home decides what is sealed. `saveCalendarSettings(_:changedFrom:)` makes the change in the settings
+  as they are by then, and writes nothing when they say it already. Three things can be changed: the calendar's id, a
+  subject's home (another one, or none), and damage, which is settled for every subject that the settled settings name.
+  The rest stays as it is in library.json: homes only it has, entries that can't be read, keys Elenath doesn't know, and
+  what another Mac made of the damage. Nobody chooses an entry that can't be read, so one that only the user's settings
+  have takes no home away. But a subject without an entry gets it, because it would never be sealed otherwise: another Mac
+  can have settled the damage for a calendar that lacks that subject.
+- **Damage that nobody has settled takes no change**, because it is written back as it was found. The core can't settle
+  it by itself: only the app knows the calendar's subjects, and one that is left out would have no home, which is never
+  sealed. So `saveCalendarSettings(_:changedFrom:)` throws `changedOnDisk` and writes nothing. Whoever saves opens the
+  library again, settles the damage and saves once more.
 - **A home is backed up at once.** `saveCalendarSettings` writes a backup of the new library.json whenever
   the settings change, as a space's seal does: a library recovered from a backup never forgets a sealed
   home.

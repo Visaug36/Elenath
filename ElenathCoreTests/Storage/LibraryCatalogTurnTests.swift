@@ -149,6 +149,26 @@ struct LibraryCatalogTurnTests {
         #expect(try Self.savedOrder(in: fixture) == [uni.id, personal])
     }
 
+    /// The user thinks better of it at once.
+    @Test func aHomeTakenAwayWhileItIsSavedIsGone() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let (catalog, files, uni) = try await Self.openUni(in: fixture)
+        let settings = Self.home(in: uni)
+        let held = Self.holdWrite(of: ".elenath/library.json", in: files)
+        let choosing = Task { try await catalog.saveCalendarSettings(settings) }
+        try await held.waitUntilHeld()
+        let takingAway = try await Self.startBehind(catalog) {
+            try await catalog.saveCalendarSettings(CalendarSettings())
+        }
+        #expect(held.letGo())
+        try await choosing.value
+        try await takingAway.value
+
+        #expect(await catalog.calendarSettings() == CalendarSettings())
+        #expect(try await fixture.catalog.open().calendarSettings == CalendarSettings())
+    }
+
     /// `open()` has read "Uni" already, and is giving a folder made in Finder its settings.
     @Test func aSpaceRenamedWhileTheLibraryOpensKeepsItsNewName() async throws {
         let fixture = try await LibraryFixture()
@@ -262,7 +282,8 @@ struct LibraryCatalogTurnTests {
             switch self {
             case .create: _ = try await catalog.create()
             case .open: _ = try await catalog.open()
-            case .saveCalendarSettings: try await catalog.saveCalendarSettings(settings)
+            case .saveCalendarSettings:
+                try await catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings())
             case .createSpace: _ = try await catalog.createSpace(named: "Personal")
             case .update: try await catalog.update(uni)
             case .renameSpace: _ = try await catalog.renameSpace(uni.id, to: "University")

@@ -270,17 +270,52 @@ public actor LibraryCatalog {
         CalendarSettings(from: library?.settings ?? [:])
     }
 
-    /// Writes Elenath's calendar settings into library.json, keeping its other settings. A change is backed
-    /// up at once, as a space's seal is: a subject's home decides what is sealed, and a library recovered
-    /// from a backup must not have forgotten it.
+    /// Changes Elenath's calendar settings in library.json, keeping its other settings. Only what differs between
+    /// `shown`, the settings as the user saw them, and `edited` is changed
+    /// (`CalendarSettings.applying(changesFrom:to:)`): another Mac can have written other homes meanwhile. Returns the
+    /// settings as library.json has them then. When nothing changes, nothing is written, and they are those it had when
+    /// it was last read or written.
+    ///
+    /// A change is backed up at once, as a space's seal is: a subject's home decides what is sealed, and a library
+    /// recovered from a backup must not have forgotten it.
+    ///
+    /// Damaged settings that nobody has settled (`CalendarSettings.isDamaged`) can't take a change, because they are
+    /// written back as they were found. Then this throws `DocumentStoreError.changedOnDisk` and writes nothing.
+    /// Settling takes the calendar's subjects, which only the app knows: it opens the library again, settles the
+    /// damage and saves once more.
+    @discardableResult
+    public func saveCalendarSettings(
+        _ edited: CalendarSettings, changedFrom shown: CalendarSettings
+    ) async throws -> CalendarSettings {
+        await turns.begin()
+        defer { turns.end() }
+        return try await changeCalendarSettings(from: shown, to: edited)
+    }
+
+    /// Saves whole settings, compared with what library.json says when it is this call's turn: a home that another Mac
+    /// wrote meanwhile gives way to what `settings` says about the subject.
     public func saveCalendarSettings(_ settings: CalendarSettings) async throws {
         await turns.begin()
         defer { turns.end() }
+        _ = try await changeCalendarSettings(from: calendarSettings(), to: settings)
+    }
+
+    /// For a caller whose turn it is.
+    private func changeCalendarSettings(
+        from shown: CalendarSettings, to edited: CalendarSettings
+    ) async throws -> CalendarSettings {
         var library = try editableLibrary()
-        let changed = CalendarSettings(from: library.settings) != settings
-        settings.written(into: &library.settings)
-        try await libraryStore.save(library, backingUpNewVersion: changed)
+        let settings = CalendarSettings(from: library.settings)
+        let changed = settings.applying(changesFrom: shown, to: edited)
+        guard !changed.isDamaged || edited == shown else {
+            log.notice("The calendar's settings are damaged and nobody has settled them; not changing them")
+            throw DocumentStoreError.changedOnDisk
+        }
+        guard changed != settings else { return settings }
+        changed.written(into: &library.settings)
+        try await libraryStore.save(library, backingUpNewVersion: true)
         self.library = library
+        return calendarSettings()
     }
 
     // MARK: - Spaces

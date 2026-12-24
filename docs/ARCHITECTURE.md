@@ -253,7 +253,7 @@ public actor DocumentStore<Document: VersionedDocument> {
     public func save(_ document: Document) throws
     public func writeSafetyCopy(of document: Document) // once the id that a restored document came with is certain
     public func lookBeforeSaving()                     // the next save looks first, as after a load() that failed
-    public func goOn(in folder: URL)                   // the owner has a new name; what the store knows still holds
+    public func goOn(in folder: URL)                   // the owner moves; what the store knows still holds
     public func goOn(as documentID: UUID)              // the same for a document that gets an id of its own
 }
 
@@ -378,6 +378,14 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
 - **A new space is in library.json before it has a folder.** `createSpace` saves the order with the new id first. When
   that throws, nothing was made and nothing in memory changed, so the space can be made again under the same name. An
   id without a folder does no harm there: a space in the Trash keeps its place the same way.
+- **A new space shows up only when it is complete.** `open()` takes a folder without settings for one made in Finder,
+  which mixes, whatever the user asked for. So `createSpace` makes the folder as `.elenath/new-space-<id>`, where the
+  watcher ignores it, writes its space.json there and moves it to its place in one step, where its store goes on
+  (`goOn(in:)`). The name is checked again right before the move, and nothing waits between that check and the
+  catalog's own record of the space. When any of it fails, the unfinished folder is removed and the error thrown. One
+  that a crash left there does no harm: nothing reads it, and it goes along when the library is moved. `.elenath`
+  itself is never made for it: a folder that has one is a library, so when the library has gone meanwhile,
+  `createSpace` throws.
 - **Settings that can't be read just now** (`DocumentStoreError.unavailable`): `open()` passes the error on for
   library.json. Until it works, a change to library.json or to a space, renamed or not, throws `changedOnDisk` when
   its file isn't the version the catalog knows, such as a space.json that another Mac sealed. A space's gives a sealed

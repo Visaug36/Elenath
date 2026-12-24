@@ -26,7 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   first, so a space sealed on another Mac meanwhile stays sealed, also when you rename it here.
 - **A copy of a sealed space, made in Finder, stays sealed when its settings are lost.** They used to come back from the
   original's, which may be open by now.
-- **A new space that can't be added to your library leaves nothing behind**, so you can make it again under the same name.
+- **A new space that can't be finished never shows up.** Its folder used to stay when only its settings couldn't be saved, and
+  it came back as a space that mixes, even when you had asked for a sealed one. Now nothing is left behind, and you can make
+  the space again under the same name.
 - **An older backup no longer takes the place of a newer copy** that can't be read for a moment.
 - **A space brought back from a backup is sealed on the disk at once**, not a moment later, so it can't open by itself
   if something goes wrong in between.

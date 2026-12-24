@@ -18,6 +18,12 @@ public enum LibraryLayout {
         root.appending(component: metadataFolderName, directoryHint: .isDirectory)
     }
 
+    /// `<root>/.elenath/new-space-<id>`: where a new space is made, until it is complete and moves to its place.
+    static func unfinishedSpaceFolder(for id: SpaceID, in root: URL) -> URL {
+        metadataFolder(in: root).appending(
+            component: "new-space-\(id.rawValue.uuidString)", directoryHint: .isDirectory)
+    }
+
     /// `<root>/Inbox`
     public static func inboxFolder(in root: URL) -> URL {
         root.appending(component: NameSanitizer.inboxFolderName, directoryHint: .isDirectory)

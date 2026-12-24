@@ -270,8 +270,8 @@ public actor LibraryCatalog {
 
     // MARK: - Spaces
 
-    /// Makes a new space: its folder, with a space.json. The name is made safe first. When library.json can't be saved,
-    /// this throws and no space was made.
+    /// Makes a new space: its folder, with a space.json. The name is made safe first. The folder shows up only when it
+    /// is complete, so when this throws, no space was made.
     public func createSpace(
         named name: String,
         color: SpaceColor = .fallback,
@@ -290,11 +290,27 @@ public actor LibraryCatalog {
         // The order is saved first, because that can be refused. An id without a folder does no harm there.
         library.spaces.append(document.id)
         try await save(library)
-        // The name can have been taken while that was saved.
-        try checkSpaceNameIsFree(folderName)
-        try fileSystem.createDirectory(at: folder)
-        let store = makeSpaceStore(folder: folder, knownID: document.id, libraryID: library.id)
-        try await store.create(document)
+        // The library can have gone meanwhile. Its `.elenath` is never made here: a folder that has one is a library.
+        guard fileSystem.info(at: LibraryLayout.metadataFolder(in: root))?.isDirectory == true else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: root])
+        }
+        // `open()` takes a folder without settings for one made in Finder, which mixes. So this one gets its settings
+        // out of sight, and then its place in one step.
+        let unfinished = LibraryLayout.unfinishedSpaceFolder(for: document.id, in: root)
+        try fileSystem.createDirectory(at: unfinished)
+        let store = makeSpaceStore(folder: unfinished, knownID: document.id, libraryID: library.id)
+        do {
+            try await store.create(document)
+            await store.goOn(in: folder)
+            // The name can have been taken meanwhile. From here on nothing waits, so no other call can take it or find
+            // the folder before the catalog knows the space.
+            try checkSpaceNameIsFree(folderName)
+            try fileSystem.moveItem(at: unfinished, to: folder)
+        } catch {
+            // It holds nothing but that space.json. One that stays, as after a crash, does no harm: nothing reads it.
+            try? fileSystem.removeItem(at: unfinished)
+            throw error
+        }
         let space = Self.space(named: folderName, from: document, isReadOnly: false)
         entries[space.id] = Entry(space: space, store: store)
         writeKnownFolders(of: library.id)

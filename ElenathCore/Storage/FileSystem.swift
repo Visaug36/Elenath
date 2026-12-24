@@ -23,8 +23,8 @@ public protocol FileSystem: Sendable {
     func copyItem(at source: URL, to destination: URL) throws
     /// Moves or renames a file or folder. Fails if `destination` exists.
     func moveItem(at source: URL, to destination: URL) throws
-    /// Deletes permanently. Only for Elenath's own housekeeping files (old backups); the user's notes and files go
-    /// to the Trash instead.
+    /// Deletes permanently. Only for Elenath's own housekeeping files (old backups, a new space that couldn't be
+    /// finished); the user's notes and files go to the Trash instead.
     func removeItem(at url: URL) throws
     /// Moves a file or folder to the Trash.
     func trashItem(at url: URL) throws

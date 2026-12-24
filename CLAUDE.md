@@ -213,6 +213,9 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2h (2026-12-24): a new space is made out of sight.** `createSpace` makes the folder as `.elenath/new-space-<id>`,
+  writes its space.json there and moves it to its place in one step, because a folder without settings is taken for one
+  made in Finder, which mixes. `.elenath` itself is never made for it: a folder that has one is a library.
 - **Chunk 2e (2026-12-24): a space keeps its store, and an id taken from a backup is only a guess.**
   - A renamed space goes on with the store its folder was read with (`goOn(in:)`), and so does a copied one that gets an id of
     its own (`goOn(as:)`): a new store would know nothing about the file.
@@ -768,8 +771,8 @@ Keep this section current. Newest first.
 
 ### Status
 - 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash
-  check for the first time since 2026-12-22 (6 min 29 s). 2e too (749 core tests). Next: 2h, then 2i, the app's half of
-  2b in three pieces (2d, 2f, 2g), and 2c.
+  check for the first time since 2026-12-22 (6 min 29 s). 2e and 2h too (753 core tests); CI passed at `6b50cd6`, everything
+  up to 2e, the crash check included. Next: 2i, then the app's half of 2b in three pieces (2d, 2f, 2g), and 2c.
 - 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux, and the build, its tests and the screenshots on macOS 27).
   Chunk 2a too (731 core tests). The jobs of the chunks up to 18 are worked out in `plan/`. Next: 2b.
 - 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this

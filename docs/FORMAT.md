@@ -53,6 +53,8 @@ Elenath/                              the library: one folder, chosen on first l
 - A folder is an Elenath library when it contains `.elenath`.
 - **Spaces** are the visible folders directly inside the library, except `Inbox` and `Calendar`. Their names
   are the folder names.
+- Elenath makes a new space as `.elenath/new-space-<id>` and moves the folder to its place once its space.json is
+  written. One that a crash left there isn't a space, and can be deleted.
 - The **Inbox** is the folder named `Inbox`. It belongs to no space. Its name on disk is always `Inbox`,
   whatever language Elenath runs in.
 - Files directly inside the library folder belong to no space. Elenath leaves them alone and doesn't show them.

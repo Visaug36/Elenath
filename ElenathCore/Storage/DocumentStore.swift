@@ -342,8 +342,9 @@ public actor DocumentStore<Document: VersionedDocument> {
 
     // MARK: - Going on with the same file
 
-    /// Goes on in `folder`, which is the owner under a new name. The file went with it, so everything the store knows
-    /// about the file still holds: its version, its schema and what to do before saving.
+    /// Goes on in `folder`, which is the owner under a new name or the place it is about to move to. The file goes with
+    /// it, so everything the store knows about the file still holds: its version, its schema and what to do before
+    /// saving.
     public func goOn(in folder: URL) {
         owner = folder
     }

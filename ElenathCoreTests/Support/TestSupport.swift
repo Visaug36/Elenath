@@ -97,6 +97,55 @@ struct FaultyFileSystem: FileSystem {
     func info(at url: URL) -> FileInfo? { base.info(at: url) }
 }
 
+/// A real file system that calls a hook before every write, move and removal, with what is about to be written, moved
+/// or removed. The hook makes the change fail by throwing, or does what someone else does at that moment.
+struct HookedFileSystem: FileSystem {
+    enum Change { case write, move, removal }
+    typealias Hook = @Sendable (Change, URL) throws -> Void
+
+    private final class Hooks: @unchecked Sendable {
+        let lock = NSLock()
+        var current: Hook?
+    }
+
+    private let hooks = Hooks()
+    let base = LocalFileSystem()
+
+    /// Nil: every change goes through again.
+    func setHook(_ hook: Hook?) {
+        hooks.lock.withLock { hooks.current = hook }
+    }
+
+    private func callHook(_ change: Change, _ url: URL) throws {
+        try hooks.lock.withLock { hooks.current }?(change, url)
+    }
+
+    func writeAtomically(_ data: Data, to url: URL) throws {
+        try callHook(.write, url)
+        try base.writeAtomically(data, to: url)
+    }
+
+    func moveItem(at source: URL, to destination: URL) throws {
+        try callHook(.move, source)
+        try base.moveItem(at: source, to: destination)
+    }
+
+    func removeItem(at url: URL) throws {
+        try callHook(.removal, url)
+        try base.removeItem(at: url)
+    }
+
+    func fileExists(at url: URL) -> Bool { base.fileExists(at: url) }
+    func isDirectory(at url: URL) -> Bool { base.isDirectory(at: url) }
+    func contentsOfDirectory(at url: URL) throws -> [URL] { try base.contentsOfDirectory(at: url) }
+    func createDirectory(at url: URL) throws { try base.createDirectory(at: url) }
+    func readData(at url: URL) throws -> Data { try base.readData(at: url) }
+    func copyItem(at source: URL, to destination: URL) throws { try base.copyItem(at: source, to: destination) }
+    func trashItem(at url: URL) throws { try base.trashItem(at: url) }
+    func modificationDate(at url: URL) -> Date? { base.modificationDate(at: url) }
+    func info(at url: URL) -> FileInfo? { base.info(at: url) }
+}
+
 /// A real file system with a Trash of its own, inside the test's temporary folder: each trashed item goes
 /// into a new subfolder there, so it keeps its name. Tests never touch the user's Trash, and it works on
 /// systems that have none.

@@ -1382,6 +1382,113 @@ struct LibraryCatalogTests {
         #expect(try await fixture.catalog().open().spaces == spaces)
     }
 
+    // MARK: - A new space shows up only when it is complete
+
+    /// A folder without its settings is taken for one made in Finder, which mixes. So none stands in the library when
+    /// the settings can't be written or the folder can't be moved to its place, nor when Elenath is cut off right then
+    /// and tidies nothing up.
+    @Test(arguments: [HookedFileSystem.Change.write, .move], [false, true])
+    func aSpaceThatCannotBeFinishedNeverShowsUp(failing: HookedFileSystem.Change, isCutOff: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = HookedFileSystem()
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.open()
+        let before = TestFiles.snapshot(of: fixture.root)
+        files.setHook { change, url in
+            guard change == failing || (isCutOff && change == .removal) else { return }
+            if url.lastPathComponent != "library.json" {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        let lost = SpaceID()
+        await #expect(throws: CocoaError.self) {
+            try await catalog.createSpace(named: "Personal", sealed: true, id: lost)
+        }
+
+        // Nothing is new but the order. What a crash leaves is out of sight.
+        let unfinished = ".elenath/new-space-\(lost.rawValue.uuidString)"
+        let after = TestFiles.snapshot(of: fixture.root).filter { !isCutOff || !$0.key.hasPrefix(unfinished) }
+        #expect(after.filter { before[$0.key] != $0.value }.map(\.key) == [".elenath/library.json"])
+        #expect(after.count == before.count)
+        let library = try Data(contentsOf: fixture.space(".elenath").appending(component: "library.json"))
+        #expect(try DocumentCodec.decode(LibraryDocument.self, from: library).document.spaces == [uni.id, lost])
+        #expect(await catalog.spaces() == [uni])
+        #expect(try await catalog.open().spaces == [uni])
+        #expect(try await fixture.catalog().open().spaces == [uni])
+
+        files.setHook(nil)
+        let personal = try await catalog.createSpace(named: "Personal", sealed: true)
+        #expect(personal.isSealed)
+        #expect(await catalog.spaces() == [uni, personal])
+        #expect(try await fixture.catalog().open().spaces == [uni, personal])
+    }
+
+    /// The user makes a folder in Finder while the new space gets its settings. It stays theirs.
+    @Test func aNameTakenWhileASpaceIsMadeIsNotUsed() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = HookedFileSystem()
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.open()
+        let travel = fixture.space("travel")
+        files.setHook { _, url in
+            if url.lastPathComponent == "space.json" {
+                try FileManager.default.createDirectory(at: travel, withIntermediateDirectories: false, attributes: nil)
+            }
+        }
+        await #expect(throws: LibraryCatalogError.nameTaken("Travel")) {
+            try await catalog.createSpace(named: "Travel", sealed: true)
+        }
+        #expect(TestFiles.names(in: fixture.root) == [".elenath", "Inbox", "Uni", "travel"])
+        #expect(TestFiles.names(in: travel).isEmpty)
+        #expect(TestFiles.names(in: fixture.space(".elenath")) == ["backups", "library.json"])
+        #expect(await catalog.spaces() == [uni])
+    }
+
+    /// The library is moved away in Finder at that moment. A folder with an `.elenath` is a library, so its old place
+    /// must not get one again.
+    @Test func noSpaceIsMadeWhereTheLibraryWas() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let files = HookedFileSystem()
+        let catalog = fixture.catalog(fileSystem: files)
+        let libraryID = try await catalog.create().id
+        let root = fixture.root
+        let newPlace = fixture.folder.child("Moved")
+        files.setHook { _, url in
+            // The safety copy is written right after library.json, before the space gets a folder.
+            if url.lastPathComponent == "\(libraryID.rawValue.uuidString).json" {
+                try FileManager.default.moveItem(at: root, to: newPlace)
+            }
+        }
+        await #expect(throws: CocoaError.self) { try await catalog.createSpace(named: "Uni") }
+        #expect(!TestFiles.exists(root))
+        #expect(TestFiles.names(in: newPlace) == [".elenath", "Inbox"])
+        #expect(await catalog.spaces().isEmpty)
+    }
+
+    /// The store that wrote the new space's settings knows the file at its place, so it can save there even after an
+    /// `open()` that failed.
+    @Test func aNewSpaceCanBeChangedAndRenamedRightAway() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.create()
+        var uni = try await catalog.createSpace(named: "Uni", sealed: true)
+        await Self.failToOpen(catalog, files)
+        uni.color = .palette(.iris)
+        #expect(try await catalog.update(uni) == uni)
+        uni = try await catalog.renameSpace(uni.id, to: "University")
+        uni.symbol = "star"
+        #expect(try await catalog.update(uni) == uni)
+        #expect(TestFiles.names(in: fixture.root) == [".elenath", "Inbox", "University"])
+        #expect(try await fixture.catalog().open().spaces == [uni])
+    }
+
     // MARK: - Copies with the backups of their original
 
     private static let copySettings = "Uni copy/.space/space.json"

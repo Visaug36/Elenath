@@ -48,8 +48,7 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2a.** A space brought back from a backup is sealed on disk at once, and a space that can't be read never takes another's identity. (here)
 - [x] **2b.** Nothing is saved over a settings or calendar file that changed while it couldn't be read, and an older backup never takes the place of a newer copy. (here)
 - [x] **2e.** The same when a space was renamed in between. A new space that can't be added to the library leaves nothing behind. (here)
-- [ ] **2h.** A new space that can't be finished never shows up, so one you wanted sealed can't turn up open. (here)
-  - An older fault, found while building 2e. The job: `plan/02h.md`.
+- [x] **2h.** A new space that can't be finished never shows up, so one you wanted sealed can't turn up open. (here)
 - [ ] **2i.** Two changes to your library at the same moment are both kept. (here)
   - Older faults, found by the checks of 2b and 2e. The job: `plan/02i.md`.
 - [ ] **2d.** When your calendar or a settings file changed outside Elenath, you see it as it is now, and Elenath tells you to make your change again. (Mac)

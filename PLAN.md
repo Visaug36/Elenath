@@ -28,6 +28,7 @@ when it is nearly their turn.
 3. Start with a test that fails on today's code, and say in the report that you saw it fail.
 4. Use an `ELENATH_SHADOW_DIR` of your own. Run `scripts/dev/core-test.sh` once, then `swift build --build-tests` and
    `swift test --skip-build --filter Name` in that folder, and the whole suite at the end.
+   For the calendar's model and what it asks of the library, `scripts/dev/app-steps/run.sh` runs the app's own code here.
 5. `scripts/check-rules.sh` and its self-test pass. A new query on `Retrieval` or `CalendarReach` needs its leak test.
 6. New words on screen go into `Elenath/Localizable.xcstrings`. Names, titles, text and paths are never logged in public.
 7. Leave CHANGELOG.md, CLAUDE.md and this file to the coordinator, and say which line they need.
@@ -51,8 +52,9 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2h.** A new space that can't be finished never shows up, so one you wanted sealed can't turn up open. (here)
 - [x] **2i.** Two changes to your library at the same moment are both kept. (here, Mac)
 - [x] **2d.** When your calendar or a settings file changed outside Elenath, you see it as it is now, and Elenath tells you to make your change again. (Mac)
-- [ ] **2j.** A subject's home that couldn't be saved stays, and Try Again saves it. Two Macs changing homes don't undo each other. (here, Mac)
-  - Older faults, found by the check of 2d. The job: `plan/02j.md`.
+- [ ] **2j.** Saving a subject's home changes only that home, so two Macs changing homes don't undo each other. (here)
+  - Older faults, found by the check of 2d. The jobs: `plan/02j.md` and `plan/02k.md`.
+- [ ] **2k.** A subject's home that couldn't be saved stays, and Try Again saves it. (Mac)
 - [ ] **2f.** The calendar reads its file again by itself when it couldn't at first. (Mac)
   - The job: `plan/02f.md`. Before chunk 3, which uses its waits.
 - [ ] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)

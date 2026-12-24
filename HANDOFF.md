@@ -341,7 +341,7 @@ CLAUDE.md's decisions log has all of them, newest first. The ones that shape the
   is made.
 - `scripts/`:
   - `check-rules.sh` (rules 1 to 7) and `check-rules-test.sh`;
-  - `dev/bootstrap-swift.sh` and `dev/core-test.sh`;
+  - `dev/bootstrap-swift.sh`, `dev/core-test.sh`, and `dev/app-steps/`: the calendar's model on Linux, with stand-ins;
   - `ci/select-xcode.sh` and its test;
   - `selfcheck/run.sh`;
   - `screenshots/`;
@@ -367,7 +367,13 @@ That installs Swift 6.4.2 (about 1 GB) into `~/.cache/elenath/swift-6.4.2` unles
 bash scripts/dev/core-test.sh
 ```
 
-That runs swift-format lint, then builds and runs every ElenathCore test. Pass `--filter Name` to run fewer.
+That runs swift-format lint, then builds and runs every ElenathCore test. Pass `--filter Name` to run fewer. And for the
+calendar's model in the app, with stand-ins for what only a Mac has (its README says what it can't tell):
+
+```bash
+bash scripts/dev/app-steps/run.sh
+```
+
 `ELENATH_SHADOW_DIR` chooses where the throwaway package goes. On Linux it needs the SQLite headers
 (`libsqlite3-dev`); they were there in this container, and a new one having them is **UNVERIFIED**.
 

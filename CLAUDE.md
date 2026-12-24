@@ -213,12 +213,15 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **A part of the app runs on Linux too (2026-12-24):** `scripts/dev/app-steps/run.sh` compiles the calendar's model, what it asks
+  of the library and the crash check's steps for them, with stand-ins for AppKit and the rest of `AppModel`, and runs them on
+  the demo library. It was made for chunk 2d, because the Mac runners are often taken for hours. CI stays the judge.
 - **Chunk 2d (2026-12-24): a change that was refused is made again by the user, in what the file says now.**
   - A save that finds another version of its file has it read at once, shown, and says so: `CalendarModel.takeIn` for events.json,
     `AppModel.changeFailed` for library.json and space.json.
   - What was read is always shown, another calendar's too, because the store saves over it from then on. When nothing is left
     on the disk, the calendar on the screen is saved again.
-  - The check found an older fault: a subject's home whose save failed goes back without a word, maybe out of a seal. That is 2j.
+  - The check found an older fault: a subject's home whose save failed goes back without a word, maybe out of a seal. That is 2j and 2k.
 - **Chunk 2i (2026-12-24): the library does one thing at a time.** `create`, `open` and every change of `LibraryCatalog`
   take turns (`TurnQueue`, shared with the calendar's alerts), in the order they were called; what only reads doesn't wait.
   The check found the other side of it: a home chosen while the library is being read waits behind that `open()`, whose
@@ -783,7 +786,7 @@ Keep this section current. Newest first.
 ### Status
 - 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash
   check for the first time since 2026-12-22 (6 min 29 s). 2e, 2h, 2i and 2d too (762 core tests); CI passed at `f814f8b`,
-  everything up to 2i, the crash check included. Next: 2j, 2f and 2g, then 2c.
+  everything up to 2i, the crash check included. Next: 2j, 2k, 2f and 2g, then 2c.
 - 2026-12-23: **Chunk 2 done** (722 core tests pass on Linux, and the build, its tests and the screenshots on macOS 27).
   Chunk 2a too (731 core tests). The jobs of the chunks up to 18 are worked out in `plan/`. Next: 2b.
 - 2026-12-23: **The plan for 0.3.1 approved and saved as PLAN.md (chunk 1).** Its boxes show where the work stands; this

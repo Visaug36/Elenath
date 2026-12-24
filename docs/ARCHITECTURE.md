@@ -53,6 +53,9 @@ and it keeps the door open for the folder format to be read on another platform.
 - Tests never depend on the machine's time zone, locale, current date or home folder.
 - The Linux toolchain is the Swift that Xcode 27.2 has (`scripts/dev/bootstrap-swift.sh`; CI prints
   `xcrun swift --version` when it selects Xcode).
+- A part of the app runs on Linux too, with stand-ins for AppKit and the rest of `AppModel`: the calendar's model, what it
+  asks of the library, and the crash check's steps for them (`scripts/dev/app-steps/run.sh`, and the README beside it).
+  It says nothing about SwiftUI or a real Mac. A change to those parts takes the stand-ins along.
 
 ## macOS 27
 

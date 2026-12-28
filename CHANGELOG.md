@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   first, so a space sealed on another Mac meanwhile stays sealed, also when you rename it here.
 - **When your calendar or a settings file changed outside Elenath** and your change couldn't be saved over it, Elenath shows
   you what is there now and asks you to make your change again. It used to show a technical error, and the old state.
+- **A change to your calendar that couldn't be saved is never replaced without a word.** It stays on your screen until it is
+  saved. When your calendar was changed outside Elenath meanwhile, Elenath shows what is there now and asks you to make your
+  change again. So it does with a change you make while Elenath is reading the new calendar: that one used to go over it.
 - **If the calendar's file and all its backups vanish while Elenath is open**, the calendar on your screen is saved again. An
   empty one used to stay in its place.
 - **A copy of a sealed space, made in Finder, stays sealed when its settings are lost.** They used to come back from the

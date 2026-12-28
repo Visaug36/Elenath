@@ -58,10 +58,14 @@ public struct DocumentLoad<Document: VersionedDocument>: Hashable, Sendable {
     public var document: Document
     /// Set when the file was missing or damaged and the document came from a backup or safety copy.
     public var recovery: RecoveryReport?
+    /// Whether the file held another version than the one the store last read or wrote. Also true when the store knew
+    /// none, and for a document that was restored.
+    public var isNewVersion: Bool
 
-    public init(document: Document, recovery: RecoveryReport?) {
+    public init(document: Document, recovery: RecoveryReport?, isNewVersion: Bool) {
         self.document = document
         self.recovery = recovery
+        self.isNewVersion = isNewVersion
     }
 }
 
@@ -195,8 +199,10 @@ public actor DocumentStore<Document: VersionedDocument> {
             do {
                 let data = try readFile()
                 let decoded = try DocumentCodec.decode(Document.self, from: data)
+                let versionBefore = knownVersion
                 adopt(decoded.document.documentID, schemaVersion: decoded.schemaVersion, version: data)
-                return DocumentLoad(document: decoded.document, recovery: nil)
+                return DocumentLoad(
+                    document: decoded.document, recovery: nil, isNewVersion: knownVersion != versionBefore)
             } catch let error as DocumentStoreError {
                 if case .unavailable = error {
                     throw error
@@ -257,7 +263,7 @@ public actor DocumentStore<Document: VersionedDocument> {
         let report = RecoveryReport(
             source: winner.source, recoveredSavedAt: winner.decoded.savedAt, damagedFileMovedTo: damagedFileMovedTo,
             wasChanged: wasChanged)
-        return DocumentLoad(document: restored.document, recovery: report)
+        return DocumentLoad(document: restored.document, recovery: report, isNewVersion: true)
     }
 
     // MARK: - Writing

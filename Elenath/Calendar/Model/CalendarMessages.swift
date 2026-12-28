@@ -75,7 +75,7 @@ enum CalendarMessages {
     }
 
     /// Whether the file couldn't be read just now. It may be fine, so nothing calls it damaged.
-    private static func isUnavailable(_ error: any Error) -> Bool {
+    static func isUnavailable(_ error: any Error) -> Bool {
         if let storeError = error as? DocumentStoreError, case .unavailable = storeError {
             return true
         }

@@ -213,6 +213,17 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2f (2026-12-28): the calendar's file is read and saved in turns.**
+  - The store saves over the version it read last, so nothing is saved while events.json is being read, and a change made meanwhile
+    waits. Another version is always shown, and the user is told when a change isn't in it. The version the store knew never takes
+    the place of a change.
+  - It was built with a flag for each case first. That turned up two older faults of the same kind: a change made while the file was
+    being read went over the other version, and a save that met a newer version's calendar left the old one on the screen. One rule for
+    all of them took the flags' place, and made the next chunk, 2l, smaller.
+  - The check tried 18,000 random orders of changes, versions from outside, and saves and readings that fail or take long, against
+    a simple model of what must be true. It found two more gaps, now closed: a change that waited was lost when the library closed,
+    and a newer version's calendar that can't even be shown let changes go on that could never be saved. Two more turned up while
+    these were closed. The random orders are kept among the app's steps, for the chunks that follow.
 - **Chunk 2k (2026-12-24): a home stays as the user chose it until it is saved.**
   - What `CalendarModel` shows is what library.json said last, with the changes on top that aren't saved yet, and one loop saves
     them. A save that was refused is made once more in what the file says then, so nobody chooses again. When it fails, the user
@@ -799,6 +810,8 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-28: **Chunk 2f done** (776 core tests, 45 app steps). CI passed at `b2ff25f` on macOS 27, everything up to 2k, the crash
+  check included. Next: 2l, 2n, 2g, 2m, 2p, 2o, 2c, then 3.
 - 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash
   check for the first time since 2026-12-22 (6 min 29 s). 2e, 2h, 2i, 2d, 2j and 2k too (774 core tests, 29 app steps); CI
   passed at `bc8e624`, everything up to 2j, the crash check included. Next: 2f, 2l, 2g and 2m, then 2c.

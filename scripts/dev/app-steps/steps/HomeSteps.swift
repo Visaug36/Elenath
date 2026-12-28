@@ -565,7 +565,7 @@ extension DemoSelfCheck {
 
     private var libraryFolder: URL { libraryFile.deletingLastPathComponent() }
 
-    private func setWritable(_ isWritable: Bool, _ folder: URL) throws {
+    func setWritable(_ isWritable: Bool, _ folder: URL) throws {
         try FileManager.default.setAttributes(
             [.posixPermissions: isWritable ? 0o755 : 0o555], ofItemAtPath: folder.path)
     }

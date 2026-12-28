@@ -55,8 +55,7 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2j.** Saving a subject's home changes only that home, so two Macs changing homes don't undo each other. (here)
   - An older fault, found by the check of 2d. The app uses it since 2k.
 - [x] **2k.** A subject's home that couldn't be saved stays, and Try Again saves it. (Mac)
-- [ ] **2f.** A change to your calendar that couldn't be saved is never replaced without a word. (here, Mac)
-  - The job: `plan/02f.md`.
+- [x] **2f.** A change to your calendar that couldn't be saved is never replaced without a word. (here, Mac)
 - [ ] **2l.** The calendar reads its file again by itself when it couldn't at first. (Mac)
   - The job: `plan/02l.md`. Before chunk 3, which uses its waits.
 - [ ] **2n.** A calendar that couldn't be opened opens by itself as soon as it can. Until now you have to quit Elenath and open it again. (Mac)
@@ -90,7 +89,7 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [ ] **10.** Quitting while a save is stuck leaves a recovery copy. (Mac)
   - `Elenath/App/AppDelegate.swift`, `Elenath/App/AppModel.swift` (413-427), `Elenath/App/EditorSession.swift`. After the chunk before it. Notes: notes-import L2, app-core 7.3.
 - [ ] **11.** A calendar change whose save failed survives quitting. (here, Mac)
-  - `ElenathCore/Storage/DocumentStore.swift` (232-258) and its tests, `Elenath/Calendar/Model/CalendarModel.swift` (625-708). Also: `reloadFromDisk()` after a failed save drops the unsaved change. Notes: app-core 7.12, A3d.
+  - `ElenathCore/Storage/DocumentStore.swift` (232-258) and its tests, `Elenath/Calendar/Model/CalendarModel.swift` (625-708). Notes: app-core 7.12, A3d. The job: `plan/11.md`.
 - [ ] **12.** Tags changed while a note is being saved stay changed. (here, Mac)
   - `Elenath/App/EditorSession.swift` (147-163, 297-345). Also the fresh id kept after a failed save, and one write at a time. Trap: a plain while-let on `saving` can spin (app-core 7.14). Notes: notes-import L4 and L10, app-core 7.8.
 - [ ] **13.** Edits rescued from a deleted note keep their tags, goals and event. (here, Mac)
@@ -245,9 +244,9 @@ A first estimate on this machine: Apple's model puts the right note in its first
   - icloud-storage 6 steps 11, 16 and 17; calendar 8 step 5.
   - Known gaps: after an `open()` that failed, the first save that works ends the comparing, so what another Mac writes later is
     saved over until the next `open()` (`DocumentStore.adopt`). A save that hangs while its library is closed and opened again
-    can land over what another Mac wrote in between. A change made while `CalendarModel.reloadFromDisk` reads events.json wins
-    over what it read. And a library.json that another Mac wrote whole can lack an entry for a subject its calendar didn't
-    have, which then counts as one without a home, never sealed.
+    can land over what another Mac wrote in between. And a library.json that another Mac wrote whole can lack
+    an entry for a subject its calendar didn't have, which then counts as one without a home, never sealed. And when the file
+    is gone or damaged, `load()` writes a restored or an empty one, which goes over a version that arrives in just that moment.
 - [ ] **75.** When iCloud has two versions of a file, both are kept and you are told. (here, Mac)
   - icloud-storage 6 step 18, calendar 8 steps 13 and 15, notes-import N16.
 - [ ] **76.** Moving the library into iCloud checks everything first. (here, Mac)

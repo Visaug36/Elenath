@@ -361,6 +361,26 @@ struct CalendarStoreTests {
         #expect(try await fixture.calendarStore().load().document == calendar)
     }
 
+    /// A calendar that was made just now, or that is only shown, counts as another version.
+    @Test func aLoadSaysWhetherItReadAnotherVersion() async throws {
+        let fixture = try await LibraryFixture()
+        defer { fixture.remove() }
+        let store = fixture.calendarStore()
+        let made = try await store.load()
+        #expect(made.isNew && made.isNewVersion)
+        #expect(try await !store.load().isNewVersion)
+
+        var calendar = CalendarFixtures.sampleCalendar()
+        try await store.save(calendar)
+        #expect(try await !store.load().isNewVersion)
+        calendar.events.removeLast()
+        try DocumentCodec.encode(calendar, savedAt: fixture.clock.now).write(
+            to: fixture.url("Calendar/.ithil/events.json"))
+        #expect(try await store.load().isNewVersion)
+        #expect(try await !store.load().isNewVersion)
+        #expect(try await store.load(readOnly: true).isNewVersion)
+    }
+
     @Test func aMissingLibraryIsNeverRecreated() async throws {
         let fixture = try await LibraryFixture()
         defer { fixture.remove() }

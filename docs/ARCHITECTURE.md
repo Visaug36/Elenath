@@ -247,6 +247,7 @@ public struct RecoveryReport: Hashable, Sendable {
 public struct DocumentLoad<Document: VersionedDocument>: Sendable {
     public var document: Document
     public var recovery: RecoveryReport?
+    public var isNewVersion: Bool                    // not the one the store last read or wrote, or restored
 }
 
 public actor DocumentStore<Document: VersionedDocument> {
@@ -308,6 +309,10 @@ public enum LibraryPathClassifier {
   Whoever can fail before getting to `load()` calls `lookBeforeSaving()` first: `CalendarStore`, and the catalog for
   its spaces, which it reads after library.json. A space keeps the store its folder was read or adopted with, also when
   it is renamed (`goOn(in:)`) or gets an id of its own (`goOn(as:)`): a new one would know nothing about the file.
+- **`load()` says whether it read another version** than the one the store knew (`DocumentLoad.isNewVersion`). A file
+  that only got a new date isn't one, and neither is what the store wrote itself. It is one when the store knew none,
+  and when the document was restored. Whoever has a change that couldn't be saved can tell by it whether the file still
+  says what the change was made in.
 - **An older backup never takes the place of a newer copy.** The safety copy is the newest state. While it is there, or
   may be, and can't be read, `load()` throws `unavailable` instead of restoring a backup, and nothing is set aside or
   written. It is skipped only when it is missing for certain (asked from the root of the disk, since a new Mac has no
@@ -1100,6 +1105,7 @@ public struct CalendarLoad {
     public var isReadOnly: Bool                           // newer schema, or a read-only library
     public var isNew: Bool                                // made just now
     public var startedOverLostFile: Bool                  // made although event folders or backups were there
+    public var isNewVersion: Bool                         // DocumentLoad's; also when made just now or read-only
 }
 public enum CalendarStoreError { case nameTakenBySpace, notAFolder }
 ```
@@ -1332,17 +1338,31 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   `changedOnDisk` when its file changed and nobody had read it, and so does every later one until the file was read. So
   the app reads it at once, shows what it read, and only then says that the change wasn't saved:
   - *events.json:* `CalendarModel` reads it when the newest save was refused too, and counts that save as finished only
-    afterwards. What it read is always shown: from then on the store saves over it. So nothing is saved while it reads,
-    and a change made meanwhile goes with the refused one. When the file can't be read, the changes stay open, and Try
-    Again has the store look at the file first.
+    afterwards. It does the same when a save meets a file from a newer version (`readOnly`).
   - *A change to the library or a space:* `AppModel.changeFailed(_:)` reads the library again before the step ends, so
     the next step starts from what the files say.
-- **A calendar read from the disk while it is open** is shown by one function, `CalendarModel.takeIn(_:)`, after a refused
-  save and after a change the watcher saw: undo steps of the calendar shown before are dropped, the observers hear
-  `restored`, and a selection that is gone is cleared. It takes in another calendar put in the file's place too, which the
-  next save would otherwise go over, and its id goes into library.json as at open. The empty calendar that the store
-  starts when nothing is there any more (`CalendarLoad.isNew`) isn't taken in: the one that is shown is all that is left,
-  so it is saved in its place.
+- **Events.json is read and saved in turns.** The store saves over the version it read last, so that one has to be on the
+  screen first. While `CalendarModel.read(from:after:)` is at work, after a refused save or a change the watcher saw, nothing
+  is saved, and a change made meanwhile waits. Only one reading is at work at a time. When the file changes again
+  meanwhile, it reads once more. What it does then depends on what it found:
+  - *Another version than the store knew* (`CalendarLoad.isNewVersion`) is shown, by one function, `takeIn(_:)`: undo
+    steps of the calendar shown before are dropped, the observers hear `restored`, and a selection that is gone is cleared.
+    It takes in another calendar put in the file's place too, and its id goes into library.json as at open. A change that
+    isn't saved is gone with it, and the user hears that it has to be made again or, in a calendar from a newer version,
+    that it can't be. When the file holds what is shown, the change has got there, and nothing is said.
+  - *The version the store knew* is on the screen already, so it isn't taken in. The change that waited or was refused is
+    saved, without a word.
+  - *Nothing is there any more,* and the store started an empty calendar (`CalendarLoad.isNew`): the one that is shown is
+    all that is left, so it is saved in its place.
+  - *It can't be read.* The change that waited is saved, which has the store look at the file first. One that was refused
+    already stands, or this could go on forever. When the file is a newer version's that can't even be shown, the calendar
+    can't be changed from then on, and the user is told why.
+  - *The calendar closes or opens again before it is read:* what waits is saved all the same, as a change is whose save has
+    begun by then, but not over another version.
+- **A calendar change that couldn't be saved stands:** it is on the screen only (`CalendarModel.changeStands`), because
+  the disk is full, say, or the file can't be read just now. Try Again saves it, and so does the next change. The version
+  the store knew never takes its place: the watcher reports it when only the file's date changed, and when it is late with
+  the save before the one that failed.
 - **Where it shows:** the `calendar` route (`CalendarDetailView`: Ithil's week and day grid, month, details,
   editor, files and search), the mini month and subjects in the sidebar under Calendar, `CalendarToolbar`
   while it's open, Up next on Today, the menu bar extra and Quick Capture's event line.

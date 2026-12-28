@@ -603,6 +603,37 @@ struct DocumentStoreTests {
         #expect(TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") } == aside)
     }
 
+    /// The calendar tells by it whether the file still says what a change that couldn't be saved was made in.
+    @Test func aLoadSaysWhetherItReadAnotherVersion() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let files = UnreadableFileSystem(base: LocalFileSystem())
+        let store = fixture.store(fileSystem: files)
+        #expect(try await store.load().isNewVersion)
+        #expect(try await !store.load().isNewVersion)
+
+        document.spaces.append(SpaceID())
+        try await store.save(document)
+        #expect(try await !store.load().isNewVersion)
+
+        // From a sync, or a copy the user put back.
+        document.settings["later"] = .string("from another Mac")
+        try DocumentCodec.encode(document, savedAt: fixture.clock.now).write(to: fixture.file)
+        #expect(try await store.load().isNewVersion)
+
+        files.forbid("library.json")
+        await #expect(throws: DocumentStoreError.self) { try await store.load() }
+        files.allow("library.json")
+        #expect(try await !store.load().isNewVersion)
+
+        try Data("damaged".utf8).write(to: fixture.file)
+        let restored = try await store.load()
+        #expect(restored.recovery != nil)
+        #expect(restored.isNewVersion)
+        #expect(try await !store.load().isNewVersion)
+    }
+
     /// The safety copy is the newest state. A backup in its place would bring back what was changed since.
     @Test(arguments: [false, true], [false, true])
     func anOlderBackupNeverTakesThePlaceOfASafetyCopy(fileIsMissing: Bool, copyIsSeen: Bool) async throws {

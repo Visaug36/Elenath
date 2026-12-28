@@ -23,16 +23,20 @@ public struct CalendarLoad: Hashable, Sendable {
     /// events.json was lost with nothing to bring it back from. The app says that an empty calendar was
     /// started and the event folders are untouched.
     public var startedOverLostFile: Bool
+    /// Whether events.json held another version than the one the store last read or wrote
+    /// (`DocumentLoad.isNewVersion`). Also true for a calendar that was made just now, and for one that is read-only.
+    public var isNewVersion: Bool
 
     public init(
         document: CalendarDocument, recovery: RecoveryReport?, isReadOnly: Bool, isNew: Bool,
-        startedOverLostFile: Bool
+        startedOverLostFile: Bool, isNewVersion: Bool
     ) {
         self.document = document
         self.recovery = recovery
         self.isReadOnly = isReadOnly
         self.isNew = isNew
         self.startedOverLostFile = startedOverLostFile
+        self.isNewVersion = isNewVersion
     }
 }
 
@@ -129,7 +133,7 @@ public actor CalendarStore {
             let load = try await store.load()
             return CalendarLoad(
                 document: load.document, recovery: load.recovery, isReadOnly: false, isNew: false,
-                startedOverLostFile: false)
+                startedOverLostFile: false, isNewVersion: load.isNewVersion)
         } catch DocumentStoreError.missing {
             let lostFile = holdsEarlierCalendar()
             let document = CalendarDocument(id: knownCalendarID ?? UUID())
@@ -138,7 +142,8 @@ public actor CalendarStore {
                 log.error("events.json was missing and nothing could bring it back; started an empty calendar")
             }
             return CalendarLoad(
-                document: document, recovery: nil, isReadOnly: false, isNew: true, startedOverLostFile: lostFile)
+                document: document, recovery: nil, isReadOnly: false, isNew: true, startedOverLostFile: lostFile,
+                isNewVersion: true)
         } catch DocumentStoreError.newerSchema {
             isReadOnly = true
             log.notice("events.json is from a newer version; opening the calendar read-only")
@@ -194,7 +199,7 @@ public actor CalendarStore {
             guard try fileSystem.isThere(file, inside: libraryRoot) else {
                 return CalendarLoad(
                     document: CalendarDocument(id: knownCalendarID ?? UUID()), recovery: nil, isReadOnly: true,
-                    isNew: false, startedOverLostFile: false)
+                    isNew: false, startedOverLostFile: false, isNewVersion: true)
             }
             data = try fileSystem.readData(at: file)
         } catch {
@@ -216,6 +221,7 @@ public actor CalendarStore {
             document = newer
         }
         return CalendarLoad(
-            document: document, recovery: nil, isReadOnly: true, isNew: false, startedOverLostFile: false)
+            document: document, recovery: nil, isReadOnly: true, isNew: false, startedOverLostFile: false,
+            isNewVersion: true)
     }
 }

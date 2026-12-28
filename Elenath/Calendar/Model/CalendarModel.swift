@@ -194,6 +194,11 @@ final class CalendarModel {
     /// Whether the user has to hear of it when the settings can't be saved: once after a change, or after Try Again.
     @ObservationIgnored private var tellsOfUnsavedSettings = false
     @ObservationIgnored private var lastFinishedSaveNumber = 0
+    /// The newest change of the calendar is on the screen only, because it couldn't be saved. Every save holds all of
+    /// the calendar, so the next one that works takes it along.
+    @ObservationIgnored private var changeStands = false
+    /// events.json is being read (`read(from:after:)`), and nothing is saved until it has been.
+    @ObservationIgnored private var reading: CalendarReading?
     @ObservationIgnored private var occurrenceCache = OccurrenceCache()
     @ObservationIgnored private var cacheStamp: CacheStamp?
     @ObservationIgnored private var visibleEventsCache: [Event]?
@@ -662,7 +667,7 @@ final class CalendarModel {
     /// that couldn't be saved and stands doesn't count.
     var hasPendingSaves: Bool { isSavingCalendar || isSavingSettings }
 
-    /// Whether events.json hasn't got the latest change yet.
+    /// Whether the latest change is on its way to events.json, or waits until that has been read.
     private var isSavingCalendar: Bool { lastFinishedSaveNumber < saveNumber }
 
     /// Whether `saveChangedSettings()` is at work for the library that is open.
@@ -732,8 +737,13 @@ final class CalendarModel {
 
     private func scheduleSave() {
         guard let saveQueue else { return }
-        let snapshot = library
         saveNumber += 1
+        // The store saves over the version it read last, so nothing is saved before that one is shown.
+        if let reading {
+            reading.unsaved = (library, saveNumber)
+            return
+        }
+        let snapshot = library
         let number = saveNumber
         Task {
             await saveQueue.enqueue(snapshot, number: number)
@@ -741,55 +751,36 @@ final class CalendarModel {
     }
 
     private func saveFinished(number: Int, error: (any Error)?, session: Int) {
-        guard session == librarySession else { return }
-        if (error as? DocumentStoreError) == .changedOnDisk {
-            // Every save is refused until events.json has been read again. The newest one holds every change, so the
-            // file is read once that one was refused, and it counts as finished only then.
+        guard session == librarySession else {
+            // Its calendar was closed or opened again, so nobody hears how the save ended. But quitting waits for it.
+            lastFinishedSaveNumber = max(lastFinishedSaveNumber, number)
+            return
+        }
+        if let refusal = error as? DocumentStoreError, refusal == .changedOnDisk || refusal == .readOnly {
+            // events.json is another version, maybe one from a newer Elenath, and nobody has read it. Every save is
+            // refused until someone has. The newest one holds every change, so the file is read once that one was
+            // refused, and it counts as finished only then.
             if number == saveNumber {
-                readAfterRefusedSave()
+                readAgain(after: refusal)
             }
             return
         }
         lastFinishedSaveNumber = max(lastFinishedSaveNumber, number)
-        guard let error else { return }
-        if (error as? DocumentStoreError) == .readOnly {
-            isReadOnly = true
-            saveQueue = nil
+        if number == saveNumber {
+            changeStands = error != nil
         }
-        calendarSaveError = CalendarMessages.saveFailed(error)
+        if let error {
+            calendarSaveError = CalendarMessages.saveFailed(error)
+        }
     }
 
-    /// events.json was changed outside Elenath and nobody had read it, so nothing was saved over it: reads it and shows
-    /// it, without the changes that were refused, and says so. When it can't be read, those changes stay open.
-    private func readAfterRefusedSave() {
-        guard let store, let queue = saveQueue else {
+    private func readAgain(after refusal: DocumentStoreError) {
+        guard let store else {
             // The calendar is being opened again, and shows what is on the disk then.
             lastFinishedSaveNumber = saveNumber
             return
         }
-        // Nothing is saved meanwhile: once the file was read, a save would go over it. A change made now goes with
-        // those that were refused.
-        saveQueue = nil
-        let generation = loadGeneration
-        let session = librarySession
-        Task {
-            let load = await calendarOnDisk(from: store)
-            guard generation == loadGeneration, session == librarySession else { return }
-            saveQueue = queue
-            lastFinishedSaveNumber = saveNumber
-            guard let load else {
-                calendarSaveError = CalendarMessages.changesStillOpen
-                return
-            }
-            guard !load.isNew else {
-                scheduleSave()
-                return
-            }
-            takeIn(load)
-            // A calendar from a newer version can't be changed again.
-            calendarSaveError = CalendarMessages.saveFailed(
-                load.isReadOnly ? DocumentStoreError.readOnly : .changedOnDisk)
-        }
+        read(from: store, after: refusal)
     }
 
     // MARK: - Opening
@@ -804,8 +795,7 @@ final class CalendarModel {
         spaces = snapshot.spaces
         openSettings(snapshot.calendarSettings, libraryID: libraryID)
         workplace = .everywhere
-        saveQueue = nil
-        store = nil
+        leaveStore()
         if let space = snapshot.spaceNamedCalendar {
             closeCalendar(as: .nameTakenBySpace(space))
             return
@@ -837,9 +827,16 @@ final class CalendarModel {
     /// Closes the calendar: no library is open any more.
     func close() {
         loadGeneration += 1
+        leaveStore()
+        closeCalendar(as: .closed)
+    }
+
+    /// Lets go of the calendar's store. A save or a reading that is under way ends by itself, and changes nothing that
+    /// is shown.
+    private func leaveStore() {
         saveQueue = nil
         store = nil
-        closeCalendar(as: .closed)
+        reading = nil
     }
 
     /// library.json was read again: its spaces and the calendar settings in it. What may be read follows at once.
@@ -874,52 +871,113 @@ final class CalendarModel {
         changeSettings(to: updated)
     }
 
-    /// events.json changed outside Elenath (Finder, a sync, another app): reads it again and shows it, unless
-    /// a change of Elenath's own is still being saved (that save wins). Returns the reading, for whoever has to
-    /// wait for it; nil when there is none.
+    /// events.json changed outside Elenath (Finder, a sync, another app), or the watcher reports what Elenath saved:
+    /// reads it again and shows it when it is another version, unless a change of Elenath's own is being saved. That
+    /// save wins. Returns the reading, for whoever has to wait for it; nil when there is none.
     @discardableResult
     func reloadFromDisk() -> Task<Void, Never>? {
-        guard state == .ready, !isReadOnly, !isSavingCalendar, let store else { return nil }
-        let generation = loadGeneration
-        let session = librarySession
-        return Task {
-            guard let load = await calendarOnDisk(from: store) else { return }
-            guard generation == loadGeneration, session == librarySession, !isSavingCalendar else { return }
-            guard !load.isNew else {
-                scheduleSave()
-                return
-            }
-            takeIn(load)
+        guard state == .ready, !isReadOnly, let store else { return nil }
+        if let reading {
+            reading.isOutdated = true
+            return reading.task
         }
+        guard !isSavingCalendar else { return nil }
+        return read(from: store)
     }
 
-    /// events.json as it is now, nil when it can't be read. When it is gone and no backup is left either, the store
-    /// starts an empty one (`isNew`). The calendar that is shown is all that is left then, so it is saved again.
-    private func calendarOnDisk(from store: CalendarStore) async -> CalendarLoad? {
-        do {
-            return try await store.load()
-        } catch {
-            let reason = String(describing: error)
-            logger.error("Could not read the calendar again: \(reason, privacy: .private)")
-            return nil
+    /// Reads events.json, once more when it changed meanwhile, and shows it when it is another version than the one the
+    /// store knew. That one is shown already, and a change that couldn't be saved is on top of it.
+    ///
+    /// The store saves over the version it read last. So nothing is saved until that one is shown, and a change made
+    /// meanwhile waits, like the one that was just refused. When the file is another version, both are gone, and the
+    /// user is told. When it isn't, or nothing is left on the disk, the calendar on the screen is saved.
+    @discardableResult
+    private func read(from store: CalendarStore, after refusal: DocumentStoreError? = nil) -> Task<Void, Never> {
+        let generation = loadGeneration
+        let session = librarySession
+        let queue = saveQueue
+        let reading = CalendarReading()
+        if refusal != nil {
+            // The save queue takes every number once, and this one is still to be saved.
+            saveNumber += 1
+            reading.unsaved = (library, saveNumber)
         }
+        let task = Task {
+            var failure: (any Error)?
+            var isLost = false
+            repeat {
+                reading.isOutdated = false
+                var load: CalendarLoad?
+                do {
+                    load = try await store.load()
+                    failure = nil
+                } catch {
+                    let reason = String(describing: error)
+                    logger.error("Could not read the calendar again: \(reason, privacy: .private)")
+                    failure = error
+                }
+                let isAnotherVersion = load.map { $0.isNewVersion && !$0.isNew } ?? false
+                guard generation == loadGeneration, session == librarySession else {
+                    // The calendar was closed or opened again. What isn't saved yet still is, as after any other
+                    // change, but not over a version that nobody has seen.
+                    if let unsaved = reading.unsaved {
+                        if isAnotherVersion {
+                            logger.notice("events.json is another version; a change of the closed calendar is gone")
+                            lastFinishedSaveNumber = max(lastFinishedSaveNumber, unsaved.number)
+                        } else {
+                            await queue?.enqueue(unsaved.calendar, number: unsaved.number)
+                        }
+                    }
+                    return
+                }
+                if let load, isAnotherVersion {
+                    takeIn(load)
+                    reading.unsaved = nil
+                    isLost = false
+                } else if load?.isNew == true {
+                    // The store started an empty calendar. The one that is shown is all that is left.
+                    isLost = true
+                }
+            } while reading.isOutdated && !isReadOnly
+            self.reading = nil
+            if let refusal, let failure, reading.unsaved != nil {
+                // Not saved again at once: that could go on forever. Try Again does it.
+                lastFinishedSaveNumber = saveNumber
+                changeStands = true
+                if refusal == .readOnly, !CalendarMessages.isUnavailable(failure) {
+                    // From a newer version, and it can't even be shown.
+                    becomeReadOnly()
+                }
+                calendarSaveError =
+                    isReadOnly ? CalendarMessages.saveFailed(refusal) : CalendarMessages.changesStillOpen
+            } else if isLost || reading.unsaved != nil {
+                scheduleSave()
+            }
+        }
+        reading.task = task
+        self.reading = reading
+        return task
     }
 
     /// Shows the calendar as it was just read from events.json. Undo steps of the calendar shown before are dropped.
+    /// When it takes the place of a change that isn't saved, the user hears of it.
     private func takeIn(_ load: CalendarLoad) {
-        // A file from a newer version (through a synced folder) makes the calendar read-only, as at open:
-        // a change made now couldn't be saved. A file recovered from a backup is said, as at open.
-        if load.isReadOnly, !isReadOnly {
-            logger.notice("events.json is from a newer version now; the calendar is read-only")
-            isReadOnly = true
-            saveQueue = nil
-            undoManager?.removeAllActions(withTarget: self)
-            lastSubjectEdit = nil
+        let isShown = load.document == library
+        if changeStands || isSavingCalendar, !isShown {
+            // In a calendar from a newer version, the change can't be made again.
+            calendarSaveError = CalendarMessages.saveFailed(
+                load.isReadOnly ? DocumentStoreError.readOnly : .changedOnDisk)
         }
+        changeStands = false
+        lastFinishedSaveNumber = saveNumber
+        if load.isReadOnly, !isReadOnly {
+            becomeReadOnly()
+        }
+        // A file recovered from a backup is said, as at open.
         if let recovery = load.recovery {
             recoveryNotice = recovery
         }
-        guard load.document != library else { return }
+        guard !isShown else { return }
         logger.notice("events.json changed outside Elenath; showing the new version")
         let old = library
         library = load.document
@@ -931,6 +989,16 @@ final class CalendarModel {
         }
         notifyObservers(.restored, from: old)
         clearSelectionIfGone()
+    }
+
+    /// events.json is from a newer version now (through a synced folder). As at open, the calendar is read-only then: a
+    /// change couldn't be saved.
+    private func becomeReadOnly() {
+        logger.notice("events.json is from a newer version now; the calendar is read-only")
+        isReadOnly = true
+        saveQueue = nil
+        undoManager?.removeAllActions(withTarget: self)
+        lastSubjectEdit = nil
     }
 
     /// Gives a subject a home (or none), in library.json. Not an undo step, like a space's settings. When it can't be
@@ -963,6 +1031,7 @@ final class CalendarModel {
         libraryRevision += 1
         rootURL = nil
         isReadOnly = true
+        changeStands = false
         selectedOccurrenceID = nil
         pendingEditorOccurrenceID = nil
         pendingDetailsOccurrenceID = nil
@@ -979,6 +1048,7 @@ final class CalendarModel {
         library = load.document
         libraryRevision += 1
         lastFinishedSaveNumber = saveNumber
+        changeStands = false
         isReadOnly = load.isReadOnly
         rootURL = store.folder
         recoveryNotice = load.recovery
@@ -1215,6 +1285,16 @@ private struct SubjectEditUndo {
         guard !undoManager.isUndoing, !undoManager.isRedoing else { return false }
         return undoManager.undoActionName == CalendarUndoAction.editSubjects.name
     }
+}
+
+/// A reading of events.json that is under way.
+@MainActor private final class CalendarReading {
+    var task: Task<Void, Never>?
+    /// The calendar with the changes that wait for it, one that was just refused and those made meanwhile, and the
+    /// number of the save that is still to be made.
+    var unsaved: (calendar: CalendarDocument, number: Int)?
+    /// events.json changed again meanwhile.
+    var isOutdated = false
 }
 
 /// What every cached query depends on besides its own arguments.

@@ -1,12 +1,13 @@
 # The app's steps, on Linux
 
 `scripts/dev/app-steps/run.sh` runs app code that otherwise only a Mac runs: the calendar's model and what goes with it, on the
-demo library, in well under a minute once the core is built. It ends with 0 when every step passed. The settings it knows
+demo library, in about a minute and a half once the core is built. It ends with 0 when every step passed. The settings it knows
 are at the top of the script.
 
 - **Real:** all of `ElenathCore`; `Elenath/Calendar/Model/*.swift` without `ClockMonitor.swift`; `LibraryMessages.swift`; and
   the functions that `extract.py` takes word for word out of `AppModel`, `AppModel+Notes`, `AppModel+Calendar` and
-  `DemoSelfCheck` (its list `TAKEN`), some of the crash check's calendar steps among them.
+  `DemoSelfCheck` (its list `TAKEN`), some of the crash check's calendar steps among them. `watch.py` gives the calendar's
+  model a disk that can be slow or fail, and lets the random orders see what it does. Its logic stays as it is.
 - **Stand-ins:** `standins/os.swift` (logs are printed), `standins/Mac.swift` (AppKit, localized strings, an undo manager that
   only counts), `standins/App.swift` (the rest of `AppModel`, a watcher that looks at events.json and the spaces' settings
   five times a second, the editor's session). An error opens a sheet that stays open until it is closed.
@@ -17,5 +18,9 @@ are at the top of the script.
 
 **To run more of the app:** a whole file goes into `files` in `run.sh`, a function into `TAKEN`, and what they use into
 `standins/App.swift`.
+
+**Random orders** (`steps/RandomOrders.swift`): changes, versions from outside, saves and readings that take a while or fail,
+in an order nobody chose, against a simple model of what must be true. A failure names its seed and tells all that happened.
+To look for more, raise the count in `Steps.swift` or change the first seed: 1,500 orders take about a minute.
 
 **To see a step fail without a change:** copy the file to `DIR/Elenath/…`, take the change out there, and run with `OVERLAY=DIR`.

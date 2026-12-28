@@ -4,6 +4,9 @@ import Foundation
 /// disk here, between a refused save and what comes after it.
 nonisolated(unsafe) public var onError: ((_ category: String) -> Void)?
 
+/// Nothing is written while this is true. `onError` is still called.
+nonisolated(unsafe) public var isQuiet = false
+
 public enum OSLogPrivacy { case `private`, `public`, auto }
 
 public struct OSLogMessage: ExpressibleByStringInterpolation {
@@ -31,6 +34,7 @@ public struct Logger: Sendable {
     public func info(_ message: OSLogMessage) {}
     public func debug(_ message: OSLogMessage) {}
     private func write(_ level: String, _ message: OSLogMessage) {
+        guard !isQuiet else { return }
         FileHandle.standardOutput.write(Data("    \(level) \(category): \(message.text)\n".utf8))
     }
 }

@@ -59,7 +59,12 @@ fi
 # The app's own files, and the functions that are taken out of files which need a Mac.
 files=()
 while IFS= read -r file; do
-    if [[ -n $overlay && -f $overlay/$file ]]; then files+=("$overlay/$file"); else files+=("$worktree/$file"); fi
+    if [[ -n $overlay && -f $overlay/$file ]]; then file=$overlay/$file; else file=$worktree/$file; fi
+    if [[ $file == */CalendarModel.swift ]]; then
+        python3 -I "$here/watch.py" "$file" > "$work/CalendarModel.swift"
+        file=$work/CalendarModel.swift
+    fi
+    files+=("$file")
 done < <(cd "$worktree" && ls Elenath/Calendar/Model/*.swift Elenath/App/LibraryMessages.swift | grep -v ClockMonitor)
 python3 -I "$here/extract.py" "$worktree" "$overlay" > "$work/Extracted.swift"
 swiftc -swift-version 6 -warnings-as-errors -parse-as-library -j "$jobs" -module-name Steps \

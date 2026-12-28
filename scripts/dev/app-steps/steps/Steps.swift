@@ -34,6 +34,10 @@ struct Step {
     Step(name: "nothing is left on the disk after a refused save") { try await $0.nothingLeftAfterRefusedSave() },
     Step(name: "another calendar's id") { try await $0.anotherCalendar() },
     Step(name: "another calendar's id after a refused save") { try await $0.anotherCalendarAfterRefusedSave() },
+    Step(name: "300 random orders") { try await $0.randomOrders(300) },
+    Step(name: "300 random orders in which the library closes") {
+        try await $0.randomOrders(300, firstSeed: 5_000_001, closes: true)
+    },
 ]
 
 extension DemoSelfCheck {

@@ -65,6 +65,8 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
   - The job: `plan/02g.md`.
 - [ ] **2m.** What goes wrong while a message is open gets a message of its own. (Mac)
   - Found by the check of 2k: today the second message is lost. The job: `plan/02m.md`.
+- [ ] **2p.** The same for the calendar's messages. (Mac)
+  - The job: `plan/02p.md`.
 - [ ] **2o.** A copy of a space that you made in Finder never takes the original's place. (here)
   - It was part of 2c. The job: `plan/02o.md`.
 - [ ] **2c.** Elenath recognizes a space's folder even after you renamed it in Finder, also when its settings are damaged. (here)

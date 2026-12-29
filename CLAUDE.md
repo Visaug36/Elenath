@@ -213,6 +213,14 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2q (2026-12-29): every save looks at its file first.**
+  - A save of events.json, library.json or a space.json takes the place only of the version its store knows: what it last read or
+    wrote, or was writing when a save failed. Any other version is read and shown, and the user makes the change again (2d).
+  - It took the place of 2b's rule, which looked only after a reading that failed, and of the flags that the check of 2l led to.
+  - A save that can't look at the file counts as a reading that failed: the file is read again by itself, and the change saved then.
+  - A save is refused more often than before, so the check looked at who saves without need, and at the words: a space that is
+    only renamed saves no settings any more, and nobody reads an error's raw text.
+  - What is left is the moment between the look and the write: chunk 74.
 - **Chunk 2l (2026-12-29): the calendar's file is read again by itself.**
   - When events.json can't be read, it is read again after 2, 5, 15 and 30 seconds, and then every 30 (`RetryDelays`, which chunk 3
     uses too). A change that stands is saved then. A damaged file, or something else in the folder's place, waits for a report.
@@ -818,8 +826,8 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
-- 2026-12-29: **Chunk 2l done** (777 core tests, 58 app steps). CI passed at `0c6d782` on macOS 27, everything up to 2f, the
-  crash check included. Next: 2q, 2n, 2g, 2m, 2p, 2o, 2c, then 3.
+- 2026-12-29: **Chunks 2l and 2q done** (790 core tests, 68 app steps). CI passed at `0c6d782` on macOS 27, everything up to
+  2f, the crash check included. Next: 2n, 2g, 2m, 2p, 2o, 2c, then 3.
 - 2026-12-28: **Chunk 2f done** (776 core tests, 45 app steps). CI passed at `b2ff25f` on macOS 27, everything up to 2k, the crash
   check included.
 - 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash

@@ -185,10 +185,6 @@ public actor LibraryCatalog {
     public func open() async throws -> LibrarySnapshot {
         await turns.begin()
         defer { turns.end() }
-        // This can fail on library.json, before it gets to the spaces, and their settings can change meanwhile.
-        for entry in entries.values {
-            await entry.store.lookBeforeSaving()
-        }
         var recoveries: [RecoveryReport] = []
         do {
             let load = try await libraryStore.load()
@@ -362,11 +358,11 @@ public actor LibraryCatalog {
     /// When the space's settings couldn't be read as the library opened, they are read first, and the change is
     /// made to them and not to the stand-in shown for them. While they still can't be read, this throws
     /// `DocumentStoreError.unavailable` and writes nothing. It does the same when they have the id of another
-    /// stand-in, which opening the library again settles. Afterwards the space has the id in its file. With nothing
-    /// changed, as after a rename, the settings stay unread and nothing is written.
+    /// stand-in, which opening the library again settles. Afterwards the space has the id in its file.
     ///
-    /// After an `open()` that failed, settings that aren't the version the catalog knows are never written over: this
-    /// throws `DocumentStoreError.changedOnDisk` until the library opens again.
+    /// Settings that aren't the version the catalog last read or wrote are never written over: this throws
+    /// `DocumentStoreError.changedOnDisk` until `open()` has read them. With nothing changed, as after a rename, they are
+    /// neither read nor written.
     @discardableResult
     public func update(_ edited: Space, changedFrom shown: Space? = nil) async throws -> Space {
         await turns.begin()
@@ -375,10 +371,10 @@ public actor LibraryCatalog {
         guard var entry = entries[edited.id] else { throw LibraryCatalogError.unknownSpace }
         guard !entry.space.isReadOnly else { throw LibraryCatalogError.readOnly }
         let shown = shown ?? entry.space
+        // What was shown tells whether there is a change. A stand-in can't: it is sealed whatever its file says.
+        guard Self.document(of: edited) != Self.document(of: shown) else { return entry.space }
         var onDisk = entry.document
         if entry.hasUnreadSettings {
-            // What was shown tells whether there is a change. The stand-in can't: it is sealed whatever its file says.
-            guard Self.document(of: edited) != Self.document(of: shown) else { return entry.space }
             if let load = try await readSettings(of: entry) {
                 onDisk = load.document
                 try take(load, into: &entry)

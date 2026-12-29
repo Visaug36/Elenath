@@ -14,11 +14,11 @@ public enum DocumentStoreError: Error, Equatable, Sendable {
     /// again can work. The same for the safety copy that would replace a missing or damaged file. The text is a
     /// technical detail for logs, not for display.
     case unavailable(String)
-    /// `save(_:)` after a `load()` that failed: the file isn't the version the store last read or wrote, so nobody has
-    /// read what saving would replace. Nothing was written. A `load()` that works brings the file's version.
+    /// `save(_:)`: the file isn't the version the store last read or wrote, so nobody has read what saving would
+    /// replace. Nothing was written. A `load()` that works brings the file's version.
     /// `LibraryCatalog.saveCalendarSettings(_:changedFrom:)` also throws it for damage that nobody has settled.
     case changedOnDisk
-    /// `save(_:)` after loading a file from a newer Elenath.
+    /// `save(_:)`: the file is from a newer Elenath. Nothing was written.
     case readOnly
 }
 
@@ -80,13 +80,12 @@ public struct DocumentLoad<Document: VersionedDocument>: Hashable, Sendable {
 /// ```
 ///
 /// All disk work happens on the actor, never on the caller's thread. Call `load()` or `create(_:)`
-/// before `save(_:)`; a save without one first checks the file it would replace, so it can
-/// never overwrite a file from a newer Elenath or destroy a damaged one. Nothing is written outside
-/// `owner` except the safety copy, and nothing is written at all if `owner` is missing (a moved folder
-/// or an unplugged drive).
+/// before `save(_:)`. Nothing is written outside `owner` except the safety copy, and nothing is written at
+/// all if `owner` is missing (a moved folder or an unplugged drive).
 ///
-/// The store knows which version of the file it last read or wrote. After a `load()` that failed, the file can be
-/// another one that nobody has read, and a save replaces only the version the store knows.
+/// The file can become another one at any time (a sync, another app, a restored copy), and nobody may have said so yet.
+/// So the store knows which version of it it last read or wrote, and a save looks at the file first, always: it only
+/// takes the place of that version. A store that has read and written nothing goes over nothing.
 ///
 /// Damage is bytes that were read and don't decode, or something else in the file's place: a link, a folder, a
 /// pipe. A file is only missing when its folder was listed without it. When the disk can't say what is there,
@@ -115,21 +114,13 @@ public actor DocumentStore<Document: VersionedDocument> {
         metadataFolder.appending(component: LibraryLayout.backupsFolderName, directoryHint: .isDirectory)
     }
 
-    /// Set when the file was written by a newer Elenath.
+    /// Set when the file was written by a newer Elenath, until the next `load()`.
     private var isReadOnly = false
-    /// What `save(_:)` has to do before it replaces the file.
-    private enum BeforeSaving {
-        /// The file was loaded, created or saved: the store knows what it replaces.
-        case nothing
-        /// Nothing was loaded yet: see that the file is neither damaged nor from a newer Elenath.
-        case check
-        /// The last `load()` failed: see that the file is still the version the store knows, too.
-        case compare
-    }
-    private var beforeSaving = BeforeSaving.check
-    /// The version of the file this store knows: the hash of the bytes it last read or wrote there. Nil before that,
-    /// and after a recovery that couldn't write the file.
+    /// The version of the file that the store knows: the hash of the bytes it last read or wrote there. Nil until then.
     private var knownVersion: UInt64?
+    /// What the store has tried to write there since. A write that threw can have got there all the same, and then the
+    /// file is no one else's version.
+    private var attemptedVersions: Set<UInt64> = []
     /// The log says once that the file can't be read, however often someone tries, until the store knows the file again.
     private var hasLoggedUnavailable = false
     /// The schema of the file last loaded; an older one forces a backup before the first save rewrites it.
@@ -184,11 +175,10 @@ public actor DocumentStore<Document: VersionedDocument> {
     /// file from a newer Elenath, after which the store is read-only, and `unavailable` when the file, or
     /// whether there is one, can't be read just now. The same when a missing or damaged file would be replaced and the
     /// safety copy, which can be newer than every backup, can't be read. Nothing is recovered or written then.
-    /// Whatever was thrown, the next save looks at the file first (`lookBeforeSaving()`).
     public func load(
         restoring change: @Sendable (inout Document) -> Void = { _ in }
     ) throws -> DocumentLoad<Document> {
-        lookBeforeSaving()
+        isReadOnly = false
         try requireContainedFolders()
         guard fileSystem.isDirectory(at: owner) else {
             log.error("The folder is missing")
@@ -201,10 +191,9 @@ public actor DocumentStore<Document: VersionedDocument> {
             do {
                 let data = try readFile()
                 let decoded = try DocumentCodec.decode(Document.self, from: data)
-                let versionBefore = knownVersion
+                let isNewVersion = !isKnown(data)
                 adopt(decoded.document.documentID, schemaVersion: decoded.schemaVersion, version: data)
-                return DocumentLoad(
-                    document: decoded.document, recovery: nil, isNewVersion: knownVersion != versionBefore)
+                return DocumentLoad(document: decoded.document, recovery: nil, isNewVersion: isNewVersion)
             } catch let error as DocumentStoreError {
                 if case .unavailable = error {
                     throw error
@@ -240,14 +229,16 @@ public actor DocumentStore<Document: VersionedDocument> {
 
         var damagedFileMovedTo: URL?
         if fileExists {
-            damagedFileMovedTo = try setDamagedEventsFileAside()
+            do {
+                damagedFileMovedTo = try setDamagedEventsFileAside()
+            } catch {
+                throw DocumentStoreError.unreadable("the file is damaged and could not be set aside")
+            }
         }
 
-        var written: Data?
         do {
             try fileSystem.createDirectory(at: metadataFolder)
             try fileSystem.writeAtomically(data, to: file)
-            written = data
             if wasChanged, restored.document.documentID == knownDocumentID {
                 writeSafetyCopy(data, documentID: restored.document.documentID)
             }
@@ -256,7 +247,8 @@ public actor DocumentStore<Document: VersionedDocument> {
             log.error("Could not write the recovered file", private: String(describing: error))
         }
 
-        adopt(restored.document.documentID, schemaVersion: restored.schemaVersion, version: written)
+        // Also when the write failed: then the file is still missing, or it is this version all the same.
+        adopt(restored.document.documentID, schemaVersion: restored.schemaVersion, version: data)
         if winner.isSafetyCopy {
             log.notice("Recovered from the safety copy")
         } else {
@@ -282,26 +274,24 @@ public actor DocumentStore<Document: VersionedDocument> {
         }
         let data = try DocumentCodec.encode(document, savedAt: timeSource.now)
         try fileSystem.createDirectory(at: metadataFolder)
-        try fileSystem.writeAtomically(data, to: file)
+        try write(data)
         adopt(document.documentID, schemaVersion: Document.currentSchemaVersion, version: data)
         writeSafetyCopy(data, documentID: document.documentID)
     }
 
-    /// Saves the document.
+    /// Saves the document, unless the file changed and nobody has read it.
+    ///
+    /// Looks at the file first. When it is the version the store last read or wrote, or missing for certain, the
+    /// document is saved. A damaged one is set aside like in `load()`, and then the document is saved. Otherwise
+    /// nothing is changed, and this throws:
+    /// - `changedOnDisk` when the file is another version. A `load()` that works makes that the one the store knows;
+    /// - `readOnly` when it is from a newer Elenath, and so does every later save until the next `load()`;
+    /// - `unavailable` when it can't be read just now. The next save looks again.
     ///
     /// If no backup was made within the last `backupInterval`, the current file is first copied
     /// into `backups/` and the oldest backups beyond `maxBackups` are removed. Then the file is
     /// written atomically (a failure leaves the previous file intact and is thrown), and the same bytes
     /// go to the safety copy (a failure there is only logged).
-    ///
-    /// Throws `readOnly` without touching anything after loading a file from a newer Elenath. Without a
-    /// successful `load()` or `create(_:)` first, the existing file is checked: one from a newer
-    /// Elenath makes the store read-only, a damaged one is set aside like in `load()`, and with one that can't
-    /// be read just now the save throws `unavailable` and changes nothing. The next save checks again.
-    ///
-    /// After a `load()` that failed, a file that can be read is replaced only when it is the version the store last
-    /// read or wrote. Otherwise the save throws `changedOnDisk` and changes nothing, and so does every later one until
-    /// a `load()` works.
     public func save(_ document: Document) throws {
         try save(document, backingUpNewVersion: false)
     }
@@ -315,14 +305,13 @@ public actor DocumentStore<Document: VersionedDocument> {
         guard fileSystem.isDirectory(at: owner) else {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: owner])
         }
-        if beforeSaving != .nothing {
-            try checkFileBeforeSaving()
-        }
         let now = timeSource.now
+        // Before the look, because a version that comes between that and the write is replaced unseen.
         let data = try DocumentCodec.encode(document, savedAt: now)
+        try lookBeforeSaving()
         try fileSystem.createDirectory(at: metadataFolder)
         backUpEventsFileIfDue(now: now)
-        try fileSystem.writeAtomically(data, to: file)
+        try write(data)
         adopt(document.documentID, schemaVersion: Document.currentSchemaVersion, version: data)
         writeSafetyCopy(data, documentID: document.documentID)
         if backingUpNewVersion {
@@ -342,18 +331,10 @@ public actor DocumentStore<Document: VersionedDocument> {
         }
     }
 
-    /// Makes the next save look at the file first, as after a `load()` that failed. For whoever can fail before getting
-    /// to `load()`: the file can change just the same without anyone reading it.
-    public func lookBeforeSaving() {
-        isReadOnly = false
-        beforeSaving = .compare
-    }
-
     // MARK: - Going on with the same file
 
     /// Goes on in `folder`, which is the owner under a new name or the place it is about to move to. The file goes with
-    /// it, so everything the store knows about the file still holds: its version, its schema and what to do before
-    /// saving.
+    /// it, so everything the store knows about the file still holds.
     public func goOn(in folder: URL) {
         owner = folder
     }
@@ -366,15 +347,27 @@ public actor DocumentStore<Document: VersionedDocument> {
 
     // MARK: - Helpers
 
-    /// The store knows the file, so the next save replaces it. `version` is what was read from the file or written there,
-    /// nil when writing it failed.
-    private func adopt(_ documentID: UUID, schemaVersion: Int, version: Data?) {
+    /// The store knows the file, so a save may take its place. `version` is what was read from it or written there.
+    private func adopt(_ documentID: UUID, schemaVersion: Int, version: Data) {
         knownDocumentID = documentID
         loadedSchemaVersion = schemaVersion
-        knownVersion = version.map(ContentHash.of)
+        knownVersion = ContentHash.of(version)
+        attemptedVersions = []
         isReadOnly = false
-        beforeSaving = .nothing
         hasLoggedUnavailable = false
+    }
+
+    /// Whether these bytes, read from the file, are a version the store knows and not someone else's.
+    private func isKnown(_ data: Data) -> Bool {
+        let version = ContentHash.of(data)
+        return version == knownVersion || attemptedVersions.contains(version)
+    }
+
+    /// Writes the file. Whoever calls this adopts the version when that worked. When it threw, the store still knows
+    /// what the file can have become.
+    private func write(_ data: Data) throws {
+        attemptedVersions.insert(ContentHash.of(data))
+        try fileSystem.writeAtomically(data, to: file)
     }
 
     private func logUnavailable(_ message: StaticString, _ error: any Error) {
@@ -384,7 +377,7 @@ public actor DocumentStore<Document: VersionedDocument> {
     }
 
     /// Moves the damaged file aside as `<corrupt prefix>yyyyMMdd-HHmmss.json` and returns where it
-    /// went. Throws `unreadable` if it can't be moved, so it is never overwritten.
+    /// went. Throws the disk's own error if it can't be moved, so it is never overwritten.
     private func setDamagedEventsFileAside() throws -> URL {
         let destination = uniqueTimestampedFile(
             in: metadataFolder, prefix: Document.corruptPrefix, date: timeSource.now)
@@ -392,7 +385,7 @@ public actor DocumentStore<Document: VersionedDocument> {
             try fileSystem.moveItem(at: file, to: destination)
         } catch {
             log.error("Could not set the damaged file aside", private: String(describing: error))
-            throw DocumentStoreError.unreadable("the file is damaged and could not be set aside")
+            throw error
         }
         return destination
     }
@@ -430,18 +423,15 @@ public actor DocumentStore<Document: VersionedDocument> {
         return info.isDirectory || info.isSymbolicLink || info.isSpecial
     }
 
-    /// For a save that no successful `load()`, `create(_:)` or save preceded: refuses to replace a file from a
-    /// newer Elenath (the store becomes read-only), one that can't be read just now or, after a `load()` that failed,
-    /// another version than the one the store knows. Sets a damaged file aside instead of overwriting it.
-    private func checkFileBeforeSaving() throws {
+    /// Looks at the file that a save would replace. Throws when it is from a newer Elenath (the store is read-only
+    /// then), when it can't be read just now, and when it isn't a version the store knows. Sets a damaged one aside
+    /// instead of overwriting it.
+    private func lookBeforeSaving() throws {
         guard try isFileThere() else { return }
-        let decoded: DecodedDocument<Document>
         do {
             let data = try readFile()
-            if beforeSaving == .compare, ContentHash.of(data) == knownVersion {
-                return
-            }
-            decoded = try DocumentCodec.decode(Document.self, from: data)
+            guard !isKnown(data) else { return }
+            _ = try DocumentCodec.decode(Document.self, from: data)
         } catch let error as DocumentStoreError {
             if case .unavailable = error {
                 throw error
@@ -458,11 +448,8 @@ public actor DocumentStore<Document: VersionedDocument> {
             return
         }
         // Thrown out here, because the file is good: in the `do` it would be set aside as damaged.
-        guard beforeSaving != .compare else {
-            log.notice("The file changed and nobody has read it; not saving over it")
-            throw DocumentStoreError.changedOnDisk
-        }
-        loadedSchemaVersion = decoded.schemaVersion
+        log.notice("The file changed and nobody has read it; not saving over it")
+        throw DocumentStoreError.changedOnDisk
     }
 
     private func safetyCopyFile(for documentID: UUID) -> URL {

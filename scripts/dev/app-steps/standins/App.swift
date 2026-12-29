@@ -127,7 +127,8 @@ struct AppLog: Sendable {
     var isMovingLibrary = false {
         didSet { calendar.isMovingLibrary = isMovingLibrary }
     }
-    var canEdit: Bool { state == .ready && !isMovingLibrary }
+    var isReadOnly = false
+    var canEdit: Bool { state == .ready && !isReadOnly && !isMovingLibrary }
     var rootURL: URL?
     /// The safety copies, which the app keeps in its container.
     let safetyDirectory: URL
@@ -202,6 +203,7 @@ struct AppLog: Sendable {
     /// The real one also follows spaces that are gone, and says what was restored.
     func apply(_ snapshot: LibrarySnapshot) {
         spaces = snapshot.spaces
+        isReadOnly = snapshot.isReadOnly
         calendar.libraryChanged(spaces: snapshot.spaces, calendarSettings: snapshot.calendarSettings)
     }
 

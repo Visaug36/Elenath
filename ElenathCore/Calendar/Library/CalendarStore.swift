@@ -111,8 +111,6 @@ public actor CalendarStore {
     /// `DocumentStoreError.unavailable` when it can't be read just now: no calendar is made, recovered or
     /// written then, and trying again can work.
     public func load(readOnly: Bool = false) async throws -> CalendarLoad {
-        // This can fail before it gets to the store, and events.json can change meanwhile.
-        await store.lookBeforeSaving()
         isReadOnly = readOnly
         guard fileSystem.isDirectory(at: libraryRoot) else { throw DocumentStoreError.missing }
         if let info = fileSystem.info(at: folder) {
@@ -151,9 +149,9 @@ public actor CalendarStore {
         }
     }
 
-    /// Saves the calendar (`DocumentStore.save(_:)`). Throws `DocumentStoreError.readOnly` when it was
-    /// opened read-only. After a `load` that failed, throws `.unavailable` while events.json can't be read and
-    /// `.changedOnDisk` when it isn't the version Elenath knows, changing nothing.
+    /// Saves the calendar (`DocumentStore.save(_:)`), which looks at events.json first. Changes nothing and throws
+    /// `DocumentStoreError.readOnly` when it was opened read-only or the file is from a newer version, `.unavailable`
+    /// while it can't be read, and `.changedOnDisk` when it isn't the version Elenath last read or wrote.
     public func save(_ document: CalendarDocument) async throws {
         guard !isReadOnly else { throw DocumentStoreError.readOnly }
         try await store.save(document)

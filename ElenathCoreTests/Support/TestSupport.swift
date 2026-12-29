@@ -53,24 +53,30 @@ struct TempFolder {
 /// A real file system whose atomic writes fail under one folder, like a full disk or a locked file: all of them, or
 /// those after the ones let through with `allowWrites`.
 struct FaultyFileSystem: FileSystem {
-    private final class Allowance: @unchecked Sendable {
+    private final class State: @unchecked Sendable {
         let lock = NSLock()
-        var writes = 0
+        var allowedWrites = 0
+        var failsAfterWriting = false
     }
 
     var failingWritesUnder: URL
     let base = LocalFileSystem()
-    private let allowance = Allowance()
+    private let state = State()
 
     /// Lets the next `count` writes under the folder through.
     func allowWrites(_ count: Int) {
-        allowance.lock.withLock { allowance.writes = count }
+        state.lock.withLock { state.allowedWrites = count }
+    }
+
+    /// Whether a write that fails gets there all the same, as on a network drive that goes away before it answers.
+    func failAfterWriting(_ isOn: Bool) {
+        state.lock.withLock { state.failsAfterWriting = isOn }
     }
 
     private func takeAllowance() -> Bool {
-        allowance.lock.withLock {
-            guard allowance.writes > 0 else { return false }
-            allowance.writes -= 1
+        state.lock.withLock {
+            guard state.allowedWrites > 0 else { return false }
+            state.allowedWrites -= 1
             return true
         }
     }
@@ -83,10 +89,13 @@ struct FaultyFileSystem: FileSystem {
 
     func writeAtomically(_ data: Data, to url: URL) throws {
         let folder = failingWritesUnder.path
-        if url.path == folder || url.path.hasPrefix(folder + "/"), !takeAllowance() {
+        let fails = (url.path == folder || url.path.hasPrefix(folder + "/")) && !takeAllowance()
+        if !fails || state.lock.withLock({ state.failsAfterWriting }) {
+            try base.writeAtomically(data, to: url)
+        }
+        if fails {
             throw CocoaError(.fileWriteOutOfSpace)
         }
-        try base.writeAtomically(data, to: url)
     }
 
     func copyItem(at source: URL, to destination: URL) throws { try base.copyItem(at: source, to: destination) }

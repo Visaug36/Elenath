@@ -205,9 +205,11 @@ used elsewhere, to offer the space as a place to file something. Its folder name
   read, nothing is replaced: every backup may be older.
 - **A file that can't be read just now** (a disk error, no permission, a file iCloud can't deliver) isn't damaged,
   and one is only missing when its folder could be listed without it. Until it can be read, nothing is restored,
-  set aside or written, and a space whose `space.json` can't be read counts as sealed. If it changed meanwhile, Elenath
-  reads it before it saves over it. A link or a folder in the file's place is damage: it is set aside, and a link is
-  never followed.
+  set aside or written, and a space whose `space.json` can't be read counts as sealed. A link or a folder in the file's
+  place is damage: it is set aside, and a link is never followed.
+- **A file that changed outside Elenath** is never saved over unread. Before every save, Elenath compares the file with
+  the version it read or wrote last. When it is another one, Elenath reads and shows it, and either makes your change in
+  it or asks you to make it again.
 - **Newer versions.** A file whose `schemaVersion` is higher than the reader knows is never changed. A newer
   `library.json` makes the whole library read-only; a newer `space.json` makes that space read-only.
 - **Older versions** are migrated in memory and written in the current schema at the next save, after a

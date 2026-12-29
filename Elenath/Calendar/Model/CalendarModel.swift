@@ -199,7 +199,7 @@ final class CalendarModel {
     @ObservationIgnored private var changeStands = false
     /// events.json is being read (`read(from:after:)`), and nothing is saved until it has been.
     @ObservationIgnored private var reading: CalendarReading?
-    /// The last reading of events.json failed.
+    /// The last reading of events.json failed, or the look that a save takes at it first.
     @ObservationIgnored private var lastReadingFailed = false
     /// The wait before events.json is read again, because it couldn't be.
     @ObservationIgnored private var nextReading: Task<Void, Never>?
@@ -772,6 +772,8 @@ final class CalendarModel {
         }
     }
 
+    /// Every save looks at events.json first (`CalendarStore.save(_:)`). When it couldn't, that was a reading that
+    /// failed: the file is read again after a while, and once it can be, the change is saved.
     private func saveFinished(number: Int, error: (any Error)?, session: Int) {
         guard session == librarySession else {
             // Its calendar was closed or opened again, so nobody hears how the save ended. But quitting waits for it.
@@ -793,6 +795,10 @@ final class CalendarModel {
         }
         if let error {
             calendarSaveError = CalendarMessages.saveFailed(error)
+            if CalendarMessages.isUnavailable(error) {
+                lastReadingFailed = true
+                if nextReading == nil { readAfterWait() }
+            }
         }
         readIfDue()
     }
@@ -945,14 +951,16 @@ final class CalendarModel {
     }
 
     /// Reads events.json, once more when it changed meanwhile, and shows it when it is another version than the one the
-    /// store knew. That one is shown already, and a change that couldn't be saved is on top of it.
+    /// store knew. That one is shown already, and a change that couldn't be saved is on top of it, unless the file
+    /// holds that too: a save that failed can have got there all the same.
     ///
     /// The store saves over the version it read last. So nothing is saved until that one is shown, and a change made
     /// meanwhile waits, like the one that was just refused. When the file is another version, both are gone, and the
     /// user is told. When it isn't, or nothing is left on the disk, the calendar on the screen is saved.
     ///
-    /// When the file can't be read, it is read again after a while, until it can. Then a change that couldn't be saved
-    /// before is, unless the file is another version.
+    /// When the file can't be read, it is read again after a while, until it can. If it is still the version the store
+    /// knew, but doesn't hold what is on the screen, that is saved then: a change couldn't be before, or the store
+    /// started an empty calendar and the disk said that it hadn't.
     @discardableResult
     private func read(from store: CalendarStore, after refusal: DocumentStoreError? = nil) -> Task<Void, Never> {
         nextReading?.cancel()
@@ -973,6 +981,7 @@ final class CalendarModel {
             guard generation == loadGeneration || reading.unsaved != nil else { return }
             var failure: (any Error)?
             var isLost = false
+            var isInFile = false
             repeat {
                 reading.isOutdated = false
                 var load: CalendarLoad?
@@ -996,7 +1005,8 @@ final class CalendarModel {
                     }
                     return
                 }
-                if let load, isAnotherVersion {
+                isInFile = isAnotherVersion || load?.document == library
+                if let load, isInFile {
                     takeIn(load)
                     reading.unsaved = nil
                     isLost = false
@@ -1023,7 +1033,7 @@ final class CalendarModel {
                 }
                 calendarSaveError =
                     isReadOnly ? CalendarMessages.saveFailed(refusal) : CalendarMessages.changesStillOpen
-            } else if isLost || reading.unsaved != nil || (failedBefore && failure == nil && changeStands) {
+            } else if isLost || reading.unsaved != nil || (failedBefore && failure == nil && !isInFile) {
                 scheduleSave()
             }
             if let failure {
@@ -1220,8 +1230,11 @@ final class CalendarModel {
                     guard generation == loadGeneration else { return }
                     takeIn(saved)
                     wasRefused = false
-                } catch DocumentStoreError.changedOnDisk where !wasRefused {
-                    // Nobody has read library.json as it is now. Read again, it comes back through `libraryChanged`.
+                } catch let error as DocumentStoreError
+                    where !wasRefused && (error == .changedOnDisk || error == .readOnly)
+                {
+                    // Nobody has read library.json as it is now. Read again, it comes back through `libraryChanged`. When it
+                    // is from a newer version, the library is read-only from then on.
                     guard generation == loadGeneration else { return }
                     wasRefused = true
                     await readLibraryAgain?()

@@ -22,8 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   damaged one and put an older copy in its place. Now it says that it couldn't read it, changes nothing, and reads it
   once it can. A space whose settings can't be read stays sealed meanwhile, and keeps its color, description and
   keywords when you decide.
-- **Nothing is saved over a settings file or a calendar that changed while Elenath couldn't read it.** It reads the file
-  first, so a space sealed on another Mac meanwhile stays sealed, also when you rename it here.
+- **Nothing is saved over a settings file or a calendar that changed outside Elenath** before Elenath has read it. Elenath
+  looks at the file before every save, so a space sealed on another Mac stays sealed, also when you rename it here a moment
+  later. Until macOS had reported such a change, or while the file couldn't be read, your next change used to go over it.
 - **When your calendar or a settings file changed outside Elenath** and your change couldn't be saved over it, Elenath shows
   you what is there now and asks you to make your change again. It used to show a technical error, and the old state.
 - **A change to your calendar that couldn't be saved is never replaced without a word.** It stays on your screen until it is

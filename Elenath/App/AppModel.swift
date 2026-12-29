@@ -507,8 +507,10 @@ final class AppModel {
 
     /// Shows the user why a change to the library failed. When a settings file was changed outside Elenath, the library
     /// is read again first: until then no change to it is saved, and the user makes theirs again in what it says now.
+    /// One from a newer version takes no change, and is shown as it is, too.
     func changeFailed(_ error: any Error) async {
-        if (error as? DocumentStoreError) == .changedOnDisk {
+        let refusal = error as? DocumentStoreError
+        if refusal == .changedOnDisk || refusal == .readOnly {
             await reloadSpaces()
         }
         report(error)

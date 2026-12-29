@@ -13,6 +13,9 @@ struct Step {
     Step(name: "the calendar changes outside Elenath") { try await $0.calendarChangesOutside() },
     Step(name: "the library changes outside Elenath") { try await $0.libraryChangesOutside() },
     Step(name: "a space changes outside Elenath") { try await $0.spaceChangesOutside() },
+    Step(name: "a space is changed before a newer version's settings are reported") {
+        try await $0.spaceMeetsNewer()
+    },
     Step(name: "a calendar from a newer version arrives") { try await $0.newerCalendarArrives() },
     Step(name: "three changes in a row are refused") { try await $0.threeChangesRefused() },
     Step(name: "a refused change stays open while the file can't be read") { try await $0.refusedChangeStaysOpen() },
@@ -32,6 +35,10 @@ struct Step {
     Step(name: "the file is read again by itself") { try await $0.readAgainByItself() },
     Step(name: "a change is saved once the file can be read") { try await $0.savedOnceReadable() },
     Step(name: "another version comes during a save that fails") { try await $0.otherVersionDuringFailedSave() },
+    Step(name: "a change is made before another version is reported") { try await $0.changeBeforeReport() },
+    Step(name: "a change is made after another version was reported") { try await $0.changeAfterReport() },
+    Step(name: "a save can't look at the file, and a reading can") { try await $0.lookFails() },
+    Step(name: "a save failed, and the change got there all the same") { try await $0.failedSaveGotThere() },
     Step(name: "macOS lost count of the changes") { try await $0.countIsLost() },
     Step(name: "a library opens while a report waits") { try await $0.opensWhileReportWaits() },
     Step(name: "a damaged file isn't read again by itself") { try await $0.damagedFileIsLeft() },
@@ -43,8 +50,13 @@ struct Step {
     Step(name: "the library closes while a reading waits") { try await $0.closesWhileReadingWaits() },
     Step(name: "the library closes while a change waits for the file") { try await $0.closesWhileChangeWaits() },
     Step(name: "the library closes after a refused save") { try await $0.closesAfterRefusedSave() },
+    Step(name: "a reading hangs, and the library closes and opens") { try await $0.closedCalendarIsLate(after: .read) },
+    Step(name: "a save hangs, and the library closes and opens") { try await $0.closedCalendarIsLate(after: .write) },
     Step(name: "nothing is left on the disk") { try await $0.nothingLeft() },
     Step(name: "nothing is left on the disk after a refused save") { try await $0.nothingLeftAfterRefusedSave() },
+    Step(name: "nothing is left on the disk, and the store can't say what it did") {
+        try await $0.nothingLeftAndNoAnswer()
+    },
     Step(name: "another calendar's id") { try await $0.anotherCalendar() },
     Step(name: "another calendar's id after a refused save") { try await $0.anotherCalendarAfterRefusedSave() },
     Step(name: "300 random orders") { try await $0.randomOrders(300) },
@@ -62,6 +74,32 @@ struct Step {
 }
 
 extension DemoSelfCheck {
+    /// Nobody hears an error's raw text, and the space is shown as it is.
+    func spaceMeetsNewer() async throws {
+        guard let root = model.rootURL, let space = model.spaces.first else {
+            throw Failure(description: "the demo library has no space")
+        }
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let file = root.appending(path: "\(space.name)/.space/space.json")
+        var object = try jsonObject(in: file)
+        object["schemaVersion"] = SpaceDocument.currentSchemaVersion + 1
+        let newer = try JSONSerialization.data(withJSONObject: object)
+        try newer.write(to: file, options: .atomic)
+        var edited = space
+        edited.symbol = "star"
+        model.updateSpace(from: space, to: edited)
+        await model.lastStep?.value
+        try check(
+            model.operationError == LibraryMessages.operationFailed(LibraryCatalogError.readOnly),
+            "after a refused change to a space the app said: \(model.operationError ?? "nothing")")
+        let shown = model.spaces.first { $0.id == space.id }
+        try check(shown?.isReadOnly == true, "the space can still be changed")
+        try check(shown?.symbol == space.symbol, "the symbol that wasn't saved is still shown")
+        try check(try Data(contentsOf: file) == newer, "the newer settings were written over")
+        try await closeAlerts()
+    }
+
     func threeChangesRefused() async throws {
         try await holdWatcher()
         defer { releaseWatcher() }
@@ -326,9 +364,17 @@ extension DemoSelfCheck {
         await calendar.reloadFromDisk()?.value
         try setReadable(true, eventsFile)
         try await checkReadings(1, seconds: 0.3) { await calendar.reloadFromDisk()?.value }
+
+        // Changes that are made during a wait can't be saved either. They don't put the reading off.
+        calendar.retryDelays.delays = [.seconds(60), .seconds(61), .seconds(62)]
+        for _ in 1...3 { _ = try await addWhileUnreadable() }
+        waits = calendar.retryDelays
+        try check(waits.next() == .seconds(61), "another wait began during the first one")
+        try setReadable(true, eventsFile)
+        await calendar.reloadFromDisk()?.value
     }
 
-    /// First it is the version from before, then another one.
+    /// Nobody but the save itself has met the file. First it is the version from before, then another one.
     func savedOnceReadable() async throws {
         try await holdWatcher()
         defer { releaseWatcher() }
@@ -354,16 +400,90 @@ extension DemoSelfCheck {
         try await checkMadeAgain(in: changed)
     }
 
+    /// It comes after the save has looked at the file.
     func otherVersionDuringFailedSave() async throws {
         try await holdWatcher()
         defer { releaseWatcher() }
-        let changed = try changeOutside(keeping(2))
         try setWritable(false, hiddenFolder)
+        orderDisk.holdNext(.write)
+        defer { orderDisk.letGo() }
         addEvent("Not saved")
-        try check(calendar.reloadFromDisk() == nil, "the file is read while a change is on its way there")
-        try await otherVersionShown()
+        try await waitFor("the save", seconds: 5) { orderDisk.isHolding }
         try setWritable(true, hiddenFolder)
-        try await checkReadings(0, seconds: 0.2) { try await self.checkMadeAgain(in: changed) }
+        let changed = try changeOutside(keeping(2))
+        try check(calendar.reloadFromDisk() == nil, "the file is read while a change is on its way there")
+        orderDisk.letGo()
+        try await otherVersionShown()
+        // Only by the save of the change that is made again, which looks at the file first.
+        try await checkReadings(1, seconds: 0.2) { try await self.checkMadeAgain(in: changed) }
+    }
+
+    /// Nothing has said yet that the file changed. The change doesn't go over that version unseen.
+    func changeBeforeReport() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let changed = try changeOutside(keeping(2))
+        addEvent("Refused")
+        try await calendarSaved()
+        try await checkMadeAgain(in: changed)
+    }
+
+    /// The report comes while a change is being saved. The next change doesn't go over that version unseen either.
+    func changeAfterReport() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        orderDisk.holdNext(.write)
+        defer { orderDisk.letGo() }
+        addEvent("Saved before")
+        try await waitFor("the first save", seconds: 5) { orderDisk.isHolding }
+        let changed = try changeOutside(keeping(2))
+        try check(calendar.reloadFromDisk() == nil, "the file is read while a change is on its way there")
+        addEvent("Not saved")
+        orderDisk.letGo()
+        try await otherVersionShown()
+        try await checkMadeAgain(in: changed)
+    }
+
+    /// A report waits for that save, so the reading comes right after it.
+    func lookFails() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        orderDisk.holdNext(.write)
+        defer { orderDisk.letGo() }
+        addEvent("Saved before")
+        try await waitFor("the first save", seconds: 5) { orderDisk.isHolding }
+        calendar.reloadFromDisk()
+        addEvent("Saved once the file can be read")
+        let file = eventsFile
+        try setReadable(false, file)
+        afterRefusedSave { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        orderDisk.letGo()
+        try await waitFor("the failed save", seconds: 5) { self.calendar.saveError != nil }
+        try await settle(seconds: 0.2)
+        try checkFileHoldsWhatIsShown()
+        try check(calendar.saveError == CalendarMessages.changesStillOpen && !calendar.changeStands, said)
+    }
+
+    /// What is in the file then is no version from outside, neither for the next save nor for a reading.
+    func failedSaveGotThere() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        try await addAndGetNoAnswer()
+        try check(calendar.changeStands, "a change that couldn't be saved doesn't stand")
+        addEvent("Saved over the one before")
+        try await calendarSaved()
+        try check(calendar.saveError == nil, said)
+        try checkFileHoldsWhatIsShown()
+
+        try await addAndGetNoAnswer()
+        await calendar.reloadFromDisk()?.value
+        try check(!calendar.changeStands, "a change that is in the file still has to be saved")
+        try check(calendar.saveError == nil, said)
+        // So the next version from outside takes no change away.
+        _ = try changeOutside(keeping(2))
+        await calendar.reloadFromDisk()?.value
+        try await otherVersionShown()
+        try check(calendar.saveError == nil, said)
     }
 
     func countIsLost() async throws {
@@ -576,6 +696,33 @@ extension DemoSelfCheck {
         try check(try eventsInFile().contains(event.uuidString), "the change isn't in the file")
     }
 
+    /// A change waits for a reading or a save that hangs, and is still to be saved when the library is open again. What was
+    /// saved since then stays.
+    func closedCalendarIsLate(after access: OrderDisk.Access) async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let (catalog, snapshot) = try await readLibrary(at: root)
+        orderDisk.holdNext(access)
+        defer { orderDisk.letGo() }
+        if access == .read {
+            calendar.reloadFromDisk()
+        } else {
+            addEvent("Saved before")
+        }
+        try await waitFor("the \(access)", seconds: 5) { orderDisk.isHolding }
+        addEvent("Waits for the \(access)")
+        model.closeLibrary()
+        model.didOpen(snapshot, catalog: catalog, root: root, safetyDirectory: safetyDirectory)
+        try await calendarOpened()
+        addEvent("Saved since")
+        try await calendarSaved()
+        try checkFileHoldsWhatIsShown()
+        orderDisk.letGo()
+        try await settle(seconds: 0.3)
+        try checkFileHoldsWhatIsShown()
+        try check(!calendar.hasPendingSaves, "quitting waits for a save that has ended")
+    }
+
     func nothingLeft() async throws {
         try await holdWatcher()
         defer { releaseWatcher() }
@@ -598,6 +745,23 @@ extension DemoSelfCheck {
         let event = addEvent("Refused, and then all that is left")
         try await calendarSaved()
         try check(calendar.library.event(withID: event) != nil, "the change is gone")
+        try checkFileHoldsWhatIsShown()
+        try check(calendar.saveError == nil, said)
+    }
+
+    /// The empty calendar got there, but the disk said it didn't. The next reading finds it, and it takes the place of
+    /// nothing.
+    func nothingLeftAndNoAnswer() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        calendar.retryDelays.delays = [.milliseconds(50)]
+        let shown = calendar.library
+        placesOfTheCalendar.forEach { try? FileManager.default.removeItem(at: $0) }
+        try await withoutAnswer { await calendar.reloadFromDisk()?.value }
+        try check(try eventsInFile().isEmpty, "the store didn't start an empty calendar")
+        try await waitFor("the calendar to be saved", seconds: 5) { (try? self.eventsInFile().isEmpty) == false }
+        try await calendarSaved()
+        try check(calendar.library == shown, "another calendar is shown")
         try checkFileHoldsWhatIsShown()
         try check(calendar.saveError == nil, said)
     }
@@ -693,12 +857,34 @@ extension DemoSelfCheck {
     /// Adds an event that can't be saved, because events.json can't be read.
     private func addWhileUnreadable() async throws -> UUID {
         try setReadable(false, eventsFile)
-        await calendar.reloadFromDisk()?.value
         let event = addEvent("Still open")
         try await calendarSaved()
         try check(calendar.saveError == CalendarMessages.changesStillOpen, said)
         try check(calendar.library.event(withID: event) != nil, "the change is gone")
         return event
+    }
+
+    /// The next time events.json is written, in `body`, the disk says that it failed, though it didn't.
+    private func withoutAnswer(_ body: @MainActor () async throws -> Void) async throws {
+        orderDisk.log.isOn = true
+        orderDisk.set(writesAndFails: true)
+        defer {
+            orderDisk.set(writesAndFails: false)
+            orderDisk.log.isOn = false
+            orderDisk.log.clear()
+        }
+        try await body()
+    }
+
+    /// Adds an event that gets to the file, though the disk says that it didn't, and closes the alert.
+    private func addAndGetNoAnswer() async throws {
+        try await withoutAnswer {
+            addEvent("Saved without an answer")
+            try await calendarSaved()
+        }
+        try check(calendar.saveError != nil, "nothing was said about a save that failed")
+        try checkFileHoldsWhatIsShown()
+        try await closeAlerts()
     }
 
     /// Checks how many times events.json is read while `body` runs and in the `seconds` after it.

@@ -4,6 +4,10 @@ import Foundation
 /// A subject's home, from the moment it is chosen until library.json holds it.
 @MainActor let homeSteps = [
     Step(name: "homes are chosen after the library changed outside") { try await $0.homesAfterChangeOutside() },
+    Step(name: "a home is chosen before another Mac's is reported") { try await $0.homeBeforeReport() },
+    Step(name: "a home is chosen before a newer version's library is reported") {
+        try await $0.homeMeetsNewerLibrary()
+    },
     Step(name: "a home that can't be saved stays, and Try Again saves it") { try await $0.homeSavedByTryAgain() },
     Step(name: "a home that can't be saved is saved when the library is read") { try await $0.homeSavedByReading() },
     Step(name: "another Mac chooses homes while one isn't saved") { try await $0.homesFromAnotherMac() },
@@ -52,6 +56,48 @@ extension DemoSelfCheck {
         try check(model.spaces.map(\.id) == order, "the order from outside isn't shown")
         try check(try libraryInFile().spaces == order, "the order from outside was written over")
         try checkSaved(sealed, of: subject)
+    }
+
+    /// Nothing has said yet that library.json changed. Both homes are in it afterwards, and nobody chooses again.
+    func homeBeforeReport() async throws {
+        watchNothing()
+        let (subject, sealed, open) = try newHomes()
+        let other = try otherSubjects(than: subject)[0]
+        try chooseOutside([other: open])
+        let readings = countReadings()
+        calendar.setHome(sealed, forSubject: subject)
+        try await calendarSaved()
+        try check(calendar.saveError == nil, said)
+        try checkShown(open, of: other)
+        try checkSaved(sealed, of: subject)
+        try check(readings.value == 1, "the library was read again \(readings.value) times, not once")
+    }
+
+    /// The user hears why it can't be saved, at every try. First this version can't even show the library, then it can.
+    func homeMeetsNewerLibrary() async throws {
+        watchNothing()
+        let (subject, sealed, _) = try newHomes()
+        let words =
+            "Elenath couldn't save the calendar's settings. "
+            + "This library was saved by a newer version of Elenath. This version won't change it."
+        var object = try jsonObject(in: libraryFile)
+        object["schemaVersion"] = LibraryDocument.currentSchemaVersion + 1
+        let showable = try JSONSerialization.data(withJSONObject: object)
+        object["spaces"] = "changed in the newer version"
+        for newer in [try JSONSerialization.data(withJSONObject: object), showable] {
+            try newer.write(to: libraryFile, options: .atomic)
+            calendar.setHome(sealed, forSubject: subject)
+            for _ in 1...2 {
+                try await calendarSaved()
+                try check(calendar.saveError == words, said)
+                closeAlert()
+                calendar.retrySave()
+            }
+            try await calendarSaved()
+            try check(try Data(contentsOf: libraryFile) == newer, "the newer library.json was written over")
+            closeAlert()
+        }
+        try check(model.isReadOnly, "the library can still be changed")
     }
 
     func homeSavedByTryAgain() async throws {

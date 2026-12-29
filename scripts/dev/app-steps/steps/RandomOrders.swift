@@ -15,13 +15,16 @@ import os
 //
 // Known gaps are found and counted, but the step doesn't fail for them: their texts are in brackets. When a chunk of PLAN.md
 // closes one, its brackets go.
-// - 2n: a calendar from a newer version isn't read again while it is open.
-// - 2p: there is one message at a time. "Your change is gone" can be replaced before its alert is closed, and Try Again is
-//   offered when nothing is left to save.
+// - 2n: a calendar from a newer version isn't read again while it is open. And its file is read twice: when it goes away in
+//   between, an empty calendar is shown.
+// - 2p: there is one message at a time. "Your change is gone" can be replaced before its alert is closed. It is also
+//   said when a save without a change was refused: after a Try Again with nothing left to save, or when the calendar on
+//   the screen was to take the place of a lost file.
+// - 6: when the file is gone or damaged, what comes from a backup or the safety copy takes the place of the calendar on the
+//   screen, which is newer.
 // - 11: a change that couldn't be saved is lost when the library closes.
-// - 74: a save goes over a version that no report has come for, or whose report came while saves were on their way. And
-//   `load()` writes a restored or an empty calendar over a version that came after it had looked. That one is left out
-//   (`outwaitLoad()`): about one order in a thousand met it.
+// - 74: a version that comes between the look that a save takes at the file and its write is saved over. The same when
+//   `load()` writes a restored or an empty calendar.
 
 extension DemoSelfCheck {
     /// `count` random orders, with the seeds from `firstSeed` on. The first one that goes wrong ends the step.
@@ -69,11 +72,13 @@ final class OrderLog: @unchecked Sendable {
         case outside(UUID, String)
         case note(String)
         case report(isSaving: Bool, isReading: Bool)
-        /// None of the calendar's own saves is on its way any more.
-        case savesEnded
         case shown(Set<UUID>, String)
+        /// What was read came from a backup or the safety copy.
+        case restored
         case said(String?)
-        case wrote(before: Set<UUID>?, after: Set<UUID>)
+        /// What the file held right before, what it holds now, and what the store had seen in it when it looked.
+        /// Nil: it didn't look.
+        case wrote(before: Set<UUID>, after: Set<UUID>, seen: Set<UUID>?)
         case writeFailed
         case read(Set<UUID>?, String)
         case closed(stands: Bool, isSaving: Bool, isReading: Bool)
@@ -137,11 +142,30 @@ final class OrderDisk: FileSystem, @unchecked Sendable {
 
     func locked<T>(_ body: () throws -> T) rethrows -> T { try lock.withLock { try body() } }
 
+    /// The events in a calendar's file. Nil when it can't be shown.
     static func ids(in data: Data?) -> Set<UUID>? {
-        guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let events = object["events"] as? [[String: Any]]
-        else { return nil }
+        guard let events = events(in: data) as? [[String: Any]] else { return nil }
         return Set(events.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) })
+    }
+
+    /// The same, and the one event of a newer version's file that can't be shown (`RandomOrders.outside`). None when
+    /// the file is damaged or gone.
+    private static func anyIDs(in data: Data?) -> Set<UUID> {
+        if let ids = ids(in: data) { return ids }
+        let event = events(in: data) as? [String: Any]
+        return Set([event?["id"] as? String].compactMap { $0.flatMap(UUID.init(uuidString:)) })
+    }
+
+    private static func events(in data: Data?) -> Any? {
+        guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["events"]
+    }
+
+    /// What the store has seen in events.json since it began to load or to save. It never waits for anyone between its
+    /// look and its write, so both are on one thread.
+    private var seen: Set<UUID>? {
+        get { Thread.current.threadDictionary["seen in events.json"] as? Set<UUID> }
+        set { Thread.current.threadDictionary["seen in events.json"] = newValue }
     }
 
     private func isEvents(_ url: URL) -> Bool { url.lastPathComponent == "events.json" }
@@ -162,6 +186,7 @@ final class OrderDisk: FileSystem, @unchecked Sendable {
             }
             do {
                 let data = try base.readData(at: url)
+                seen = Self.anyIDs(in: data)
                 log.add(.read(Self.ids(in: data), "ok"))
                 return data
             } catch {
@@ -181,9 +206,9 @@ final class OrderDisk: FileSystem, @unchecked Sendable {
                 log.add(.writeFailed)
                 throw CocoaError(.fileWriteOutOfSpace)
             }
-            let before = Self.ids(in: try? Data(contentsOf: url))
+            let before = Self.anyIDs(in: try? Data(contentsOf: url))
             try base.writeAtomically(data, to: url)
-            log.add(.wrote(before: before, after: Self.ids(in: data) ?? []))
+            log.add(.wrote(before: before, after: Self.anyIDs(in: data), seen: seen))
             if writesAndFails {
                 writesAndFails = false
                 log.add(.note("that write threw all the same"))
@@ -192,8 +217,18 @@ final class OrderDisk: FileSystem, @unchecked Sendable {
         }
     }
 
-    func fileExists(at url: URL) -> Bool { base.fileExists(at: url) }
-    func isDirectory(at url: URL) -> Bool { base.isDirectory(at: url) }
+    func fileExists(at url: URL) -> Bool {
+        let exists = base.fileExists(at: url)
+        if isEvents(url), !exists { seen = [] }
+        return exists
+    }
+
+    /// The store asks this about the calendar's folder when it begins to load or to save.
+    func isDirectory(at url: URL) -> Bool {
+        if url.lastPathComponent == "Calendar" { seen = nil }
+        return base.isDirectory(at: url)
+    }
+
     func contentsOfDirectory(at url: URL) throws -> [URL] { try base.contentsOfDirectory(at: url) }
     func createDirectory(at url: URL) throws { try base.createDirectory(at: url) }
     func copyItem(at source: URL, to destination: URL) throws { try base.copyItem(at: source, to: destination) }
@@ -245,7 +280,7 @@ struct SplitMix64: RandomNumberGenerator {
         let kind: String
         switch change {
         case .added: kind = "added"
-        case .restored: kind = "restored"
+        case .restored: kind = calendar.isReadOnly ? "newer" : "restored"
         case .opened: kind = "opened"
         case .closed: kind = "closed"
         default: kind = "other"
@@ -273,7 +308,8 @@ struct SplitMix64: RandomNumberGenerator {
             events.append(event)
             object["events"] = events
             if let schema { object["schemaVersion"] = schema }
-            if undecodable { object["events"] = "changed in the newer version" }
+            // Another form of events, which this version can't show.
+            if undecodable { object["events"] = event }
             try! JSONSerialization.data(withJSONObject: object).write(to: file, options: .atomic)
             log.add(.outside(id, undecodable ? "newer, undecodable" : schema == nil ? "version" : "newer"))
         }
@@ -292,13 +328,6 @@ struct SplitMix64: RandomNumberGenerator {
             try? await Task.sleep(for: .microseconds(500))
         }
         return true
-    }
-
-    /// Leaves the race inside `load()` out. While the file is gone or damaged, `load()` may be about to write a
-    /// restored or an empty calendar, and a version that comes just then is written over. So it comes afterwards.
-    func outwaitLoad() async {
-        guard OrderDisk.ids(in: try? Data(contentsOf: file)) == nil else { return }
-        _ = await quiet(calendar.state == .ready ? 1 : 0.01)
     }
 
     /// One order from its fresh start to its end. What was found is in brackets when it is a known gap.
@@ -347,16 +376,17 @@ struct SplitMix64: RandomNumberGenerator {
                 log.add(.note("Try Again"))
                 calendar.retrySave()
             case 52..<66:
-                let goesOn = Bool.random(using: &random)
-                await outwaitLoad()
-                outside(goesOn: goesOn)
+                outside(goesOn: Bool.random(using: &random))
             case 66..<68:
-                await outwaitLoad()
-                log.add(.note("the file is put back as it was once"))
-                let bytes = kept
-                orderDisk.locked { if let bytes { try? bytes.write(to: file, options: .atomic) } }
+                orderDisk.locked {
+                    guard let kept else { return }
+                    log.add(.note("the file is put back as it was once: \(name(OrderDisk.ids(in: kept)))"))
+                    try? kept.write(to: file, options: .atomic)
+                }
             case 68..<70:
-                kept = try? Data(contentsOf: file)
+                // Not an empty calendar, which only the store itself starts.
+                let now = try? Data(contentsOf: file)
+                if OrderDisk.ids(in: now)?.isEmpty == false { kept = now }
             case 70..<76:
                 log.add(.note("unreadable"))
                 orderDisk.set(unreadable: true)
@@ -391,7 +421,6 @@ struct SplitMix64: RandomNumberGenerator {
                 }
             case 95..<96:
                 let isUndecodable = Bool.random(using: &random)
-                await outwaitLoad()
                 outside(goesOn: true, schema: CalendarDocument.currentSchemaVersion + 1, undecodable: isUndecodable)
             default:
                 if closes, Int.random(in: 0..<3, using: &random) == 0 {
@@ -459,49 +488,40 @@ struct SplitMix64: RandomNumberGenerator {
     }
 
     /// What must be true, by the events' ids:
-    /// - a change that was never saved leaves the screen only when the user is told that it is gone (LOST), and the
-    ///   user is told so only when one did (FALSE ALARM);
-    /// - a version from outside that the watcher has reported is shown before anything is saved over it (OVERWRITTEN).
-    ///   When saves were on their way as the report came, that holds from the moment they have ended;
+    /// - a change that was never saved leaves the screen only when the user is told that it is gone, and an empty
+    ///   calendar that the store started never takes the place of the one on the screen (LOST). The user is told that a
+    ///   change is gone only when one is (FALSE ALARM);
+    /// - whoever writes the file looks at it first, and writes all the events that were in it then, since nobody
+    ///   deletes one here (OVERWRITTEN). So a save goes over no event that its calendar hasn't shown: in a version from
+    ///   outside, reported or not, or in what was saved since that calendar closed. An older version that was put back
+    ///   has none, so the core's tests see to that one;
     /// - in the end, with a disk that is well and one more report, the screen shows what the file says (DIFFERENT), or
-    ///   a change stands, and the user was told after the last one (STANDS).
+    ///   a change stands, and the user was told after the last one (STANDS). None stands because the file couldn't be
+    ///   read.
     /// `run` sees to the rest: every save and every reading ends (HANG), and with a disk that is well another try saves
     /// the change that stands.
     func judge(screen final: Set<UUID>, inFile: Set<UUID>?) -> [String] {
         var found: [String] = []
         var unsaved: Set<UUID> = []
         var screen: Set<UUID> = []
-        /// What is on the screen and not in what Elenath wrote last. When nothing is left on the disk, the store starts an
-        /// empty calendar, and then this is all of it.
+        /// What is on the screen and not in what Elenath wrote last. When nothing is left on the disk, the store starts
+        /// an empty calendar, and then this is all of it.
         var onScreenOnly: Set<UUID> = []
-        /// Versions from outside that nobody has been shown, and what reports there were since.
-        var unseen: [UUID: String] = [:]
         var saidGone = false
         var openMessage = "nothing"
         var lastChange = -1
-        var triedAgain = false
+        /// A save was on its way that holds no change of the user's.
+        var savedNoChange = false
+        /// What the store has just read came from a backup or the safety copy.
+        var isFromACopy = false
         var atClose: [UUID: String] = [:]
         var lastFailureSaid = -1
+        var lastFailure = "nothing"
         for (index, entry) in log.entries.enumerated() {
             switch entry {
             case .change(let id):
                 unsaved.insert(id)
                 lastChange = index
-            case .outside(let id, _):
-                // The one before it is gone from the disk, and Elenath had no part in that.
-                unseen = [id: "no report"]
-            case .report(let isSaving, let isReading):
-                for id in unseen.keys {
-                    if isReading || !isSaving {
-                        unseen[id] = "a report"
-                    } else if unseen[id] == "no report" {
-                        unseen[id] = "a report during a save"
-                    }
-                }
-            case .savesEnded:
-                for (id, state) in unseen where state == "a report during a save" {
-                    unseen[id] = "a report"
-                }
             case .said(let text):
                 let now = kind(text)
                 if now.hasPrefix("GONE") { saidGone = true }
@@ -509,42 +529,50 @@ struct SplitMix64: RandomNumberGenerator {
                     found.append("(GONE was replaced by another message before the alert was closed: 2p)")
                 }
                 openMessage = now
-                if now != "nothing" { lastFailureSaid = index }
+                if now != "nothing" { (lastFailureSaid, lastFailure) = (index, now) }
             case .shown(let ids, let kind):
                 let vanished = unsaved.intersection(screen).subtracting(ids)
+                let isAnotherVersion = kind == "restored" || kind == "newer"
                 if kind == "closed" {
                     // Judged at the close itself.
                 } else if !vanished.isEmpty, !saidGone {
                     found.append("LOST: a change that was never saved left the screen without a word")
-                } else if vanished.isEmpty, onScreenOnly.isSubset(of: ids), saidGone, kind == "restored" {
+                } else if vanished.isEmpty, onScreenOnly.isSubset(of: ids), saidGone, isAnotherVersion {
                     found.append(
-                        triedAgain
-                            ? "(told that a change is gone when none was, after a Try Again: 2p)"
+                        savedNoChange
+                            ? "(told that a change is gone when only a save without one was refused: 2p)"
                             : "FALSE ALARM: told that a change is gone when none was")
+                }
+                if isAnotherVersion, isFromACopy, !screen.isSubset(of: ids) {
+                    found.append("(a copy took the place of a newer calendar on the screen: 6)")
+                } else if isAnotherVersion, ids.isEmpty, !screen.isEmpty {
+                    found.append(
+                        kind == "newer"
+                            ? "(a newer version's file went away, and an empty calendar is shown: 2n)"
+                            : "LOST: an empty calendar took the place of the one on the screen")
                 }
                 unsaved.subtract(vanished)
                 saidGone = false
+                isFromACopy = false
                 screen = ids
                 onScreenOnly.formIntersection(ids)
-                for id in ids { unseen[id] = nil }
-            case .wrote(let before, let after):
+            case .wrote(let before, let after, let seen):
+                isFromACopy = false
+                if after.isEmpty { savedNoChange = true }
                 unsaved.subtract(after)
                 onScreenOnly = screen.subtracting(after)
                 for id in after where atClose[id] != nil {
                     found.append("(unsaved when the library closed, \(atClose[id]!), and saved all the same)")
                     atClose[id] = nil
                 }
-                for (id, state) in unseen where before?.contains(id) == true && !after.contains(id) {
-                    switch state {
-                    case "no report":
-                        found.append("(saved over a version before any report: 74)")
-                    case "a report during a save":
-                        found.append("(saved over a version whose report came during a save: 74)")
-                    default:
-                        found.append("OVERWRITTEN: a reported version nobody was shown was saved over")
-                    }
+                if let seen, !seen.isSubset(of: after) {
+                    found.append("OVERWRITTEN: a save went over a version that it had seen, and nobody else")
+                } else if !before.isSubset(of: after) {
+                    found.append(
+                        seen == nil
+                            ? "OVERWRITTEN: a save went over another version without a look"
+                            : "(a version that came after the look was written over: 74)")
                 }
-                unseen = [:]
             case .closed(let stands, let isSaving, let isReading):
                 let lost = unsaved.intersection(screen)
                 if !lost.isEmpty {
@@ -557,9 +585,10 @@ struct SplitMix64: RandomNumberGenerator {
                 screen = []
                 onScreenOnly = []
             case .note(let text):
-                if text.hasSuffix("Try Again") { triedAgain = true }
-                if text == "that write threw all the same" { triedAgain = true }
-            case .writeFailed, .read: break
+                if text.hasSuffix("Try Again") || text == "that write threw all the same" { savedNoChange = true }
+            case .restored: isFromACopy = true
+            case .read: isFromACopy = false
+            case .outside, .report, .writeFailed: break
             }
         }
         for how in Set(atClose.values) {
@@ -572,6 +601,8 @@ struct SplitMix64: RandomNumberGenerator {
                 found.append("DIFFERENT: the screen isn't what the file says, and no change stands")
             } else if lastFailureSaid < lastChange {
                 found.append("STANDS: a change stands and nobody said so")
+            } else if lastFailure == "still open" {
+                found.append("STANDS: a change wasn't saved, though the file can be read again")
             }
         }
         if calendar.isReadOnly, calendar.state == .ready, let inFile, final != inFile {
@@ -593,10 +624,12 @@ struct SplitMix64: RandomNumberGenerator {
             case .note(let text): text
             case .report(let isSaving, let isReading):
                 "report" + (isReading ? " while reading" : isSaving ? " while saving" : "")
-            case .savesEnded: "  no save is on its way"
             case .shown(let ids, let kind): "  shown \(name(ids)) (\(kind))"
+            case .restored: "  from a backup or the safety copy"
             case .said(let text): "  said: \(kind(text))"
-            case .wrote(let before, let after): "  wrote \(name(after)) over \(name(before))"
+            case .wrote(let before, let after, let seen):
+                "  wrote \(name(after)) over \(name(before))"
+                    + (seen == nil ? " without a look" : seen == before ? "" : ", having seen \(name(seen))")
             case .writeFailed: "  a write failed"
             case .read(let ids, let how): "  read \(name(ids)) \(how)"
             case .closed(let stands, let isSaving, let isReading):

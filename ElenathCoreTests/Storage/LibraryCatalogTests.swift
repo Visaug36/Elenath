@@ -1198,8 +1198,33 @@ struct LibraryCatalogTests {
         #expect(try await catalog.open().spaces.first?.isSealed == true)
     }
 
+    /// Nothing failed, and nobody has said that the file changed: the watcher tells a moment later than another Mac's
+    /// change arrives, and the user can be quicker.
+    @Test func aSpaceSealedElsewhereIsNotUnsealedBeforeAnybodySaysSo() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let catalog = fixture.catalog()
+        _ = try await catalog.open()
+        _ = try Self.sealElsewhere("Uni", in: fixture)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        var edited = uni
+        edited.symbol = "star"
+        await #expect(throws: DocumentStoreError.changedOnDisk) {
+            try await catalog.update(edited, changedFrom: uni)
+        }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+
+        // Once it was read, the same change goes on top of the seal.
+        #expect(try await catalog.open().spaces.first?.isSealed == true)
+        let saved = try await catalog.update(edited, changedFrom: uni)
+        #expect(saved.isSealed && saved.symbol == edited.symbol)
+        #expect(try await fixture.catalog().open().spaces == [saved])
+    }
+
     /// The app saves the settings after every rename. Under its new name the file is still one that nobody has read.
-    @Test func aSpaceSealedElsewhereIsNotUnsealedAfterItsRename() async throws {
+    @Test(arguments: [false, true])
+    func aSpaceSealedElsewhereIsNotUnsealedAfterItsRename(libraryFails: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         var uni = try await Self.makeUni(in: fixture)
@@ -1207,7 +1232,9 @@ struct LibraryCatalogTests {
         let catalog = fixture.catalog(fileSystem: files)
         _ = try await catalog.open()
         let sealed = try Self.sealElsewhere("Uni", in: fixture)
-        await Self.failToOpen(catalog, files)
+        if libraryFails {
+            await Self.failToOpen(catalog, files)
+        }
 
         var edited = uni
         edited.name = "University"
@@ -1222,8 +1249,28 @@ struct LibraryCatalogTests {
         #expect(try await catalog.open().spaces == [uni])
     }
 
+    /// With nothing but the name changed there is nothing to save, so nobody is told to make a change again.
+    @Test func aRenameIsNotRefusedForSettingsThatNobodyHasRead() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var uni = try await Self.makeUni(in: fixture)
+        let catalog = fixture.catalog()
+        _ = try await catalog.open()
+        let sealed = try Self.sealElsewhere("Uni", in: fixture)
+
+        var edited = uni
+        edited.name = "University"
+        #expect(try await catalog.renameSpace(uni.id, to: edited.name) == edited)
+        #expect(try await catalog.update(edited, changedFrom: uni) == edited)
+        #expect(try Data(contentsOf: fixture.spaceFile("University")) == sealed)
+        uni.name = "University"
+        uni.isSealed = true
+        #expect(try await catalog.open().spaces == [uni])
+    }
+
     /// Two spaces swapped names in Finder, so the folder renamed here is the other one's.
-    @Test func aRenamedSpaceIsNotSavedOverTheOneInItsFolder() async throws {
+    @Test(arguments: [false, true])
+    func aRenamedSpaceIsNotSavedOverTheOneInItsFolder(libraryFails: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         let files = UnreadableFileSystem(base: fixture.fileSystem)
@@ -1232,7 +1279,9 @@ struct LibraryCatalogTests {
         var chem = try await catalog.createSpace(named: "Chem", color: .palette(.fern))
         var physics = try await catalog.createSpace(named: "Physics", color: .palette(.iris), sealed: true)
         try fixture.swapFolders("Chem", "Physics")
-        await Self.failToOpen(catalog, files)
+        if libraryFails {
+            await Self.failToOpen(catalog, files)
+        }
 
         var edited = chem
         edited.name = "Chemistry"
@@ -1312,7 +1361,8 @@ struct LibraryCatalogTests {
     }
 
     /// Another Mac changed library.json. The new space isn't half made, so it can be made once that was read.
-    @Test func aSpaceThatIsRefusedLeavesNothingBehind() async throws {
+    @Test(arguments: [false, true])
+    func aSpaceThatIsRefusedLeavesNothingBehind(libraryFails: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         let uni = try await Self.makeUni(in: fixture)
@@ -1322,7 +1372,9 @@ struct LibraryCatalogTests {
         let otherMac = fixture.catalog(safety: fixture.folder.child("OtherMac"))
         _ = try await otherMac.open()
         let ideas = try await otherMac.createSpace(named: "Ideas")
-        await Self.failToOpen(catalog, files)
+        if libraryFails {
+            await Self.failToOpen(catalog, files)
+        }
 
         let before = TestFiles.snapshot(of: fixture.folder.url)
         await #expect(throws: DocumentStoreError.changedOnDisk) {
@@ -1617,6 +1669,31 @@ struct LibraryCatalogTests {
         let saved = try await catalog.saveCalendarSettings(edited, changedFrom: shown)
         #expect(saved.homes == [Self.physics: Self.inUni, Self.shifts: Self.inRedCross])
         #expect(await catalog.calendarSettings() == saved)
+        #expect(try await there.open().calendarSettings == saved)
+    }
+
+    /// The same before the watcher has said that library.json changed.
+    @Test func aHomeIsNotSavedOverALibraryFileThatNobodyHasRead() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let catalog = fixture.catalog()
+        let shown = try await catalog.create().calendarSettings
+        let there = fixture.catalog(safety: fixture.folder.child("Other safety"))
+        _ = try await there.open()
+        let sealed = CalendarSettings(homes: [Self.shifts: Self.inRedCross])
+        #expect(try await there.saveCalendarSettings(sealed, changedFrom: shown) == sealed)
+
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        let edited = CalendarSettings(homes: [Self.physics: Self.inUni])
+        await #expect(throws: DocumentStoreError.changedOnDisk) {
+            try await catalog.saveCalendarSettings(edited, changedFrom: shown)
+        }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        #expect(await catalog.calendarSettings() == shown)
+
+        _ = try await catalog.open()
+        let saved = try await catalog.saveCalendarSettings(edited, changedFrom: shown)
+        #expect(saved.homes == [Self.physics: Self.inUni, Self.shifts: Self.inRedCross])
         #expect(try await there.open().calendarSettings == saved)
     }
 

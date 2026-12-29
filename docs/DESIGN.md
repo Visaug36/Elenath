@@ -539,15 +539,15 @@ couldn't read the calendar file just now. Nothing was changed. To try again, qui
 that stops a change from being saved, the alert says "Elenath couldn't read the calendar file just now. Your
 changes are still open in Elenath. Try again in a moment.", with Try Again.
 
-**A calendar that changed outside Elenath** while its file couldn't be read, or while a change couldn't be saved: a
-change made in Elenath isn't saved over it. Neither is one that is made while Elenath reads the new version. The
-calendar is shown as it is on the disk, and the alert says "Your calendar was changed outside Elenath, so your
-latest change couldn't be saved. The calendar is shown as it is now. Make your change again." For a calendar from a
-newer version it says "This calendar was saved by a newer version. This version of Elenath won't change it." When
-this version can't even show it, the calendar stays on the screen as it was. When the file still can't be read, the
-change stays open and the alert is the one above. Elenath reads the file again by itself, after a few seconds at first
-and every half minute later on, and saves the change once it can. A change that couldn't be saved for another reason
-stays on the screen, without another word, for as long as the file says the same as before.
+**A calendar that changed outside Elenath:** a change made in Elenath isn't saved over a version that Elenath hasn't
+read, also when macOS hasn't reported it yet, and neither is one that is made while Elenath reads it. The calendar is
+shown as it is on the disk, and the alert says "Your calendar was changed outside Elenath, so your latest change
+couldn't be saved. The calendar is shown as it is now. Make your change again." For a calendar from a newer version it
+says "This calendar was saved by a newer version. This version of Elenath won't change it." When this version can't
+even show it, the calendar stays on the screen as it was. When the file can't be read, the change stays open and the
+alert is the one above. Elenath reads the file again by itself, after a few seconds at first and every half minute later
+on, and saves the change once it can. A change that couldn't be saved for another reason stays on the screen, without
+another word, for as long as the file says the same as before.
 
 **A subject's home that isn't saved yet** stays as the user chose it. It is in the library file. When that one changed
 outside Elenath, nobody has to choose again: Elenath reads the file and saves the home in what it says now, without a
@@ -555,7 +555,9 @@ word. When it can't be saved, the alert says "Elenath couldn't save the calendar
 can't be read "Elenath couldn't read the library file just now."), then "Your changes are still open in Elenath. Try
 again in a moment.", with Try Again. It says so once for each change. When the calendar's own file can't be saved either,
 one alert says both, a blank line apart, and Try Again tries both. Elenath also tries again by itself whenever it reads
-the library, and when the user chooses the same home again.
+the library, and when the user chooses the same home again. When the library file is from a newer version, the alert says
+"Elenath couldn't save the calendar's settings. This library was saved by a newer version of Elenath. This version won't
+change it."
 
 **Notifications** (drawn by macOS): Ithil's. Title "Physics Lecture in 10 min", body "14:00 – 15:30 · Room B204 ·
 4 files", the "Open Files" action. The same for sealed events. Identifiers start with `elenath.alert.`.

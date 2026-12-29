@@ -234,8 +234,8 @@ public enum DocumentStoreError: Error, Equatable, Sendable {
     case newerSchema(found: Int, supported: Int)     // never overwritten: opened read-only
     case unreadable(String)                          // damaged, and no good backup or safety copy
     case unavailable(String)                         // there, or may be, but can't be read just now
-    case changedOnDisk                               // save() after a failed load(): not the version the store knows
-    case readOnly                                    // save() after a newerSchema load
+    case changedOnDisk                               // save(): the file isn't the version the store knows
+    case readOnly                                    // save(): the file is from a newer Elenath
 }
 public struct RecoveryReport: Hashable, Sendable {
     public enum Source: Hashable, Sendable { case backup(URL), safetyCopy(URL) }
@@ -259,9 +259,8 @@ public actor DocumentStore<Document: VersionedDocument> {
                 backupInterval: TimeInterval, maxBackups: Int)
     public func load(restoring change: @Sendable (inout Document) -> Void = { _ in }) throws -> DocumentLoad<Document>
     public func create(_ document: Document) throws    // refuses when the file already exists
-    public func save(_ document: Document) throws
+    public func save(_ document: Document) throws      // looks at the file first, always
     public func writeSafetyCopy(of document: Document) // once the id that a restored document came with is certain
-    public func lookBeforeSaving()                     // the next save looks first, as after a load() that failed
     public func goOn(in folder: URL)                   // the owner moves; what the store knows still holds
     public func goOn(as documentID: UUID)              // the same for a document that gets an id of its own
 }
@@ -299,16 +298,23 @@ public enum LibraryPathClassifier {
   link, a folder or a pipe in the file's place, which certainly holds no settings (a link itself is set aside,
   and what it points at is never read or touched). When reading a file fails (a disk error, no permission, a file
   iCloud can't deliver), what it holds isn't known, so `load()` and `save(_:)` throw `unavailable`, and nothing is
-  recovered, set aside, made or written. Trying again can work: a later `save(_:)` looks at the file again.
-- **Nothing is saved over a file nobody read.** The store knows one version of the file: the hash (`ContentHash`) of
-  the bytes it last read or wrote there, or none when a recovery couldn't write the file. After a `load()` that
-  failed, whatever the reason, the file can be another one that nobody has read (a sync, a restored copy). So the next
-  `save(_:)` looks first. It writes a file that is missing for certain, sets a damaged one aside, and a newer one
-  makes the store read-only. A file that can be read is saved over only when it is the version the store knows.
-  Otherwise `save(_:)` throws `changedOnDisk` and writes nothing, and so does every later one, until a `load()` works.
-  Whoever can fail before getting to `load()` calls `lookBeforeSaving()` first: `CalendarStore`, and the catalog for
-  its spaces, which it reads after library.json. A space keeps the store its folder was read or adopted with, also when
-  it is renamed (`goOn(in:)`) or gets an id of its own (`goOn(as:)`): a new one would know nothing about the file.
+  recovered, set aside, made or written. Trying again can work: every `save(_:)` looks at the file anew.
+- **Nothing is saved over a file nobody read.** The file can become another one at any time (a sync, another app, a
+  restored copy), and the watcher tells of it a moment later. The store knows one version of it: the hash
+  (`ContentHash`) of the bytes it last read or wrote there. Every `save(_:)` looks at the file before it writes:
+  - *The version the store knows,* or a file that is missing for certain: it saves.
+  - *Damaged, or something else in its place:* that is set aside, and then it saves. When it can't be moved, the disk's
+    own error is thrown.
+  - *Another version:* it throws `changedOnDisk` and writes nothing. A `load()` that works makes that version the one
+    the store knows. A store that has read and written nothing yet knows none, so it goes over nothing.
+  - *One from a newer Elenath:* it throws `readOnly`, and so does every later one until the next `load()`.
+  - *It can't be read just now:* it throws `unavailable`, as above.
+
+  A version that comes in the moment between the look and the write is still replaced. A space keeps the store its
+  folder was read or adopted with, also when it is renamed (`goOn(in:)`) or gets an id of its own (`goOn(as:)`): a new
+  one would know nothing about the file.
+- **A write that threw can have got there all the same.** So the store also knows the versions that its failed writes
+  were to leave there, until it has read or written the file again. No save and no `load()` takes them for another's.
 - **`load()` says whether it read another version** than the one the store knew (`DocumentLoad.isNewVersion`). A file
   that only got a new date isn't one, and neither is what the store wrote itself. It is one when the store knew none,
   and when the document was restored. Whoever has a change that couldn't be saved can tell by it whether the file still
@@ -408,18 +414,19 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   that a crash left there does no harm: nothing reads it, and it goes along when the library is moved. `.elenath`
   itself is never made for it: a folder that has one is a library, so when the library has gone meanwhile,
   `createSpace` throws.
+- **Settings that nobody has read are never written over.** A change to library.json or to a space, renamed or not,
+  throws `changedOnDisk` when its file isn't the version the catalog knows, such as a space.json that another Mac
+  sealed, until `open()` has read it. With nothing changed (the app saves a space's settings after a rename too),
+  they are neither read nor written, so a rename isn't refused for them.
 - **Settings that can't be read just now** (`DocumentStoreError.unavailable`): `open()` passes the error on for
-  library.json. Until it works, a change to library.json or to a space, renamed or not, throws `changedOnDisk` when
-  its file isn't the version the catalog knows, such as a space.json that another Mac sealed. A space's gives a sealed
-  stand-in, listed in `sealedByDefault`, and its space.json is left alone.
+  library.json. A space's gives a sealed stand-in, listed in `sealedByDefault`, and its space.json is left alone.
   The catalog remembers that the stand-in isn't what the file says, also when the space is renamed or needs an id
   of its own (which is then not written). `update(_:changedFrom:)` reads the settings first and throws, writing
   nothing, while they still can't be read. Then it changes in them only what the user changed in the stand-in, so
-  deciding that the space mixes keeps its color, symbol, description and keywords. With nothing changed (the app
-  saves the settings after a rename too) it reads and writes nothing. The id in the file is the space's, unless
-  another space that was read has it (a folder copied in Finder). A file that turns out to be damaged is recovered
-  as usual; the next `open()` reports it, and a space restored from a backup stays sealed unless the user has just
-  decided. A stand-in for settings that are lost (gone or damaged, with nothing to restore) works the same way: a
+  deciding that the space mixes keeps its color, symbol, description and keywords. The id in the file is the space's,
+  unless another space that was read has it (a folder copied in Finder). A file that turns out to be damaged is
+  recovered as usual; the next `open()` reports it, and a space restored from a backup stays sealed unless the user has
+  just decided. A stand-in for settings that are lost (gone or damaged, with nothing to restore) works the same way: a
   change looks for them once more and, when there are none, writes the stand-in with what the user changed.
 - **A change to a space is what differs** between the space as the user saw it and what they made of it
   (`Space.applying(changesFrom:to:)`), never whole settings: the library can read a space again while its sheet is
@@ -1127,10 +1134,9 @@ public enum CalendarStoreError { case nameTakenBySpace, notAFolder }
   library folder is never recreated.
 - **An events.json that can't be read just now**, or that may be there but can't be seen, throws
   `DocumentStoreError.unavailable`, in a read-only library too: no calendar is made, recovered or written, none is
-  shown as empty (which would cancel its alerts), and it opens as it was once the file can be read. After a `load` that
-  failed, also one that didn't get as far as events.json (the library folder was gone for a moment), a `save` looks at
-  the file first: it throws `unavailable` while the file can't be read, and `changedOnDisk` when it isn't the version
-  Elenath knows.
+  shown as empty (which would cancel its alerts), and it opens as it was once the file can be read. A `save` looks at
+  the file first (`DocumentStore.save(_:)`), so it throws `unavailable` just as well, and `changedOnDisk` when the
+  file isn't the version Elenath read or wrote last.
 - **Backups, the safety copy and recovery** are `DocumentStore`'s: `SafetyCopies/<library id>/` holds the
   calendar's safety copy as `<calendar id>.json`, beside the spaces'. The calendar's id is kept in
   library.json (`CalendarSettings.calendarID`), so the safety copy is found when the calendar's own
@@ -1330,7 +1336,8 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
     Again does, and so does each reading of the library.
   - *A save that is refused* with `changedOnDisk` has the library read again (`CalendarModel.readLibraryAgain`, which
     `AppModel` sets to `reloadSpaces()`) and is made once more. Nobody has to choose again, because it is known what was
-    changed.
+    changed. So does one that is refused with `readOnly`: the library is from a newer version and shown as read-only
+    from then on, and the user is told that this one can't save the home.
   - *When it fails*, for the second time in a row or for another reason, the loop ends and the change stands. The user is
     told once about each change; what starts the loop again by itself only logs. `saveError` has one message for
     events.json and one for the settings, and the alert shows both.
@@ -1343,40 +1350,45 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   - *events.json:* `CalendarModel` reads it when the newest save was refused too, and counts that save as finished only
     afterwards. It does the same when a save meets a file from a newer version (`readOnly`).
   - *A change to the library or a space:* `AppModel.changeFailed(_:)` reads the library again before the step ends, so
-    the next step starts from what the files say.
+    the next step starts from what the files say. It does the same for `readOnly`.
 - **Events.json is read and saved in turns.** The store saves over the version it read last, so that one has to be on the
   screen first. While `CalendarModel.read(from:after:)` is at work, after a refused save or a change the watcher saw, nothing
   is saved, and a change made meanwhile waits. Only one reading is at work at a time. When the file changes again
   meanwhile, it reads once more. What it does then depends on what it found:
+  - *What is shown* is in the file, whichever version that is: a save that failed can have got there all the same.
+    Nothing is left to save then, and nothing is said.
   - *Another version than the store knew* (`CalendarLoad.isNewVersion`) is shown, by one function, `takeIn(_:)`: undo
-    steps of the calendar shown before are dropped, the observers hear `restored`, and a selection that is gone is cleared.
-    It takes in another calendar put in the file's place too, and its id goes into library.json as at open. A change that
-    isn't saved is gone with it, and the user hears that it has to be made again or, in a calendar from a newer version,
-    that it can't be. When the file holds what is shown, the change has got there, and nothing is said.
+    steps of the calendar shown before are dropped, the observers hear `restored`, and a selection that is gone is
+    cleared. It takes in another calendar put in the file's place too, and its id goes into library.json as at open. A
+    change that isn't saved is gone with it, and the user hears that it has to be made again or, in a calendar from a
+    newer version, that it can't be.
   - *The version the store knew* is on the screen already, so it isn't taken in. The change that waited or was refused is
     saved, without a word.
-  - *Nothing is there any more,* and the store started an empty calendar (`CalendarLoad.isNew`): the one that is shown is
-    all that is left, so it is saved in its place.
-  - *It can't be read.* The change that waited is saved, which has the store look at the file first. One that was refused
-    already stands, or this could go on forever. When the file is a newer version's that can't even be shown, the calendar
-    can't be changed from then on, and the user is told why.
-  - *The calendar closes or opens again before it is read:* what waits is saved all the same, as a change is whose save has
-    begun by then, but not over another version.
-- **Events.json is read again by itself when it couldn't be read** (`CalendarModel.nextReading`): after 2, 5, 15 and 30
-  seconds, and every 30 from then on (`RetryDelays`), until it could. A change that stands is saved then, unless another
-  version took its place. A report of the watcher has it read at once, instead of after the wait. What doesn't change by
-  itself is read again only after a report: a damaged file that nothing could be recovered for, and a link or a file in
-  the place of the calendar's folder. The log says once that the file can't be read. The wait ends when the calendar
-  closes or opens again, one that is read-only isn't read any more, and quitting doesn't wait for it.
-- **A report that comes at a bad moment isn't dropped** (`CalendarModel.readsLater`). While a change is being saved, the
-  file is read as soon as the newest save has ended, whichever way: it can be another version, which nobody may save over
-  unseen. (A save that was on its way when the report came can still go over it.) While the calendar opens, the file is
-  read once more after that, and while the library moves, when the library has stayed where it was.
-- **A calendar change that couldn't be saved stands:** it is on the screen only (`CalendarModel.changeStands`), because
-  the disk is full, say, or the file can't be read just now. Try Again saves it, and so do the next change and the first
-  reading that works after one that failed. No other reading does, or the user would be told at every report that it
-  failed again. The version the store knew never takes its place: the watcher reports it when only the file's date
-  changed, and when it is late with the save before the one that failed.
+  - *Nothing is there any more,* and the store started an empty calendar (`CalendarLoad.isNew`): the one that is shown
+    is all that is left, so it is saved in its place. The next reading sees to it when the store couldn't write the
+    empty one, and also when that got there all the same.
+  - *It can't be read.* The change that waited is still saved, and the store looks at the file once more for it. One
+    that was refused already stands, or this could go on forever. When the file is a newer version's that can't even
+    be shown, the calendar can't be changed from then on, and the user is told why.
+  - *The calendar closes or opens again before it is read:* what waits is saved all the same, as a change is whose
+    save has begun by then, but not over another version. One that the same library has saved since it was opened
+    again is another version too.
+- **Events.json is read again by itself when it couldn't be read** (`CalendarModel.nextReading`), by a reading or by a
+  save, which looks at it first: after 2, 5, 15 and 30 seconds, and every 30 from then on (`RetryDelays`), until it
+  could. A change that stands is saved then, unless another version took its place, and nobody is told at every try. A
+  report of the watcher has it read at once, instead of after the wait. What doesn't change by itself is read again
+  only after a report: a damaged file that nothing could be recovered for, and a link or a file in the place of the
+  calendar's folder. The log says once that the file can't be read. The wait ends when the calendar closes or opens
+  again, one that is read-only isn't read any more, and quitting doesn't wait for it.
+- **A report that comes at a bad moment isn't dropped** (`CalendarModel.readsLater`). While a change is being saved,
+  the file is read as soon as the newest save has ended, whichever way: it can be another version by then. While the
+  calendar opens, the file is read once more after that, and while the library moves, when the library has stayed
+  where it was.
+- **A calendar change that couldn't be saved stands:** it is on the screen only (`CalendarModel.changeStands`),
+  because the disk is full, say, or the file can't be read just now. Try Again saves it, and so do the next change and
+  the first reading that works after the file couldn't be read. No other reading does, or the user would be told at
+  every report that it failed again. The version the store knew never takes its place: the watcher reports it when
+  only the file's date changed, and when it is late with the save before the one that failed.
 - **Where it shows:** the `calendar` route (`CalendarDetailView`: Ithil's week and day grid, month, details,
   editor, files and search), the mini month and subjects in the sidebar under Calendar, `CalendarToolbar`
   while it's open, Up next on Today, the menu bar extra and Quick Capture's event line.

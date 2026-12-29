@@ -97,7 +97,7 @@ enum LibraryMessages {
             return String(localized: "There is already something called “\(name)” in that folder.")
         case NoteStoreError.reservedName(let name):
             return String(localized: "“\(name)” is a name Elenath keeps for itself. Choose another.")
-        case NoteStoreError.readOnly, LibraryCatalogError.readOnly:
+        case NoteStoreError.readOnly, LibraryCatalogError.readOnly, DocumentStoreError.readOnly:
             return joined(
                 String(localized: "This library was saved by a newer version of Elenath."),
                 String(localized: "This version won't change it."))

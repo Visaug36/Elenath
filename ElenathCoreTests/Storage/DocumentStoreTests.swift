@@ -24,6 +24,8 @@ struct DocumentStoreTests {
         var file: URL { metadata.appending(component: "library.json", directoryHint: .notDirectory) }
         var backups: URL { metadata.appending(component: "backups", directoryHint: .isDirectory) }
         var backupNames: [String] { TestFiles.names(in: backups).sorted() }
+        /// The damaged files that were set aside.
+        var namesSetAside: Set<String> { TestFiles.names(in: metadata).filter { $0.hasPrefix("library.corrupt-") } }
 
         func store(
             knownID: UUID? = nil, fileSystem: any FileSystem = LocalFileSystem(), backupInterval: TimeInterval = 3600,
@@ -378,7 +380,7 @@ struct DocumentStoreTests {
         try impostor.take(fixture.file, pointingAt: target)
         try await fixture.store().save(document)
         #expect(try await fixture.store().load().document == document)
-        #expect(TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") }.count == 2)
+        #expect(fixture.namesSetAside.count == 2)
         #expect(TestFiles.snapshot(of: elsewhere) == outside)
     }
 
@@ -417,8 +419,7 @@ struct DocumentStoreTests {
         let document = Self.sample()
         try await store.save(document)
         #expect(try await fixture.store().load().document == document)
-        let aside = TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") }
-        #expect(aside.count == 1)
+        #expect(fixture.namesSetAside.count == 1)
     }
 
     // MARK: - Failing disks
@@ -485,21 +486,29 @@ struct DocumentStoreTests {
         #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
     }
 
-    /// The calendar saves again after a reload that failed, when the file is still the one it knows.
-    @Test(arguments: [false, true])
-    func aSaveOverAFileThatCannotBeReadFailsUntilItCan(afterALoad: Bool) async throws {
+    /// What a store did before its first save.
+    enum Beforehand: CaseIterable {
+        case nothing, load
+        /// A `load()`, and then one that failed.
+        case failedLoad
+    }
+
+    /// The calendar saves again when the file can be read, and is still the one it knows. A store that never loaded
+    /// knows none, so it goes over nothing.
+    @Test(arguments: Beforehand.allCases)
+    func aSaveOverAFileThatCannotBeReadFailsUntilItCan(beforehand: Beforehand) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         var document = try await Self.makeDocument(in: fixture)
         let current = try Data(contentsOf: fixture.file)
         let files = UnreadableFileSystem(base: LocalFileSystem())
         let store = fixture.store(knownID: document.documentID, fileSystem: files)
-        if afterALoad {
+        if beforehand != .nothing {
             _ = try await store.load()
         }
         let before = TestFiles.snapshot(of: fixture.folder.url)
         files.forbid("library.json")
-        if afterALoad {
+        if beforehand == .failedLoad {
             _ = try? await store.load()
         }
         document.spaces.append(SpaceID())
@@ -510,6 +519,11 @@ struct DocumentStoreTests {
         }
 
         files.allow("library.json")
+        if beforehand == .nothing {
+            await #expect(throws: DocumentStoreError.changedOnDisk) { try await store.save(document) }
+            #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+            _ = try await store.load()
+        }
         try await store.save(document)
         #expect(try await fixture.store().load().document == document)
         // The file it replaced was backed up as usual, and nothing was set aside.
@@ -571,21 +585,22 @@ struct DocumentStoreTests {
         try FileManager.default.moveItem(at: away, to: fixture.owner)
     }
 
-    /// How the version a store knows got into the file.
-    enum Writing: CaseIterable {
-        case created, saved, restored
+    /// How a store got to know the version in the file.
+    enum Knowing: CaseIterable {
+        case loaded, created, saved, restored
     }
 
-    @Test(arguments: Writing.allCases)
-    func aFileTheStoreWroteItselfIsSavedOverAfterAFailedLoad(writing: Writing) async throws {
-        let fixture = try Fixture()
-        defer { fixture.folder.remove() }
-        let store = fixture.store()
-        var document = Self.sample()
-        try await store.create(document)
-        switch writing {
+    /// Has `store` get to know a new file. Returns the document in it.
+    private static func makeKnown(
+        _ knowing: Knowing, to store: DocumentStore<LibraryDocument>, in fixture: Fixture
+    ) async throws -> LibraryDocument {
+        var document = sample()
+        try await (knowing == .loaded ? fixture.store() : store).create(document)
+        switch knowing {
         case .created:
             break
+        case .loaded:
+            _ = try await store.load()
         case .saved:
             document.spaces.append(SpaceID())
             try await store.save(document)
@@ -593,14 +608,273 @@ struct DocumentStoreTests {
             try Data("damaged".utf8).write(to: fixture.file)
             #expect(try await store.load().recovery != nil)
         }
-        let aside = TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") }
+        return document
+    }
+
+    @Test(arguments: Knowing.allCases)
+    func aFileTheStoreKnowsIsSavedOverAfterAFailedLoad(knowing: Knowing) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let store = fixture.store()
+        var document = try await Self.makeKnown(knowing, to: store, in: fixture)
+        let aside = fixture.namesSetAside
         try await Self.loadWhileTheFolderIsGone(store, in: fixture)
 
         document.spaces.append(SpaceID())
         try await store.save(document)
         #expect(try await fixture.store().load().document == document)
         // Replaced, not set aside as damaged.
-        #expect(TestFiles.names(in: fixture.metadata).filter { $0.hasPrefix("library.corrupt-") } == aside)
+        #expect(fixture.namesSetAside == aside)
+    }
+
+    // MARK: - A file that changed, and nobody has said so
+
+    private static let newerFile = #"{"schemaVersion": 2, "id": "5F0C1B7E-3A0D-4B0E-9C59-0F5B6E1D2A31"}"#
+
+    /// No `load()` failed: the watcher tells a moment later than the file changes, and a save can be quicker.
+    @Test(arguments: Knowing.allCases)
+    func aVersionThatArrivedUnseenIsNotSavedOver(knowing: Knowing) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let store = fixture.store()
+        var document = try await Self.makeKnown(knowing, to: store, in: fixture)
+        // From a sync, or a copy the user put back.
+        var other = document
+        other.settings["later"] = .string("from another Mac")
+        try DocumentCodec.encode(other, savedAt: fixture.clock.now).write(to: fixture.file)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        document.spaces.append(SpaceID())
+        for _ in 0..<2 {
+            await #expect(throws: DocumentStoreError.changedOnDisk) { try await store.save(document) }
+            #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        }
+        #expect(try await store.load().document == other)
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+    }
+
+    /// The store knew it once. But it doesn't hold what came after it, and the user can have put it back on purpose.
+    @Test(arguments: [Knowing.loaded, .saved])
+    func anOlderVersionThatIsBackIsNotSavedOver(knowing: Knowing) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let store = fixture.store()
+        var document = Self.sample()
+        try await store.create(document)
+        let older = try Data(contentsOf: fixture.file)
+        document.spaces.append(SpaceID())
+        if knowing == .loaded {
+            try DocumentCodec.encode(document, savedAt: fixture.clock.now).write(to: fixture.file)
+            _ = try await store.load()
+        } else {
+            try await store.save(document)
+        }
+
+        try older.write(to: fixture.file)
+        document.spaces.append(SpaceID())
+        await #expect(throws: DocumentStoreError.changedOnDisk) { try await store.save(document) }
+        #expect(try Data(contentsOf: fixture.file) == older)
+        #expect(try await store.load().isNewVersion)
+    }
+
+    @Test func aNewerSchemaThatArrivedUnseenIsNeverOverwritten() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let store = fixture.store()
+        _ = try await store.load()
+        try Data(Self.newerFile.utf8).write(to: fixture.file)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        document.spaces.append(SpaceID())
+        for _ in 0..<2 {
+            await #expect(throws: DocumentStoreError.readOnly) { try await store.save(document) }
+            #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        }
+    }
+
+    /// Also when the older Elenath's file is back meanwhile. That `load()` can fail, because a save looks for itself.
+    @Test(arguments: [false, true], [false, true])
+    func aStoreThatMetANewerSchemaIsReadOnlyUntilTheNextLoad(inALoad: Bool, nextLoadWorks: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let files = UnreadableFileSystem(base: LocalFileSystem())
+        let store = fixture.store(fileSystem: files)
+        _ = try await store.load()
+        let current = try Data(contentsOf: fixture.file)
+        try Data(Self.newerFile.utf8).write(to: fixture.file)
+        document.spaces.append(SpaceID())
+        if inALoad {
+            await #expect(throws: DocumentStoreError.newerSchema(found: 2, supported: 1)) { try await store.load() }
+        } else {
+            await #expect(throws: DocumentStoreError.readOnly) { try await store.save(document) }
+        }
+
+        try current.write(to: fixture.file)
+        await #expect(throws: DocumentStoreError.readOnly) { try await store.save(document) }
+        #expect(try Data(contentsOf: fixture.file) == current)
+
+        if !nextLoadWorks {
+            files.forbid("library.json")
+        }
+        _ = try? await store.load()
+        files.allow("library.json")
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+    }
+
+    /// Nil: the file is gone, so there is nothing to go over.
+    @Test(arguments: [nil, "damaged"])
+    func aFileLostOrDamagedUnseenIsSavedAgain(contents: String?) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let store = fixture.store()
+        _ = try await store.load()
+        try FileManager.default.removeItem(at: fixture.file)
+        if let contents {
+            try Data(contents.utf8).write(to: fixture.file)
+        }
+
+        document.spaces.append(SpaceID())
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+        let aside = try fixture.namesSetAside.map {
+            try String(contentsOf: fixture.metadata.appending(component: $0), encoding: .utf8)
+        }
+        #expect(aside == [contents].compactMap { $0 })
+    }
+
+    /// The user hears why, in the disk's own words.
+    @Test func aDamagedFileThatCannotBeMovedIsNotSavedOver() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let files = HookedFileSystem()
+        let store = fixture.store(fileSystem: files)
+        _ = try await store.load()
+        try Data("damaged".utf8).write(to: fixture.file)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+        files.setHook { change, _ in
+            if change == .move { throw CocoaError(.fileWriteNoPermission) }
+        }
+
+        document.spaces.append(SpaceID())
+        let error = await #expect(throws: CocoaError.self) { try await store.save(document) }
+        #expect(error?.code == .fileWriteNoPermission)
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+        files.setHook(nil)
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+    }
+
+    /// What is there stays in its place until there is something to put there.
+    @Test func aDocumentThatCannotBeEncodedChangesNothing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var document = try await Self.makeDocument(in: fixture)
+        let store = fixture.store()
+        _ = try await store.load()
+        try Data("damaged".utf8).write(to: fixture.file)
+        let before = TestFiles.snapshot(of: fixture.folder.url)
+
+        document.settings["not in JSON"] = .number(.nan)
+        await #expect(throws: EncodingError.self) { try await store.save(document) }
+        #expect(TestFiles.snapshot(of: fixture.folder.url) == before)
+    }
+
+    // MARK: - Writes that threw
+
+    /// What a store was writing.
+    enum Writing: CaseIterable {
+        case created, saved, restored
+    }
+
+    /// A write can throw though it got there. The version in the file is Elenath's own then, and nobody's change.
+    @Test(arguments: Writing.allCases, [false, true])
+    func aWriteThatThrewCanHaveGotThere(writing: Writing, loadsNext: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let disk = FaultyFileSystem(failingWritesUnder: fixture.file)
+        disk.failAfterWriting(true)
+        let store = fixture.store(fileSystem: disk)
+        var document = Self.sample()
+        if writing != .created {
+            disk.allowWrites(1)
+            try await store.create(document)
+        }
+        switch writing {
+        case .created:
+            await #expect(throws: CocoaError.self) { try await store.create(document) }
+        case .saved:
+            document.spaces.append(SpaceID())
+            await #expect(throws: CocoaError.self) { try await store.save(document) }
+        case .restored:
+            try Data("damaged".utf8).write(to: fixture.file)
+            #expect(try await store.load().recovery != nil)
+        }
+        #expect(try await fixture.store().load().document == document)
+
+        if loadsNext {
+            #expect(try await !store.load().isNewVersion)
+        }
+        document.spaces.append(SpaceID())
+        disk.allowWrites(1)
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+    }
+
+    /// Any of them can be the one that got there, and not only the last.
+    @Test func theFirstOfTwoWritesThatThrewCanHaveGotThere() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let disk = FaultyFileSystem(failingWritesUnder: fixture.file)
+        disk.allowWrites(1)
+        let store = fixture.store(fileSystem: disk)
+        var document = Self.sample()
+        try await store.create(document)
+        for getsThere in [true, false] {
+            disk.failAfterWriting(getsThere)
+            document.spaces.append(SpaceID())
+            await #expect(throws: CocoaError.self) { try await store.save(document) }
+        }
+        #expect(try await fixture.store().load().document.spaces.count == document.spaces.count - 1)
+
+        disk.allowWrites(1)
+        try await store.save(document)
+        #expect(try await fixture.store().load().document == document)
+    }
+
+    /// Once the store knows the file again, what it had tried to write is an older version like any other.
+    @Test(arguments: [Knowing.loaded, .saved])
+    func aWriteThatThrewIsForgottenOnceTheFileIsKnown(knowing: Knowing) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let disk = FaultyFileSystem(failingWritesUnder: fixture.file)
+        disk.failAfterWriting(true)
+        disk.allowWrites(1)
+        let store = fixture.store(fileSystem: disk)
+        var document = Self.sample()
+        try await store.create(document)
+        document.spaces.append(SpaceID())
+        await #expect(throws: CocoaError.self) { try await store.save(document) }
+        let tried = try Data(contentsOf: fixture.file)
+
+        document.spaces.append(SpaceID())
+        disk.allowWrites(.max)
+        if knowing == .loaded {
+            try DocumentCodec.encode(document, savedAt: fixture.clock.now).write(to: fixture.file)
+            #expect(try await store.load().isNewVersion)
+        } else {
+            try await store.save(document)
+        }
+        // From a sync, or a copy the user put back.
+        try tried.write(to: fixture.file)
+        await #expect(throws: DocumentStoreError.changedOnDisk) { try await store.save(document) }
+        #expect(try Data(contentsOf: fixture.file) == tried)
+        #expect(try await store.load().isNewVersion)
     }
 
     /// The calendar tells by it whether the file still says what a change that couldn't be saved was made in.

@@ -62,6 +62,11 @@ enum CalendarMessages {
 
     /// A subject's home couldn't be saved. It stays as the user chose it.
     static func settingsSaveFailed(_ error: any Error) -> String {
+        let notSaved = String(localized: "Elenath couldn't save the calendar's settings.")
+        if (error as? LibraryCatalogError) == .readOnly || (error as? DocumentStoreError) == .readOnly {
+            // The library is from a newer version, so trying again can't help.
+            return joined(notSaved, LibraryMessages.operationFailed(error))
+        }
         // The settings are in library.json. When it changed outside Elenath, it was read again before this is said, so a
         // save that is still refused means that it couldn't be read.
         let isUnread = isUnavailable(error) || (error as? DocumentStoreError) == .changedOnDisk
@@ -69,8 +74,7 @@ enum CalendarMessages {
             isUnread
             ? String(localized: "Elenath couldn't read the library file just now.") : error.localizedDescription
         return joined(
-            String(localized: "Elenath couldn't save the calendar's settings."), reason,
-            String(localized: "Your changes are still open in Elenath."),
+            notSaved, reason, String(localized: "Your changes are still open in Elenath."),
             String(localized: "Try again in a moment."))
     }
 

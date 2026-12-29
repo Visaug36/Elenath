@@ -1,7 +1,7 @@
 """Takes functions, word for word, out of app files that can't be compiled here as a whole.
 
-To run more of the app, add its functions to TAKEN. What they use has to be real (a whole file in run.sh, or another
-function here) or in standins/. `private` is dropped, so that steps/ can call them too.
+To run more of the app, add its functions to TAKEN, or a type to TYPES. What they use has to be real (a whole file in
+run.sh, or another function here) or in standins/. `private` is dropped, so that steps/ can call them too.
 """
 import pathlib
 import re
@@ -9,12 +9,21 @@ import sys
 
 worktree, overlay = pathlib.Path(sys.argv[1]), sys.argv[2]
 TAKEN = [
-    ("Elenath/App/AppModel.swift", "AppModel", ["report", "changeFailed", "reloadSpaces"]),
+    ("Elenath/App/AppModel.swift", "AppModel", [
+        "report", "changeFailed", "reloadSpaces", "closeLibrary", "startWatching", "folderChanged",
+        "handlePendingChangeSoon", "pauseWatching", "resumeWatching", "stepsFinished", "processPendingChange"]),
     ("Elenath/App/AppModel+Notes.swift", "AppModel", ["run"]),
+    ("Elenath/App/AppModel+Files.swift", "AppModel", ["moveLibrary"]),
     ("Elenath/App/DemoSelfCheck.swift", "DemoSelfCheck", ["step", "settle", "waitFor", "check", "say"]),
     ("Elenath/App/DemoSelfCheck+Calendar.swift", "DemoSelfCheck", [
         "calendarChangesOutside", "libraryChangesOutside", "spaceChangesOutside", "newerCalendarArrives",
         "jsonObject", "homeInFile", "setReadable", "holdWatcher", "releaseWatcher", "closeAlerts"]),
+]
+TYPES = [
+    ("Elenath/App/AppModel+Notes.swift", "struct UndoableStep"),
+    ("Elenath/App/AppModel+Files.swift", "enum LibraryFolderChoice"),
+    ("Elenath/App/AppModel+Files.swift", "enum LibraryMoveError"),
+    ("Elenath/App/LibraryWatcher.swift", "struct WatchedChange"),
 ]
 
 
@@ -48,8 +57,8 @@ for path, type_name, names in TAKEN:
             out += [function[0].replace("private ", "", 1)] + function[1:]
     out.append("}")
 
-notes = "Elenath/App/AppModel+Notes.swift"
-out += block(lines_of(notes), index(lines_of(notes), "struct UndoableStep", notes), "}")
+for path, start in TYPES:
+    out += block(lines_of(path), index(lines_of(path), start, path), "}")
 
 # Of AppModel.connectCalendar(), what the calendar asks the library for.
 calendar = "Elenath/App/AppModel+Calendar.swift"

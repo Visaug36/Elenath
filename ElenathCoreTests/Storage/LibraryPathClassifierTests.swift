@@ -50,10 +50,22 @@ struct LibraryPathClassifierTests {
         #expect(classify("/Ideas/First.md").reloadsCatalog)
         #expect(classify("/Uni").reloadsCatalog)  // a space's folder was renamed away or deleted
         #expect(classify("/Uni/.space/space.json").reloadsCatalog)
-        #expect(classify("").reloadsCatalog)
-        #expect(
-            LibraryPathClassifier.classify(paths: ["/somewhere/else"], rootPath: root, spaces: [uni]).reloadsCatalog)
         #expect(!classify("/Uni/Physics/space.json").reloadsCatalog)
+    }
+
+    @Test("The library folder itself and a path that can't be placed have everything read again", arguments: ["", "/"])
+    func everything(end: String) {
+        let everything = LibraryChange.everything
+        #expect(everything.reloadsCatalog && everything.reloadsCalendar && everything.calendarFiles)
+        #expect(!everything.isEmpty)
+
+        #expect(classify(end) == everything)
+        let elsewhere = LibraryPathClassifier.classify(paths: ["/somewhere/else"], rootPath: root + end, spaces: [uni])
+        #expect(elsewhere == everything)
+        // What else changed is still named, for a note that is open.
+        let change = classify("/Uni/Lecture 7.md", end)
+        #expect(change.reloadsCatalog && change.reloadsCalendar && change.calendarFiles)
+        #expect(change.notes.count == 1)
     }
 
     @Test("The calendar's file reloads the calendar; its event folders refresh their files")

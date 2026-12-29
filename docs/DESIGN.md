@@ -545,8 +545,9 @@ calendar is shown as it is on the disk, and the alert says "Your calendar was ch
 latest change couldn't be saved. The calendar is shown as it is now. Make your change again." For a calendar from a
 newer version it says "This calendar was saved by a newer version. This version of Elenath won't change it." When
 this version can't even show it, the calendar stays on the screen as it was. When the file still can't be read, the
-change stays open and the alert is the one above. A change that couldn't be saved stays on the screen, without
-another word, for as long as the file says the same as before.
+change stays open and the alert is the one above. Elenath reads the file again by itself, after a few seconds at first
+and every half minute later on, and saves the change once it can. A change that couldn't be saved for another reason
+stays on the screen, without another word, for as long as the file says the same as before.
 
 **A subject's home that isn't saved yet** stays as the user chose it. It is in the library file. When that one changed
 outside Elenath, nobody has to choose again: Elenath reads the file and saves the home in what it says now, without a

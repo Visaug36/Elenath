@@ -653,11 +653,8 @@ final class AppModel {
 
     /// Lets go of the open library: its watcher, its services and what was shown from it.
     private func closeLibrary() {
-        watcher?.stop()
-        watcher = nil
+        pauseWatching()
         watchedRootPath = nil
-        changeTask?.cancel()
-        pendingChange = LibraryChange()
         linkRepairOffers = [:]
         ownChanges = []
         recoveredEdits = []
@@ -957,17 +954,20 @@ final class AppModel {
         }
     }
 
-    /// The watcher saw something. Changes are gathered for a moment, so a burst is handled once.
+    /// The watcher saw something.
     private func folderChanged(_ change: WatchedChange) {
         guard state == .ready, let rootPath = watchedRootPath else { return }
         if change.needsRescan {
-            var everything = LibraryChange()
-            everything.reloadsCatalog = true
-            pendingChange.merge(everything)
+            pendingChange.merge(.everything)
         } else {
             pendingChange.merge(
                 LibraryPathClassifier.classify(paths: change.paths, rootPath: rootPath, spaces: spaces))
         }
+        handlePendingChangeSoon()
+    }
+
+    /// Changes are gathered for a moment, so a burst is handled once.
+    private func handlePendingChangeSoon() {
         guard !pendingChange.isEmpty, changeTask == nil else { return }
         let session = librarySession
         changeTask = Task {
@@ -992,10 +992,13 @@ final class AppModel {
         pendingChange = LibraryChange()
     }
 
-    /// Looks at the folder again after `pauseWatching`, when the library stays where it is.
+    /// Looks at the folder again after `pauseWatching`, when the library stays where it is. Everything is read again: nobody
+    /// looked meanwhile, and what was seen right before is forgotten.
     func resumeWatching() {
         guard watcher == nil, state == .ready, let rootURL else { return }
         startWatching(rootURL)
+        pendingChange.merge(.everything)
+        handlePendingChangeSoon()
     }
 
     /// Called when the last running step is done: handles what the watcher saw meanwhile.

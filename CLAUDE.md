@@ -213,6 +213,14 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2l (2026-12-29): the calendar's file is read again by itself.**
+  - When events.json can't be read, it is read again after 2, 5, 15 and 30 seconds, and then every 30 (`RetryDelays`, which chunk 3
+    uses too). A change that stands is saved then. A damaged file, or something else in the folder's place, waits for a report.
+  - A report that comes while a change is being saved, the calendar opens or the library moves is kept until that is over, and a
+    move waits for the calendar. When nobody looked for a while, everything is read again (`LibraryChange.everything`).
+  - Found on the way, in 0.3.0 too: when a library was closed within a quarter of a second of a change, no report was handled any
+    more. The app steps run the app's real closing code now.
+  - The check found two older faults of the kind of 2f. They led to a simpler rule for every save, which is a chunk of its own: 2q.
 - **Chunk 2f (2026-12-28): the calendar's file is read and saved in turns.**
   - The store saves over the version it read last, so nothing is saved while events.json is being read, and a change made meanwhile
     waits. Another version is always shown, and the user is told when a change isn't in it. The version the store knew never takes
@@ -810,8 +818,10 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2026-12-29: **Chunk 2l done** (777 core tests, 58 app steps). CI passed at `0c6d782` on macOS 27, everything up to 2f, the
+  crash check included. Next: 2q, 2n, 2g, 2m, 2p, 2o, 2c, then 3.
 - 2026-12-28: **Chunk 2f done** (776 core tests, 45 app steps). CI passed at `b2ff25f` on macOS 27, everything up to 2k, the crash
-  check included. Next: 2l, 2n, 2g, 2m, 2p, 2o, 2c, then 3.
+  check included.
 - 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash
   check for the first time since 2026-12-22 (6 min 29 s). 2e, 2h, 2i, 2d, 2j and 2k too (774 core tests, 29 app steps); CI
   passed at `bc8e624`, everything up to 2j, the crash check included. Next: 2f, 2l, 2g and 2m, then 2c.

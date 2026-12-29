@@ -276,7 +276,7 @@ public enum LibraryMove {
     public static func move(from oldRoot: URL, to newRoot: URL, fileSystem: any FileSystem) throws
 }
 /// What a batch of FSEvents paths means: noise, a container's index to refresh, a note to look at again,
-/// or the catalog to open again.
+/// the catalog to open again, or everything (`LibraryChange.everything`), when a path can't be placed.
 public enum LibraryPathClassifier {
     public static func classify(paths: [String], rootPath: String, spaces: [Space]) -> LibraryChange
 }
@@ -1001,7 +1001,8 @@ func relocateFolder(_ chosen: URL)                   // only an existing library
   `groupsByEvent` off. The crash check names every Undo and Redo it expects.
 - **The watcher.** FSEvents on the library folder (file level, 0.3 s). `ElenathCore` sorts the paths:
   Elenath's own writes and noise are dropped; a changed note goes to the indexer and, if it is open, to its
-  `EditorSession`; a structural change reloads the sidebar.
+  `EditorSession`; a structural change reloads the sidebar. When macOS lost count of the changes, and after a move of
+  the library that failed, during which nobody looked, everything is read again (`LibraryChange.everything`).
 
 ### The editor
 
@@ -1028,7 +1029,9 @@ func relocateFolder(_ chosen: URL)                   // only an existing library
   put them in the Inbox (each copy then goes to the Trash). Quitting waits at most five seconds; indexing is
   never waited for.
 - **Moving the library** closes the open note, refuses while a step runs, and pauses the watcher, so files
-  leaving don't look like changes; nothing can be edited, captured or imported meanwhile.
+  leaving don't look like changes; nothing can be edited, captured or imported meanwhile. Events.json isn't read
+  meanwhile either: the store would find nothing and make a calendar in the folder that is being emptied. So the move
+  waits until the calendar has been opened or read (`CalendarModel.isUsingDisk`), as it does for a save.
 - Writing direction is natural per paragraph, so right-to-left and mixed text work.
 - ⌘F is the text view's own find bar. `[[` opens a completion list fed by `Retrieval.titles`.
 
@@ -1133,8 +1136,8 @@ public enum CalendarStoreError { case nameTakenBySpace, notAFolder }
   library.json (`CalendarSettings.calendarID`), so the safety copy is found when the calendar's own
   folder is gone. With nothing to recover from, an empty calendar starts and `startedOverLostFile` says so.
 - **The watcher** (`LibraryChange`): `reloadsCalendar` when `.ithil/events.json` changed (or the folder
-  came or went), `calendarFiles` when anything in an event folder did. Backups and `.DS_Store` cost
-  nothing.
+  came or went), `calendarFiles` when anything in an event folder did, and both in `everything`. Backups and
+  `.DS_Store` cost nothing.
 - **Markers** are read up to 64 KB, never through a link.
 
 ### Subjects and their homes
@@ -1359,10 +1362,21 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
     can't be changed from then on, and the user is told why.
   - *The calendar closes or opens again before it is read:* what waits is saved all the same, as a change is whose save has
     begun by then, but not over another version.
+- **Events.json is read again by itself when it couldn't be read** (`CalendarModel.nextReading`): after 2, 5, 15 and 30
+  seconds, and every 30 from then on (`RetryDelays`), until it could. A change that stands is saved then, unless another
+  version took its place. A report of the watcher has it read at once, instead of after the wait. What doesn't change by
+  itself is read again only after a report: a damaged file that nothing could be recovered for, and a link or a file in
+  the place of the calendar's folder. The log says once that the file can't be read. The wait ends when the calendar
+  closes or opens again, one that is read-only isn't read any more, and quitting doesn't wait for it.
+- **A report that comes at a bad moment isn't dropped** (`CalendarModel.readsLater`). While a change is being saved, the
+  file is read as soon as the newest save has ended, whichever way: it can be another version, which nobody may save over
+  unseen. (A save that was on its way when the report came can still go over it.) While the calendar opens, the file is
+  read once more after that, and while the library moves, when the library has stayed where it was.
 - **A calendar change that couldn't be saved stands:** it is on the screen only (`CalendarModel.changeStands`), because
-  the disk is full, say, or the file can't be read just now. Try Again saves it, and so does the next change. The version
-  the store knew never takes its place: the watcher reports it when only the file's date changed, and when it is late with
-  the save before the one that failed.
+  the disk is full, say, or the file can't be read just now. Try Again saves it, and so do the next change and the first
+  reading that works after one that failed. No other reading does, or the user would be told at every report that it
+  failed again. The version the store knew never takes its place: the watcher reports it when only the file's date
+  changed, and when it is late with the save before the one that failed.
 - **Where it shows:** the `calendar` route (`CalendarDetailView`: Ithil's week and day grid, month, details,
   editor, files and search), the mini month and subjects in the sidebar under Calendar, `CalendarToolbar`
   while it's open, Up next on Today, the menu bar extra and Quick Capture's event line.

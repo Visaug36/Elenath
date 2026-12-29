@@ -1,5 +1,5 @@
 """Prints CalendarModel.swift as steps/RandomOrders.swift needs it: with a disk that can be slow or fail, with every message
-written down, and with three private values that can be read. What it does stays as it is.
+and the end of its saves written down, and with three private values that can be read. What it does stays as it is.
 """
 import sys
 
@@ -8,6 +8,9 @@ CHANGES = [
     ("fileSystem: LocalFileSystem(),", "fileSystem: orderDisk,"),
     ("    private var calendarSaveError: String? = nil\n",
      "    var calendarSaveError: String? = nil {\n        didSet { orderDisk.log.add(.said(calendarSaveError)) }\n    }\n"),
+    ("private var lastFinishedSaveNumber = 0\n",
+     "private var lastFinishedSaveNumber = 0 {\n"
+     "        didSet { if !isSavingCalendar { orderDisk.log.add(.savesEnded) } }\n    }\n"),
     ("private var changeStands = false", "var changeStands = false"),
     ("private var reading: CalendarReading?", "var reading: CalendarReading?"),
     ("private final class CalendarReading {", "final class CalendarReading {"),

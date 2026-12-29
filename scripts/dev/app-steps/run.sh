@@ -10,6 +10,7 @@
 #   OVERLAY=DIR             a file of the app in DIR is used instead of the checkout's at the same path
 #   ELENATH_STEPS_DIR=DIR   where it builds
 #   JOBS=2                  how many compilers run at once
+#   PARTS=1                 how many processes share the steps, instead of 4
 #
 # Needs what scripts/dev/core-test.sh needs on Linux, and Python 3.
 set -euo pipefail
@@ -65,7 +66,8 @@ while IFS= read -r file; do
         file=$work/CalendarModel.swift
     fi
     files+=("$file")
-done < <(cd "$worktree" && ls Elenath/Calendar/Model/*.swift Elenath/App/LibraryMessages.swift | grep -v ClockMonitor)
+done < <(cd "$worktree" && ls Elenath/Calendar/Model/*.swift Elenath/App/{LibraryMessages,RetryDelays}.swift |
+    grep -v ClockMonitor)
 python3 -I "$here/extract.py" "$worktree" "$overlay" > "$work/Extracted.swift"
 swiftc -swift-version 6 -warnings-as-errors -parse-as-library -j "$jobs" -module-name Steps \
     -I "$products" -I "$work/core/Sources/SQLite3" -I "$work/os" \
@@ -73,11 +75,26 @@ swiftc -swift-version 6 -warnings-as-errors -parse-as-library -j "$jobs" -module
     "$products/ElenathCore.o" "$work/os/os.o" -lsqlite3 -o "$work/steps" > "$work/app.log" 2>&1 || failed "$work/app.log"
 
 # Root may read every file. Without these two capabilities, a file that nobody may read can't be read here either.
-rm -rf "${work:?}/run"
-mkdir -p "$work/run"
 as_a_user=()
 if [[ $(id -u) == 0 ]]; then
     capabilities=-dac_override,-dac_read_search
     as_a_user=(setpriv "--bounding-set=$capabilities" "--inh-caps=$capabilities")
 fi
-HOME=$work/run "${as_a_user[@]}" "$work/steps" "$work/run" "${1:-}"
+
+# Most steps wait more than they work, so several processes share them.
+parts=${PARTS:-4}
+rm -rf "${work:?}/run"
+running=()
+for ((part = 0; part < parts; part++)); do
+    mkdir -p "$work/run/$part"
+    HOME=$work/run/$part "${as_a_user[@]}" "$work/steps" "$work/run/$part" "${1:-}" "$part" "$parts" \
+        > "$work/run/$part.log" 2>&1 &
+    running+=($!)
+done
+code=0
+for process in "${running[@]}"; do wait "$process" || code=1; done
+cat "$work"/run/*.log | grep -vE '^FAILED: |^[0-9]+ of [0-9]+ steps passed$' || true
+cat "$work"/run/*.log | awk '/^[0-9]+ of [0-9]+ steps passed$/ { passed += $1; all += $3 }
+    /^FAILED: / { failed = failed $0 "\n" }
+    END { printf "%d of %d steps passed\n%s", passed, all, failed; exit !all }' || code=1
+exit "$code"

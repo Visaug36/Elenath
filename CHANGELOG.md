@@ -29,6 +29,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A change to your calendar that couldn't be saved is never replaced without a word.** It stays on your screen until it is
   saved. When your calendar was changed outside Elenath meanwhile, Elenath shows what is there now and asks you to make your
   change again. So it does with a change you make while Elenath is reading the new calendar: that one used to go over it.
+- **When your calendar's file can't be read for a moment, Elenath reads it again by itself**, after a few seconds at first and
+  every half minute later on. It used to show the old calendar until the file changed once more. A change of yours that couldn't
+  be saved meanwhile is saved then. And a version from outside that arrives while your own change is being saved isn't missed.
+- **Changes in Finder are noticed after you open another library.** When something had changed right before, Elenath noticed
+  nothing any more until you quit it.
+- **Moving the library waits until the calendar's file has been read**, so no empty calendar can stay behind in the old folder.
 - **If the calendar's file and all its backups vanish while Elenath is open**, the calendar on your screen is saved again. An
   empty one used to stay in its place.
 - **A copy of a sealed space, made in Finder, stays sealed when its settings are lost.** They used to come back from the

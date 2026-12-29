@@ -2,12 +2,15 @@ import ElenathCore
 import Foundation
 import os
 
-/// Main <an empty folder> [a text in the names of the steps to run]
+/// Main <an empty folder> <a text in the names of the steps to run> <which part of them, from 0> <how many parts>
 @main struct Main {
     @MainActor static func main() async {
-        let folder = URL(filePath: CommandLine.arguments[1], directoryHint: .isDirectory)
-        let text = CommandLine.arguments.dropFirst(2).first ?? ""
-        let chosen = (calendarSteps + homeSteps).filter { text.isEmpty || $0.name.contains(text) }
+        let arguments = CommandLine.arguments
+        let folder = URL(filePath: arguments[1], directoryHint: .isDirectory)
+        let part = Int(arguments[3])!
+        let parts = Int(arguments[4])!
+        let chosen = (calendarSteps + homeSteps).filter { arguments[2].isEmpty || $0.name.contains(arguments[2]) }
+            .enumerated().filter { $0.offset % parts == part }.map(\.element)
         var failed: [String] = []
         for (number, step) in chosen.enumerated() {
             do {
@@ -20,7 +23,7 @@ import os
         }
         write("\(chosen.count - failed.count) of \(chosen.count) steps passed")
         failed.forEach { write("FAILED: \($0)") }
-        exit(failed.isEmpty && !chosen.isEmpty ? 0 : 1)
+        exit(failed.isEmpty ? 0 : 1)
     }
 
     /// Every step gets the demo library in a folder of its own, opened as the app opens it.
@@ -34,20 +37,20 @@ import os
             to: root, safetyDirectory: safety, now: Date(), timeZone: .current, fileSystem: files)
 
         let calendar = CalendarModel(options: LaunchOptions(), settings: AppSettings(), defaults: .standard)
-        let model = AppModel(calendar: calendar)
+        let model = AppModel(calendar: calendar, safetyDirectory: safety)
         let undoManager = UndoManager()
         calendar.undoManager = undoManager
         model.undoManager = undoManager
         model.connectCalendar()
-        let check = DemoSelfCheck(model: model, safetyDirectory: safety)
+        let check = DemoSelfCheck(model: model)
         try await check.openLibrary(at: root)
 
         os.onError = nil
         NSApp.windows[0].attachedSheet = nil
-        let watcher = model.watch()
         let alerts = Task { await showAlerts(of: model) }
         defer {
-            watcher.cancel()
+            // Nothing of this step goes on in the next one.
+            model.closeLibrary()
             alerts.cancel()
         }
         try await check.step(step.name) { try await step.body(check) }

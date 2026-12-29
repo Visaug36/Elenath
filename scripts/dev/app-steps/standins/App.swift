@@ -7,7 +7,10 @@ import Foundation
 enum FolderAccess {
     enum SetupError: Error { case noLibraryFound }
     static func displayPath(_ path: String) -> String { path }
+    static func resolvedPath(of url: URL) -> String { url.resolvingSymlinksInPath().path }
 }
+
+enum Route: Equatable { case today, note(NoteRef) }
 
 struct LaunchOptions: Sendable {
     var isDemo = true
@@ -30,13 +33,65 @@ enum EventFormatting {
 }
 
 @MainActor final class EditorSession {
+    let ref: NoteRef
+    init(ref: NoteRef) { self.ref = ref }
     func beginStep() async {}
     func endStep() async {}
+    func follow(to note: NoteRef) async {}
+    func fileMayHaveChanged() async {}
+}
+
+/// Nothing is indexed here, so no note is found to have moved.
+struct NoIndexer: Sendable {
+    struct Report { var moved: [NoteMove] = [] }
+    func refresh(_ container: Container) async throws -> Report { Report() }
 }
 
 struct Services {
     let catalog: LibraryCatalog
     let root: URL
+    let indexer = NoIndexer()
+}
+
+/// macOS tells the real one what changed in the library folder. This one looks at events.json and the spaces' settings
+/// five times a second, for the first time when it starts.
+@MainActor final class LibraryWatcher {
+    private let root: URL
+    private let onChange: @MainActor @Sendable (WatchedChange) -> Void
+    private var task: Task<Void, Never>?
+
+    init(root: URL, onChange: @escaping @MainActor @Sendable (WatchedChange) -> Void) {
+        self.root = root
+        self.onChange = onChange
+    }
+
+    func start() {
+        var seen = dates()
+        task = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                let now = dates()
+                let changed = Set(seen.keys).union(now.keys).filter { seen[$0] != now[$0] }
+                guard !changed.isEmpty, !Task.isCancelled else { continue }
+                seen = now
+                onChange(WatchedChange(paths: Array(changed), needsRescan: false))
+            }
+        }
+    }
+
+    func stop() { task?.cancel() }
+
+    private func dates() -> [String: Date] {
+        let resolved = FolderAccess.resolvedPath(of: root)
+        // Not library.json, which the app never looks at (`LibraryPathClassifier`).
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: resolved)) ?? []
+        var dates: [String: Date] = [:]
+        for path in ["Calendar/.ithil/events.json"] + folders.map({ "\($0)/.space/space.json" }) {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: "\(resolved)/\(path)")
+            dates["\(resolved)/\(path)"] = attributes?[.modificationDate] as? Date
+        }
+        return dates
+    }
 }
 
 struct AppLog: Sendable {
@@ -46,7 +101,7 @@ struct AppLog: Sendable {
 }
 
 @MainActor final class AppModel {
-    enum LibraryState: Equatable { case ready, needsFolder, folderMissing(path: String) }
+    enum LibraryState: Equatable { case loading, ready, needsFolder, folderMissing(path: String) }
 
     static let log = AppLog()
     let calendar: CalendarModel
@@ -65,66 +120,89 @@ struct AppLog: Sendable {
     var undoManager: UndoManager?
     var stepsInFlight = 0
     var lastStep: Task<Void, Never>?
-    var canEdit: Bool { state == .ready }
-    var rootURL: URL? { services?.root }
+    var watcher: LibraryWatcher?
+    var watchedRootPath: String?
+    var pendingChange = LibraryChange()
+    var changeTask: Task<Void, Never>?
+    var isMovingLibrary = false {
+        didSet { calendar.isMovingLibrary = isMovingLibrary }
+    }
+    var canEdit: Bool { state == .ready && !isMovingLibrary }
+    var rootURL: URL?
+    /// The safety copies, which the app keeps in its container.
+    let safetyDirectory: URL
 
-    init(calendar: CalendarModel) { self.calendar = calendar }
+    // Nothing here has a note open or an import running, or shows anything.
+    let isDemo = false
+    let importTask: Task<Void, Never>? = nil
+    let hasPendingSaves = false
+    var route = Route.today
+    func go(to route: Route) {}
+    func finishPendingSaves(timeout: Duration) async {}
+    func replaceInNavigation(_ old: Route, with new: Route) {}
+    func contentChanged() {}
+    func scheduleBackgroundIndexing() {}
+    func notesMovedOutside(_ moves: [NoteMove]) async {}
 
-    /// What the real one does for the calendar, in the same order.
-    func closeLibrary() {
-        services = nil
-        calendar.close()
-        spaces = []
-        librarySession += 1
+    // What else the app lets go of when it closes a library.
+    struct IndexBacklog {}
+    var indexBacklog = IndexBacklog()
+    var backgroundIndexing: Task<Void, Never>?
+    var modelRetry: Task<Void, Never>?
+    var modelRetryDelay = Duration.zero
+    var eventFolderTask: Task<Void, Never>?
+    var linkRepairOffers: [Container: String] = [:]
+    var ownChanges: [String] = []
+    var recoveredEdits: [String] = []
+    var folders: [SpaceID: [ItemPath]] = [:]
+    var tags: [TagCount] = []
+    var sidebarWorkplace = Workplace.everywhere
+    var inboxCount = 0
+    func closeSession() { session = nil }
+
+    init(calendar: CalendarModel, safetyDirectory: URL) {
+        self.calendar = calendar
+        self.safetyDirectory = safetyDirectory
+    }
+
+    /// The real one also finds the library in the folder, and remembers it.
+    func useFolder(_ root: URL) {
+        closeLibrary()
+        state = .loading
+        Task {
+            do {
+                let (catalog, snapshot) = try await AppModel.readLibrary(at: root, safetyDirectory: safetyDirectory)
+                didOpen(snapshot, catalog: catalog, root: root, safetyDirectory: safetyDirectory)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    static func readLibrary(
+        at root: URL, safetyDirectory: URL
+    ) async throws -> (catalog: LibraryCatalog, snapshot: LibrarySnapshot) {
+        let catalog = LibraryCatalog(
+            root: root, safetyDirectory: safetyDirectory, fileSystem: LocalFileSystem(), timeSource: SystemTimeSource())
+        return (catalog, try await catalog.open())
     }
 
     /// What the real one does for the calendar, in the same order.
     func didOpen(_ snapshot: LibrarySnapshot, catalog: LibraryCatalog, root: URL, safetyDirectory: URL) {
         librarySession += 1
         services = Services(catalog: catalog, root: root)
+        rootURL = root
         spaces = []
         apply(snapshot)
         state = .ready
         calendar.open(libraryRoot: root, libraryID: snapshot.id, safetyDirectory: safetyDirectory, snapshot: snapshot)
+        startWatching(root)
     }
 
     /// The real one also follows spaces that are gone, and says what was restored.
     func apply(_ snapshot: LibrarySnapshot) {
         spaces = snapshot.spaces
         calendar.libraryChanged(spaces: snapshot.spaces, calendarSettings: snapshot.calendarSettings)
-    }
-
-    /// `watch()` sees by itself that no step runs any more.
-    func stepsFinished() {}
-
-    /// macOS tells the app what changed in the library folder. Here events.json and the spaces' settings are looked at
-    /// five times a second, for the first time before this returns. As in the app, nothing is read again while a step
-    /// runs.
-    func watch() -> Task<Void, Never> {
-        let first = settingsFiles()
-        return Task {
-            var seen = first
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(200))
-                let now = settingsFiles()
-                guard now != seen, stepsInFlight == 0, !Task.isCancelled else { continue }
-                seen = now
-                calendar.reloadFromDisk()
-                await reloadSpaces()
-            }
-        }
-    }
-
-    private func settingsFiles() -> [String: Date] {
-        guard let rootURL else { return [:] }
-        // Not library.json, which the app's watcher never looks at (`LibraryPathClassifier`).
-        let paths = ["Calendar/.ithil/events.json"] + spaces.map { "\($0.name)/.space/space.json" }
-        var dates: [String: Date] = [:]
-        for path in paths {
-            let attributes = try? FileManager.default.attributesOfItem(atPath: rootURL.appending(path: path).path)
-            dates[path] = attributes?[.modificationDate] as? Date
-        }
-        return dates
     }
 
     /// Only for the top of a space.
@@ -154,13 +232,9 @@ struct AppLog: Sendable {
 
     let model: AppModel
     var currentStep = ""
-    /// The safety copies, which the app keeps in its container.
-    let safetyDirectory: URL
+    var safetyDirectory: URL { model.safetyDirectory }
 
-    init(model: AppModel, safetyDirectory: URL) {
-        self.model = model
-        self.safetyDirectory = safetyDirectory
-    }
+    init(model: AppModel) { self.model = model }
 
     /// Opens a library as the app does, instead of the one that is open.
     func openLibrary(at root: URL) async throws {
@@ -171,9 +245,7 @@ struct AppLog: Sendable {
     }
 
     func readLibrary(at root: URL) async throws -> (catalog: LibraryCatalog, snapshot: LibrarySnapshot) {
-        let catalog = LibraryCatalog(
-            root: root, safetyDirectory: safetyDirectory, fileSystem: LocalFileSystem(), timeSource: SystemTimeSource())
-        return (catalog, try await catalog.open())
+        try await AppModel.readLibrary(at: root, safetyDirectory: safetyDirectory)
     }
 
     func calendarOpened() async throws {

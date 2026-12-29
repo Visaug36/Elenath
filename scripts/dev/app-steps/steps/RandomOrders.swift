@@ -15,13 +15,13 @@ import os
 //
 // Known gaps are found and counted, but the step doesn't fail for them: their texts are in brackets. When a chunk of PLAN.md
 // closes one, its brackets go.
-// - 2l: a report that comes while a save is on its way is dropped, and a later save can go over that version.
 // - 2n: a calendar from a newer version isn't read again while it is open.
 // - 2p: there is one message at a time. "Your change is gone" can be replaced before its alert is closed, and Try Again is
 //   offered when nothing is left to save.
 // - 11: a change that couldn't be saved is lost when the library closes.
-// - 74: a save goes over a version that no report has come for. And `load()` writes a restored or an empty calendar over a
-//   version that came after it had looked. That one is left out (`outwaitLoad()`): about one order in a thousand met it.
+// - 74: a save goes over a version that no report has come for, or whose report came while saves were on their way. And
+//   `load()` writes a restored or an empty calendar over a version that came after it had looked. That one is left out
+//   (`outwaitLoad()`): about one order in a thousand met it.
 
 extension DemoSelfCheck {
     /// `count` random orders, with the seeds from `firstSeed` on. The first one that goes wrong ends the step.
@@ -31,6 +31,8 @@ extension DemoSelfCheck {
         try await holdWatcher()
         orderDisk.log.isOn = true
         os.isQuiet = true
+        // So short that readings begin by themselves in the middle of an order.
+        calendar.retryDelays.delays = [.milliseconds(1), .milliseconds(2), .milliseconds(5)]
         defer {
             orderDisk.set(unreadable: false, unwritable: false, writesAndFails: false, delay: 0)
             orderDisk.log.isOn = false
@@ -67,6 +69,8 @@ final class OrderLog: @unchecked Sendable {
         case outside(UUID, String)
         case note(String)
         case report(isSaving: Bool, isReading: Bool)
+        /// None of the calendar's own saves is on its way any more.
+        case savesEnded
         case shown(Set<UUID>, String)
         case said(String?)
         case wrote(before: Set<UUID>?, after: Set<UUID>)
@@ -98,6 +102,30 @@ final class OrderDisk: FileSystem, @unchecked Sendable {
     private var writesAndFails = false
     private var maximumDelay: UInt32 = 0
 
+    enum Access { case read, write }
+    private var toHold: Access?
+    private var isHeld = false
+    private let gate = DispatchSemaphore(value: 0)
+
+    /// The next time events.json is read, or written, that hangs when it is done, until `letGo()`.
+    func holdNext(_ access: Access) { lock.withLock { toHold = access } }
+    var isHolding: Bool { lock.withLock { isHeld } }
+    func letGo() {
+        let wasHeld = lock.withLock {
+            defer { (toHold, isHeld) = (nil, false) }
+            return isHeld
+        }
+        if wasHeld { gate.signal() }
+    }
+    private func hangIfHeld(_ access: Access, _ url: URL) {
+        let hangs = lock.withLock {
+            guard isEvents(url), toHold == access else { return false }
+            (toHold, isHeld) = (nil, true)
+            return true
+        }
+        if hangs { gate.wait() }
+    }
+
     func set(unreadable: Bool? = nil, unwritable: Bool? = nil, writesAndFails half: Bool? = nil, delay: UInt32? = nil) {
         lock.withLock {
             isUnreadable = unreadable ?? isUnreadable
@@ -123,6 +151,7 @@ final class OrderDisk: FileSystem, @unchecked Sendable {
     }
 
     func readData(at url: URL) throws -> Data {
+        defer { hangIfHeld(.read, url) }
         guard isEvents(url), log.isOn else { return try base.readData(at: url) }
         pause()
         defer { pause() }
@@ -143,6 +172,7 @@ final class OrderDisk: FileSystem, @unchecked Sendable {
     }
 
     func writeAtomically(_ data: Data, to url: URL) throws {
+        defer { hangIfHeld(.write, url) }
         guard isEvents(url), log.isOn else { return try base.writeAtomically(data, to: url) }
         pause()
         defer { pause() }
@@ -431,7 +461,8 @@ struct SplitMix64: RandomNumberGenerator {
     /// What must be true, by the events' ids:
     /// - a change that was never saved leaves the screen only when the user is told that it is gone (LOST), and the
     ///   user is told so only when one did (FALSE ALARM);
-    /// - a version from outside that the watcher has reported is shown before anything is saved over it (OVERWRITTEN);
+    /// - a version from outside that the watcher has reported is shown before anything is saved over it (OVERWRITTEN).
+    ///   When saves were on their way as the report came, that holds from the moment they have ended;
     /// - in the end, with a disk that is well and one more report, the screen shows what the file says (DIFFERENT), or
     ///   a change stands, and the user was told after the last one (STANDS).
     /// `run` sees to the rest: every save and every reading ends (HANG), and with a disk that is well another try saves
@@ -440,6 +471,9 @@ struct SplitMix64: RandomNumberGenerator {
         var found: [String] = []
         var unsaved: Set<UUID> = []
         var screen: Set<UUID> = []
+        /// What is on the screen and not in what Elenath wrote last. When nothing is left on the disk, the store starts an
+        /// empty calendar, and then this is all of it.
+        var onScreenOnly: Set<UUID> = []
         /// Versions from outside that nobody has been shown, and what reports there were since.
         var unseen: [UUID: String] = [:]
         var saidGone = false
@@ -464,6 +498,10 @@ struct SplitMix64: RandomNumberGenerator {
                         unseen[id] = "a report during a save"
                     }
                 }
+            case .savesEnded:
+                for (id, state) in unseen where state == "a report during a save" {
+                    unseen[id] = "a report"
+                }
             case .said(let text):
                 let now = kind(text)
                 if now.hasPrefix("GONE") { saidGone = true }
@@ -478,7 +516,7 @@ struct SplitMix64: RandomNumberGenerator {
                     // Judged at the close itself.
                 } else if !vanished.isEmpty, !saidGone {
                     found.append("LOST: a change that was never saved left the screen without a word")
-                } else if vanished.isEmpty, saidGone, kind == "restored" {
+                } else if vanished.isEmpty, onScreenOnly.isSubset(of: ids), saidGone, kind == "restored" {
                     found.append(
                         triedAgain
                             ? "(told that a change is gone when none was, after a Try Again: 2p)"
@@ -487,9 +525,11 @@ struct SplitMix64: RandomNumberGenerator {
                 unsaved.subtract(vanished)
                 saidGone = false
                 screen = ids
+                onScreenOnly.formIntersection(ids)
                 for id in ids { unseen[id] = nil }
             case .wrote(let before, let after):
                 unsaved.subtract(after)
+                onScreenOnly = screen.subtracting(after)
                 for id in after where atClose[id] != nil {
                     found.append("(unsaved when the library closed, \(atClose[id]!), and saved all the same)")
                     atClose[id] = nil
@@ -499,7 +539,7 @@ struct SplitMix64: RandomNumberGenerator {
                     case "no report":
                         found.append("(saved over a version before any report: 74)")
                     case "a report during a save":
-                        found.append("(saved over a version whose report came during a save: 2l)")
+                        found.append("(saved over a version whose report came during a save: 74)")
                     default:
                         found.append("OVERWRITTEN: a reported version nobody was shown was saved over")
                     }
@@ -515,6 +555,7 @@ struct SplitMix64: RandomNumberGenerator {
                 }
                 unsaved = []
                 screen = []
+                onScreenOnly = []
             case .note(let text):
                 if text.hasSuffix("Try Again") { triedAgain = true }
                 if text == "that write threw all the same" { triedAgain = true }
@@ -552,6 +593,7 @@ struct SplitMix64: RandomNumberGenerator {
             case .note(let text): text
             case .report(let isSaving, let isReading):
                 "report" + (isReading ? " while reading" : isSaving ? " while saving" : "")
+            case .savesEnded: "  no save is on its way"
             case .shown(let ids, let kind): "  shown \(name(ids)) (\(kind))"
             case .said(let text): "  said: \(kind(text))"
             case .wrote(let before, let after): "  wrote \(name(after)) over \(name(before))"

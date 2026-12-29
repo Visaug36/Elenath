@@ -82,13 +82,13 @@ enum LibraryMoveError: Error, LocalizedError {
 /// Changing the library's folder (Settings › Files).
 extension AppModel {
     /// Moves the library into the folder `chosen` stands for, and opens it there. The move goes back
-    /// entirely if one item can't move.
+    /// entirely if one item can't move. It isn't begun when what is at work needs longer than `timeout`.
     ///
     /// Nothing writes into the library while it moves: the open note is closed and saved first, the
-    /// calendar's saves and its event folders' work finish, nothing can be edited, captured or imported
-    /// (`canEdit` is false), and the folder watcher is paused, so files leaving don't look like changes to
-    /// react to. Not while files are being copied into an event.
-    func moveLibrary(toChosen chosen: URL) async throws {
+    /// calendar finishes saving and reading and its event folders' work, nothing can be edited, captured or
+    /// imported (`canEdit` is false), and the folder watcher is paused, so files leaving don't look like
+    /// changes to react to. Not while files are being copied into an event.
+    func moveLibrary(toChosen chosen: URL, timeout: Duration = .seconds(10)) async throws {
         guard !isDemo, canEdit, let oldRoot = rootURL else { throw LibraryMoveError.notReady }
         guard importTask == nil else { throw LibraryMoveError.importRunning }
         guard calendar.isCopyingFiles?() != true else { throw LibraryMoveError.filesCopying }
@@ -98,10 +98,10 @@ extension AppModel {
         if case .note = route {
             go(to: .today)
         }
-        await finishPendingSaves(timeout: .seconds(10))
-        await calendar.finishPendingSaves(timeout: .seconds(10))
-        let filesDone = await calendar.finishFileWork?(.seconds(10)) ?? true
-        guard !hasPendingSaves, !calendar.hasPendingSaves, filesDone else { throw LibraryMoveError.stillSaving }
+        await finishPendingSaves(timeout: timeout)
+        await calendar.finishDiskWork(timeout: timeout)
+        let filesDone = await calendar.finishFileWork?(timeout) ?? true
+        guard !hasPendingSaves, !calendar.isUsingDisk, filesDone else { throw LibraryMoveError.stillSaving }
         pauseWatching()
         let moving = Task.detached(priority: .userInitiated) { () throws -> URL in
             guard case .move(_, let newRoot) = LibraryFolderChoice.evaluate(chosen, currentRoot: oldRoot) else {

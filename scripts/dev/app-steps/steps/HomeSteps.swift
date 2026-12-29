@@ -384,6 +384,7 @@ extension DemoSelfCheck {
         model.closeLibrary()
         // The app shows its spaces before it opens its calendar, though right before.
         model.services = Services(catalog: catalog, root: other)
+        model.rootURL = other
         let before = try Data(contentsOf: libraryFile)
         model.apply(snapshot)
         try await settle(seconds: 0.2)

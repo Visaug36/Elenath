@@ -18,6 +18,16 @@ public struct LibraryChange: Hashable, Sendable {
 
     public init() {}
 
+    /// Anything may have changed, because nobody can say what did, or nobody looked for a while. The catalog and the
+    /// calendar have to be read again, and the event folders looked up. With the catalog comes every container's index.
+    public static var everything: LibraryChange {
+        var change = LibraryChange()
+        change.reloadsCatalog = true
+        change.reloadsCalendar = true
+        change.calendarFiles = true
+        return change
+    }
+
     public var isEmpty: Bool {
         !reloadsCatalog && containers.isEmpty && notes.isEmpty && !reloadsCalendar && !calendarFiles
     }
@@ -48,14 +58,14 @@ public enum LibraryPathClassifier {
         }
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         for path in paths {
+            // The library folder itself, or something that can't be placed, means everything.
             guard path.hasPrefix(prefix) else {
-                // The library folder itself, or something that can't be placed: look at everything.
-                change.reloadsCatalog = true
+                change.merge(.everything)
                 continue
             }
             let parts = path.dropFirst(prefix.count).split(separator: "/").map(String.init)
             guard let first = parts.first else {
-                change.reloadsCatalog = true
+                change.merge(.everything)
                 continue
             }
             if first.hasPrefix(".") {

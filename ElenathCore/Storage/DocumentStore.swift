@@ -130,6 +130,8 @@ public actor DocumentStore<Document: VersionedDocument> {
     /// The version of the file this store knows: the hash of the bytes it last read or wrote there. Nil before that,
     /// and after a recovery that couldn't write the file.
     private var knownVersion: UInt64?
+    /// The log says once that the file can't be read, however often someone tries, until the store knows the file again.
+    private var hasLoggedUnavailable = false
     /// The schema of the file last loaded; an older one forces a backup before the first save rewrites it.
     private var loadedSchemaVersion = Document.currentSchemaVersion
 
@@ -372,6 +374,13 @@ public actor DocumentStore<Document: VersionedDocument> {
         knownVersion = version.map(ContentHash.of)
         isReadOnly = false
         beforeSaving = .nothing
+        hasLoggedUnavailable = false
+    }
+
+    private func logUnavailable(_ message: StaticString, _ error: any Error) {
+        guard !hasLoggedUnavailable else { return }
+        hasLoggedUnavailable = true
+        log.error(message, private: String(describing: error))
     }
 
     /// Moves the damaged file aside as `<corrupt prefix>yyyyMMdd-HHmmss.json` and returns where it
@@ -394,7 +403,7 @@ public actor DocumentStore<Document: VersionedDocument> {
         do {
             return try fileSystem.isThere(file, inside: owner)
         } catch {
-            log.error("Can't tell whether the file is there; leaving it alone", private: String(describing: error))
+            logUnavailable("Can't tell whether the file is there; leaving it alone", error)
             throw DocumentStoreError.unavailable("its folder could not be listed: \(error.localizedDescription)")
         }
     }
@@ -409,7 +418,7 @@ public actor DocumentStore<Document: VersionedDocument> {
         do {
             return try fileSystem.readData(at: file)
         } catch {
-            log.error("The file can't be read just now; leaving it alone", private: String(describing: error))
+            logUnavailable("The file can't be read just now; leaving it alone", error)
             throw DocumentStoreError.unavailable("the file could not be read: \(error.localizedDescription)")
         }
     }
@@ -602,7 +611,7 @@ public actor DocumentStore<Document: VersionedDocument> {
                 logSkippedCopy(at: url, error)
                 return nil
             }
-            log.error("The safety copy can't be read just now; restoring nothing", private: String(describing: error))
+            logUnavailable("The safety copy can't be read just now; restoring nothing", error)
             throw DocumentStoreError.unavailable("the safety copy could not be read: \(error.localizedDescription)")
         }
         do {

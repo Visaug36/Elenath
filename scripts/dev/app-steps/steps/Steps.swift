@@ -43,6 +43,17 @@ struct Step {
     Step(name: "a library opens while a report waits") { try await $0.opensWhileReportWaits() },
     Step(name: "a damaged file isn't read again by itself") { try await $0.damagedFileIsLeft() },
     Step(name: "a report comes while the calendar opens") { try await $0.reportWhileOpening() },
+    Step(name: "a save is refused while the calendar is opened again") { try await $0.refusedWhileOpening() },
+    Step(name: "a calendar that can't be opened is tried again by itself") { try await $0.triedAgainByItself() },
+    Step(name: "a calendar that can't be opened is tried again at a report") { try await $0.triedAgainAtReport() },
+    Step(name: "a calendar that can't be opened gets another file") { try await $0.damagedFileIsReplaced() },
+    Step(name: "a calendar can't be opened while something is in its folder's place") {
+        try await $0.folderIsTaken()
+    },
+    Step(name: "folders called Calendar are moved in as a whole") { try await $0.foldersAreMoved() },
+    Step(name: "an alert is clicked before the calendar can be opened") { try await $0.alertIsClicked() },
+    Step(name: "the library closes before its calendar can be opened") { try await $0.closesBeforeOpening() },
+    Step(name: "the library is to move before its calendar can be opened") { try await $0.movesBeforeOpening() },
     Step(name: "a wait ends while the library moves") { try await $0.waitEndsWhileMoving() },
     Step(name: "the library moves while the file is read") { try await $0.movesWhileRead() },
     Step(name: "a reading or a save hangs when the library is to move") { try await $0.hangsBeforeMove() },
@@ -65,11 +76,12 @@ struct Step {
     },
 ]
 
-/// How many times a calendar was opened. The calendar's model holds it weakly.
+/// What an observer hears of a calendar that opens and closes. The calendar's model holds it weakly.
 @MainActor private final class Openings: CalendarChangeObserver {
-    var count = 0
+    var heard: [String] = []
     func calendarDidChange(_ change: CalendarChange, from old: CalendarDocument, to new: CalendarDocument) {
-        if case .opened = change { count += 1 }
+        if case .opened = change { heard.append("opened") }
+        if case .closed = change { heard.append("closed") }
     }
 }
 
@@ -512,8 +524,7 @@ extension DemoSelfCheck {
         try await holdWatcher()
         defer { releaseWatcher() }
         calendar.retryDelays.delays = [.milliseconds(20), .milliseconds(50)]
-        let copies = [hiddenFolder.appending(path: "backups"), safetyDirectory]
-        for folder in copies { try FileManager.default.removeItem(at: folder) }
+        for folder in copiesOfTheCalendar { try FileManager.default.removeItem(at: folder) }
         try Data("damaged".utf8).write(to: eventsFile)
         await calendar.reloadFromDisk()?.value
         var waits = calendar.retryDelays
@@ -537,6 +548,289 @@ extension DemoSelfCheck {
             try check(calendar.reloadFromDisk() == nil, "the file is read again before the calendar is open")
             try await calendarOpened()
         }
+    }
+
+    /// It is opened without being closed first, before it hears of the refusal. What it shows then is on the disk, so
+    /// nobody reads that for the change, which is gone.
+    func refusedWhileOpening() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let (_, snapshot) = try await readLibrary(at: root)
+        _ = try await calendarNobodyRead(keeping(2))
+        let (calendar, root, safetyDirectory) = (calendar, root, safetyDirectory)
+        afterRefusedSave {
+            Task { @MainActor in
+                calendar.open(
+                    libraryRoot: root, libraryID: snapshot.id, safetyDirectory: safetyDirectory, snapshot: snapshot)
+            }
+        }
+        addEvent("Refused")
+        try await otherVersionShown()
+        os.onError = nil
+        addEvent("Saved since")
+        try await calendarSaved()
+        try check(calendar.library.events.count == 3, "\(calendar.library.events.count) events are shown, not 3")
+        try checkFileHoldsWhatIsShown()
+    }
+
+    /// Nobody says when the file can be read. The user and the rest of Elenath hear once that it can't be.
+    func triedAgainByItself() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        calendar.retryDelays.delays = [.milliseconds(20), .milliseconds(50)]
+        let shown = calendar.library
+        var errors = 0
+        os.onError = { errors += $0 == "CalendarModel" ? 1 : 0 }
+        try setReadable(false, eventsFile)
+        let openings = try await openWithoutCalendar()
+        try await settle(seconds: 0.3)
+        let words =
+            "Elenath couldn't read the calendar file just now. Nothing was changed. Elenath tries again by itself."
+        try check(calendar.state == .unreadable(message: words), "the calendar is \(calendar.state)")
+        try check(errors == 1, "the log says \(errors) times that the calendar can't be opened")
+        try setReadable(true, eventsFile)
+        try await openedByItself()
+        try check(openings.heard == ["closed", "opened"], "the observers heard \(openings.heard)")
+        try check(calendar.library == shown, "another calendar is shown")
+        var waits = calendar.retryDelays
+        try check(waits.next() == .milliseconds(20), "the waits don't start from the beginning")
+        addEvent("Saved again")
+        try await calendarSaved()
+        try check(calendar.saveError == nil, said)
+        try checkFileHoldsWhatIsShown()
+    }
+
+    /// One report comes during a wait, which nobody needs any more then. The others come during a try that fails, and
+    /// are made up for by one more, whether that fails, too, or works.
+    func triedAgainAtReport() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        calendar.retryDelays.delays = [.milliseconds(300)]
+        try setReadable(false, eventsFile)
+        _ = try await openWithoutCalendar()
+        try setReadable(true, eventsFile)
+        try await checkReadings(1, seconds: 0.5) { await calendar.reloadFromDisk()?.value }
+        try check(calendar.state == .ready, "the calendar is \(calendar.state) after a report")
+
+        calendar.retryDelays.delays = [.seconds(60)]
+        defer { orderDisk.letGo() }
+        for isFirstTry in [true, false] {
+            try setReadable(false, eventsFile)
+            if isFirstTry {
+                orderDisk.holdNext(.read)
+                _ = try await openAgain()
+            } else {
+                _ = try await openWithoutCalendar()
+                orderDisk.holdNext(.read)
+                calendar.reloadFromDisk()
+            }
+            try await waitFor("the try", seconds: 5) { orderDisk.isHolding }
+            try check(isFirstTry == (calendar.state == .loading), "during a try, the calendar is \(calendar.state)")
+            try setReadable(isFirstTry, eventsFile)
+            for _ in 1...2 {
+                try check(calendar.reloadFromDisk() == nil, "the calendar is opened twice at the same time")
+            }
+            try await checkReadings(1, seconds: 0.3) { orderDisk.letGo() }
+            try check(isFirstTry == (calendar.state == .ready), "the calendar is \(calendar.state) after the reports")
+        }
+        try setReadable(true, eventsFile)
+        await calendar.reloadFromDisk()?.value
+        try check(calendar.state == .ready, "the calendar is \(calendar.state) after the last report")
+    }
+
+    /// When the file can be read at last, it is damaged, and there is no copy. Nothing changes by itself there.
+    func damagedFileIsReplaced() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        calendar.retryDelays.delays = [.milliseconds(20)]
+        let shown = calendar.library
+        let good = try Data(contentsOf: eventsFile)
+        for folder in copiesOfTheCalendar { try FileManager.default.removeItem(at: folder) }
+        try setReadable(false, eventsFile)
+        let openings = try await openWithoutCalendar()
+        try Data("damaged".utf8).write(to: eventsFile, options: .atomic)
+        try setReadable(true, eventsFile)
+        let damaged = CalendarMessages.couldNotOpen(DocumentStoreError.unreadable(""))
+        try await waitFor("the other reason", seconds: 5) { self.calendar.state == .unreadable(message: damaged) }
+        try await checkReadings(0, seconds: 0.2) {}
+        try good.write(to: eventsFile, options: .atomic)
+        await calendar.reloadFromDisk()?.value
+        try check(calendar.state == .ready && calendar.library == shown, "the calendar is \(calendar.state)")
+        try check(openings.heard == ["closed", "opened"], "the observers heard \(openings.heard)")
+    }
+
+    /// By a file, until the user moves that away, as the screen says. Then a space from Elenath 0.1 comes in its place,
+    /// and the calendar waits for the space's new name. The calendar sees it before the library does, and Rename Space…
+    /// needs the id that the library gives it. At last the library is one that is only read, and nothing is made in it.
+    func folderIsTaken() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        calendar.retryDelays.delays = [.milliseconds(20), .milliseconds(50)]
+        let folder = root.appending(path: "Calendar")
+        let taken = CalendarMessages.couldNotOpen(CalendarStoreError.notAFolder)
+        func openAndMoveFileAway() async throws {
+            try FileManager.default.removeItem(at: folder)
+            try Data().write(to: folder)
+            _ = try await openWithoutCalendar()
+            try check(calendar.state == .unreadable(message: taken), "the calendar is \(calendar.state)")
+            var waits = calendar.retryDelays
+            try check(waits.next() == .milliseconds(20), "a file in the folder's place is looked at again by itself")
+            try FileManager.default.removeItem(at: folder)
+        }
+
+        try await openAndMoveFileAway()
+        await calendar.reloadFromDisk()?.value
+        try check(calendar.canEdit, "the calendar is \(calendar.state), or it can't be changed")
+
+        try await openAndMoveFileAway()
+        try FileManager.default.createDirectory(at: folder.appending(path: ".space"), withIntermediateDirectories: true)
+        await calendar.reloadFromDisk()?.value
+        guard case .nameTakenBySpace = calendar.state else {
+            throw Failure(description: "the calendar is \(calendar.state), though a space has its name")
+        }
+        try check(calendar.reloadFromDisk() == nil, "the calendar is tried again in a space's folder")
+        await model.reloadSpaces()
+        guard let space = model.spaces.first(where: { $0.name == "Calendar" }) else {
+            throw Failure(description: "the library doesn't show the space")
+        }
+        try check(calendar.state == .nameTakenBySpace(space.id), "Rename Space… doesn't know the space")
+        _ = try await model.services?.catalog.renameSpace(space.id, to: "Timetable")
+        await model.reloadSpaces()
+        try await openedByItself()
+        try check(calendar.canEdit, "the calendar can't be changed after the space's new name")
+
+        var library = try jsonObject(in: libraryFile)
+        library["schemaVersion"] = LibraryDocument.currentSchemaVersion + 1
+        try JSONSerialization.data(withJSONObject: library).write(to: libraryFile, options: .atomic)
+        try await openAndMoveFileAway()
+        await calendar.reloadFromDisk()?.value
+        try check(calendar.state == .ready && calendar.isReadOnly, "it is \(calendar.state), or not read-only")
+        try check(!FileManager.default.fileExists(atPath: folder.path), "a folder was made in a read-only library")
+    }
+
+    /// A space's folder first, then the calendar's own again. macOS names only the folder each time, and the library is read
+    /// too: only that tells Rename Space… which space it is.
+    func foldersAreMoved() async throws {
+        let folder = root.appending(path: "Calendar")
+        let own = safetyDirectory.deletingLastPathComponent().appending(path: "The calendar's own")
+        let space = safetyDirectory.deletingLastPathComponent().appending(path: "A space's")
+        try FileManager.default.createDirectory(at: space.appending(path: ".space"), withIntermediateDirectories: true)
+        model.closeLibrary()
+        try FileManager.default.moveItem(at: folder, to: own)
+        try Data().write(to: folder)
+        _ = try await openWithoutCalendar()
+        try await waitFor("the watcher", seconds: 5) { self.model.watcher != nil }
+        // The one here doesn't see folders.
+        model.watcher?.stop()
+        func reportFolder() throws {
+            guard let path = model.watchedRootPath else { throw Failure(description: "nobody watches the library") }
+            model.folderChanged(WatchedChange(paths: [path + "/Calendar"], needsRescan: false))
+        }
+
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.moveItem(at: space, to: folder)
+        try reportFolder()
+        try await waitFor("the calendar to know the space", seconds: 5) {
+            guard let space = self.model.spaces.first(where: { $0.name == "Calendar" }) else { return false }
+            return self.calendar.state == .nameTakenBySpace(space.id)
+        }
+
+        try FileManager.default.moveItem(at: folder, to: space)
+        try FileManager.default.moveItem(at: own, to: folder)
+        try reportFolder()
+        try await openedByItself()
+        try check(calendar.canEdit && !calendar.library.events.isEmpty, "the calendar's own folder isn't open")
+    }
+
+    /// The click shows the event when the calendar opens in a moment. When that takes longer, the user does something else
+    /// by then.
+    func alertIsClicked() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let alerts = NotificationsController(model: calendar)
+        let event = addEvent("Clicked")
+        try await calendarSaved()
+        guard let occurrence = calendar.occurrence(id: Occurrence.ID(eventID: event, date: calendar.today)) else {
+            throw Failure(description: "the event isn't in the calendar")
+        }
+        let alert = AlertPlanner(displayTimeZone: calendar.timeZone).identifier(for: occurrence, minutesBefore: 10)
+        for (waited, shows) in [(Duration.seconds(1), true), (.seconds(60), false)] {
+            alerts.shown = []
+            try setReadable(false, eventsFile)
+            _ = try await openWithoutCalendar()
+            alerts.handleResponse(identifier: alert, actionIdentifier: "")
+            try check(alerts.shown.isEmpty, "an event is shown before the calendar is open")
+            alerts.pendingResponse?.time -= waited
+            try setReadable(true, eventsFile)
+            await calendar.reloadFromDisk()?.value
+            try await settle(seconds: 0.1)
+            try check(alerts.shown == (shows ? [occurrence.id] : []), "after \(waited), it shows \(alerts.shown)")
+        }
+    }
+
+    /// During a wait, right after a report, and during a try, whether that fails or works. Nothing opens after that.
+    func closesBeforeOpening() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        calendar.retryDelays.delays = [.milliseconds(300)]
+        try setReadable(false, eventsFile)
+        _ = try await openWithoutCalendar()
+        try await checkReadings(0, seconds: 0.5) {
+            model.closeLibrary()
+            try check(calendar.reloadFromDisk() == nil, "the calendar of a closed library is opened")
+        }
+        _ = try await openWithoutCalendar()
+        try await checkReadings(0, seconds: 0.2) {
+            calendar.reloadFromDisk()
+            model.closeLibrary()
+        }
+        defer { orderDisk.letGo() }
+        for isReadable in [false, true] {
+            try setReadable(false, eventsFile)
+            _ = try await openWithoutCalendar()
+            try setReadable(isReadable, eventsFile)
+            orderDisk.holdNext(.read)
+            calendar.reloadFromDisk()
+            try await waitFor("the try", seconds: 5) { orderDisk.isHolding }
+            calendar.reloadFromDisk()
+            model.closeLibrary()
+            try await checkReadings(0, seconds: 0.5) { orderDisk.letGo() }
+            try check(calendar.state == .closed, "the calendar is \(calendar.state) after its library closed")
+        }
+    }
+
+    /// The move doesn't begin while a try hangs. Then the try fails and the wait after it ends during a move that fails
+    /// in the end. At last the library does move, and nothing is made in the folder that it leaves.
+    func movesBeforeOpening() async throws {
+        calendar.retryDelays.delays = [.milliseconds(50)]
+        let place = root.deletingLastPathComponent().appending(path: "Another place", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: false)
+        try setReadable(false, eventsFile)
+        _ = try await openWithoutCalendar()
+        orderDisk.holdNext(.read)
+        defer { orderDisk.letGo() }
+        try await waitFor("the try", seconds: 5) { orderDisk.isHolding }
+        do {
+            try await model.moveLibrary(toChosen: place, timeout: .milliseconds(100))
+            throw Failure(description: "the library moved while its calendar was being opened")
+        } catch LibraryMoveError.stillSaving {}
+
+        calendar.isMovingLibrary = true
+        try await checkReadings(0, seconds: 0.3) { orderDisk.letGo() }
+        try setReadable(true, eventsFile)
+        try check(calendar.reloadFromDisk() == nil, "the calendar is opened while its library moves")
+        calendar.isMovingLibrary = false
+        try await openedByItself()
+
+        try setReadable(false, eventsFile)
+        _ = try await openWithoutCalendar()
+        // During the move.
+        Task { self.calendar.reloadFromDisk() }
+        try await model.moveLibrary(toChosen: place)
+        try setReadable(true, place.appending(path: "Calendar/.ithil/events.json"))
+        try await openedByItself()
+        try check(calendar.library.events.isEmpty == false, "the calendar in the new place is empty")
+        try check(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty, "the folder isn't empty")
     }
 
     /// The move takes a while, and then the library stays where it was.
@@ -585,7 +879,9 @@ extension DemoSelfCheck {
         while !model.canEdit { try await Task.sleep(for: .milliseconds(1)) }
         try await model.moveLibrary(toChosen: root)
         try await calendarOpened()
-        try check(openings.count == 2, "the library moved while the calendar was being opened")
+        try check(
+            openings.heard == ["closed", "opened", "closed", "opened"],
+            "the library moved while the calendar was being opened: \(openings.heard)")
         try check(model.rootURL == root, "the library isn't back in its place, or the folder wasn't empty")
         try check(calendar.library.events.count == 2, "\(calendar.library.events.count) events are shown, not 2")
         try check(try FileManager.default.contentsOfDirectory(atPath: place.path).isEmpty, "the folder isn't empty")
@@ -804,9 +1100,33 @@ extension DemoSelfCheck {
     var libraryFile: URL { (model.rootURL ?? root).appending(path: ".elenath/library.json") }
     private var refused: String { CalendarMessages.saveFailed(DocumentStoreError.changedOnDisk) }
     var said: String { "the calendar said: \(calendar.saveError ?? "nothing")" }
-    /// events.json, its backups and every safety copy.
-    private var placesOfTheCalendar: [URL] {
-        [eventsFile, root.appending(path: "Calendar/.ithil/backups"), safetyDirectory]
+    /// The backups of events.json, and every safety copy.
+    private var copiesOfTheCalendar: [URL] { [hiddenFolder.appending(path: "backups"), safetyDirectory] }
+    private var placesOfTheCalendar: [URL] { [eventsFile] + copiesOfTheCalendar }
+
+    /// Opens the library again, and waits for nothing. The observer hears what its calendar does from then on.
+    private func openAgain() async throws -> Openings {
+        let (catalog, snapshot) = try await readLibrary(at: root)
+        model.closeLibrary()
+        let openings = Openings()
+        calendar.addChangeObserver(openings)
+        model.didOpen(snapshot, catalog: catalog, root: root, safetyDirectory: safetyDirectory)
+        return openings
+    }
+
+    /// The same when the calendar can't be opened, until that is known.
+    private func openWithoutCalendar() async throws -> Openings {
+        let openings = try await openAgain()
+        try await waitFor("the first try", seconds: 5) { self.calendar.state != .loading }
+        try check(calendar.state != .ready, "the calendar could be opened")
+        return openings
+    }
+
+    /// Waits for a calendar that couldn't be opened, when nobody asks for it any more.
+    private func openedByItself() async throws {
+        try await waitFor("the calendar to open by itself", seconds: 5) {
+            self.calendar.state == .ready && !self.calendar.hasPendingSaves
+        }
     }
 
     @discardableResult

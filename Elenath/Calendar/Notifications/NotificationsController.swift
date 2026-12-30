@@ -18,7 +18,8 @@ private let logger = Logger(subsystem: "io.github.visaug36.Elenath", category: "
 /// - **Permission:** read at launch and whenever Elenath becomes active. Elenath asks only when the user
 ///   presses "Turn On Notifications" in an explaining card (`NotificationPermissionView`).
 /// - **Clicks:** "Open Files" shows the event's folder in Finder; clicking the notification itself shows
-///   the event in the calendar. A click that launched Elenath waits until the library is open.
+///   the event in the calendar. A click that launched Elenath waits until the calendar is open, but not for
+///   longer than the user does (`NotificationResponse.isStillWanted`).
 /// - **Demo mode** never reads permission, schedules or cancels anything (it would otherwise replace the
 ///   user's real alerts), so `authorization` stays `.unknown`.
 @Observable @MainActor
@@ -59,7 +60,7 @@ final class NotificationsController: CalendarChangeObserver {
     @ObservationIgnored private var hourlyTask: Task<Void, Never>? = nil
     @ObservationIgnored private var isSyncing = false
     @ObservationIgnored private var needsAnotherSync = false
-    /// A click that arrived before a library was open.
+    /// A click that arrived before a calendar was open.
     @ObservationIgnored private var pendingResponse: NotificationResponse? = nil
     @ObservationIgnored private var systemObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var upcomingCache: (key: UpcomingKey, value: Bool)? = nil
@@ -175,7 +176,7 @@ final class NotificationsController: CalendarChangeObserver {
     func handleResponse(identifier: String, actionIdentifier: String) {
         if actionIdentifier == UNNotificationDismissActionIdentifier { return }
         guard model.state == .ready else {
-            // Launched by the click: handled once the library is open.
+            // Launched by the click: handled once the calendar is open.
             pendingResponse = NotificationResponse(identifier: identifier, actionIdentifier: actionIdentifier)
             activateApp()
             return
@@ -302,6 +303,7 @@ final class NotificationsController: CalendarChangeObserver {
     private func handlePendingResponse() {
         guard model.state == .ready, let response = pendingResponse else { return }
         pendingResponse = nil
+        guard response.isStillWanted else { return }
         handleResponse(identifier: response.identifier, actionIdentifier: response.actionIdentifier)
     }
 

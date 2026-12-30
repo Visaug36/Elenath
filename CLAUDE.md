@@ -213,6 +213,17 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2n (2026-12-30): a calendar that couldn't be opened opens by itself.**
+  - It is tried again after the waits of 2l while its file can't be read just now, and at every report, whatever the reason
+    was. The screen stays as it is meanwhile. Everyone hears once that the calendar closed, and once that it opened.
+  - Its store is kept apart from the one of the calendar on the screen (`CalendarModel.opening`).
+  - macOS names only the folder when one is moved as a whole. So `.ithil` and a space's `.space` are reports now, too, and the
+    library is read as well when it is `Calendar`, because that can be a space's folder.
+  - The check found an old seal that can open: homes that are damaged when the calendar's file is lost, too, and comes back
+    later. The first fix only moved the hole, so it was taken out again. The rule that works is part of chunk 6's job.
+  - A click on an alert waits for the calendar for 30 seconds at most, or Elenath would come to the front hours later.
+  - It was cut in two. A calendar from a newer version still doesn't follow its file: that takes two Macs with different
+    versions and one library, so 2r waits for part 7 of PLAN.md.
 - **Chunk 2q (2026-12-29): every save looks at its file first.**
   - A save of events.json, library.json or a space.json takes the place only of the version its store knows: what it last read or
     wrote, or was writing when a save failed. Any other version is read and shown, and the user makes the change again (2d).
@@ -826,8 +837,9 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
-- 2026-12-29: **Chunks 2l and 2q done** (790 core tests, 68 app steps). CI passed at `0c6d782` on macOS 27, everything up to
-  2f, the crash check included. Next: 2n, 2g, 2m, 2p, 2o, 2c, then 3.
+- 2026-12-30: **Chunk 2n done** (790 core tests, 78 app steps). CI passed at `eaa65c0` on macOS 27, everything up to 2q,
+  the crash check included. Next: 2g, 2m, 2p, 2o, 2c, then 3.
+- 2026-12-29: **Chunks 2l and 2q done** (790 core tests, 68 app steps).
 - 2026-12-28: **Chunk 2f done** (776 core tests, 45 app steps). CI passed at `b2ff25f` on macOS 27, everything up to 2k, the crash
   check included.
 - 2026-12-24: **Chunk 2b done** (737 core tests). CI passed at `b6df427` on macOS 27, everything up to 2a, and the crash

@@ -223,8 +223,8 @@ Full revisions, and the SHA-256 of each `model.safetensors` (each file downloade
 ## Half done, broken or waiting
 
 1. **The crash check** is the last step of "Build and test" since 2026-12-23, so one Mac is enough for a run. It passed that
-   way at `b6df427` (6 min 29 s of its 900) and six times since, the last one at `0c6d782`, with chunks
-   1 to 2k and 2f in it. When GitHub has no Mac free, a run ends without a result and says nothing about the code.
+   way at `b6df427` (6 min 29 s of its 900) and seven times since, the last one at `eaa65c0`, with everything
+   up to chunk 2q in it. When GitHub has no Mac free, a run ends without a result and says nothing about the code.
 2. **6.5 is under way.** Done: the four exports, checked on Linux; the contract (docs/ARCHITECTURE.md, "The
    bundled model (phase 6: being built)"); a text's role, `SentenceModel` and `SentenceBatches`. Not in the repo
    yet:

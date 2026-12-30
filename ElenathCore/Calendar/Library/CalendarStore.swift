@@ -201,7 +201,6 @@ public actor CalendarStore {
             }
             data = try fileSystem.readData(at: file)
         } catch {
-            log.error("events.json can't be read just now", private: String(describing: error))
             throw DocumentStoreError.unavailable("events.json could not be read: \(error.localizedDescription)")
         }
         let document: CalendarDocument

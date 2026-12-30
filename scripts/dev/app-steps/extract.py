@@ -12,8 +12,11 @@ TAKEN = [
     ("Elenath/App/AppModel.swift", "AppModel", [
         "report", "changeFailed", "reloadSpaces", "closeLibrary", "startWatching", "folderChanged",
         "handlePendingChangeSoon", "pauseWatching", "resumeWatching", "stepsFinished", "processPendingChange"]),
+    ("Elenath/App/AppModel+Calendar.swift", "AppModel", ["calendarSnapshotChanged"]),
     ("Elenath/App/AppModel+Notes.swift", "AppModel", ["run"]),
     ("Elenath/App/AppModel+Files.swift", "AppModel", ["moveLibrary"]),
+    ("Elenath/Calendar/Notifications/NotificationsController.swift", "NotificationsController", [
+        "handleResponse", "calendarDidChange", "handlePendingResponse"]),
     ("Elenath/App/DemoSelfCheck.swift", "DemoSelfCheck", ["step", "settle", "waitFor", "check", "say"]),
     ("Elenath/App/DemoSelfCheck+Calendar.swift", "DemoSelfCheck", [
         "calendarChangesOutside", "libraryChangesOutside", "spaceChangesOutside", "newerCalendarArrives",
@@ -24,6 +27,7 @@ TYPES = [
     ("Elenath/App/AppModel+Files.swift", "enum LibraryFolderChoice"),
     ("Elenath/App/AppModel+Files.swift", "enum LibraryMoveError"),
     ("Elenath/App/LibraryWatcher.swift", "struct WatchedChange"),
+    ("Elenath/Calendar/Notifications/NotificationDelegate.swift", "struct NotificationResponse"),
 ]
 
 

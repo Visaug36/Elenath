@@ -21,7 +21,7 @@ enum CalendarMessages {
         if isUnavailable(error) {
             return joined(
                 String(localized: "Elenath couldn't read the calendar file just now."),
-                String(localized: "Nothing was changed. To try again, quit Elenath and open it again."))
+                String(localized: "Nothing was changed. Elenath tries again by itself."))
         }
         return joined(String(localized: "Elenath couldn't open the calendar."), error.localizedDescription)
     }

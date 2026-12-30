@@ -5,6 +5,11 @@ import UserNotifications
 struct NotificationResponse: Hashable, Sendable {
     var identifier: String
     var actionIdentifier: String
+    var time = ContinuousClock.now
+
+    /// Whether the user may still be waiting for what they clicked. A calendar that can't be opened opens by itself, maybe
+    /// much later, and a window that comes forward then is in the way of something else.
+    var isStillWanted: Bool { time.duration(to: .now) < .seconds(30) }
 }
 
 /// The notification center's delegate: shows Elenath's alerts while Elenath is frontmost and hands clicks to

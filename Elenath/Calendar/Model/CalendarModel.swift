@@ -13,7 +13,7 @@ enum CalendarState: Equatable {
     /// calendar opens once the space is renamed.
     case nameTakenBySpace(SpaceID)
     /// events.json is damaged and couldn't be recovered, it can't be read just now, or the `Calendar` item
-    /// isn't a folder.
+    /// isn't a folder. The calendar opens by itself as soon as it can.
     case unreadable(message: String)
 }
 
@@ -178,6 +178,9 @@ final class CalendarModel {
     /// Bumped by every attempt to open a calendar; results of older attempts are dropped.
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var store: CalendarStore? = nil
+    /// The calendar of this library while it isn't open yet (`tryToOpen()`). Its store isn't `store`: that one belongs
+    /// to the calendar on the screen.
+    @ObservationIgnored private var opening: CalendarOpening?
     @ObservationIgnored private var changeObservers: [WeakCalendarChangeObserver] = []
     @ObservationIgnored private var saveQueue: CalendarSaveQueue?
     /// Numbers every snapshot handed to the save queue, retries included.
@@ -684,7 +687,7 @@ final class CalendarModel {
 
     /// Whether the calendar is being opened, read or saved. A move of the library waits for all of that. Quitting doesn't
     /// wait for a reading alone (`hasPendingSaves`).
-    var isUsingDisk: Bool { hasPendingSaves || reading != nil || state == .loading }
+    var isUsingDisk: Bool { hasPendingSaves || reading != nil || opening?.isUnderWay == true }
 
     /// Waits until every change has been saved, or `timeout` passes.
     func finishPendingSaves(timeout: Duration) async {
@@ -797,7 +800,7 @@ final class CalendarModel {
             calendarSaveError = CalendarMessages.saveFailed(error)
             if CalendarMessages.isUnavailable(error) {
                 lastReadingFailed = true
-                if nextReading == nil { readAfterWait() }
+                readAfterWait()
             }
         }
         readIfDue()
@@ -818,7 +821,6 @@ final class CalendarModel {
     /// library; in a read-only library the calendar is read-only too.
     func open(libraryRoot: URL, libraryID: LibraryID, safetyDirectory: URL, snapshot: LibrarySnapshot) {
         loadGeneration += 1
-        let generation = loadGeneration
         showsSaveError = false
         state = .loading
         spaces = snapshot.spaces
@@ -833,24 +835,58 @@ final class CalendarModel {
             libraryRoot: libraryRoot, libraryID: libraryID, safetyDirectory: safetyDirectory,
             knownCalendarID: snapshot.calendarSettings.calendarID, fileSystem: LocalFileSystem(),
             timeSource: timeSource)
-        let readOnly = snapshot.isReadOnly
-        Task {
+        opening = CalendarOpening(store: store, isReadOnly: snapshot.isReadOnly)
+        tryToOpen()
+    }
+
+    /// Loads the calendar of this library and opens it. When that fails, it is tried again until it works: after a wait
+    /// when it can pass by itself, and at every report. The spaces, the homes and the workplace don't come with it:
+    /// they can be newer by then than when the library opened.
+    @discardableResult
+    private func tryToOpen() -> Task<Void, Never>? {
+        guard let opening else { return nil }
+        self.opening?.isUnderWay = true
+        nextReading?.cancel()
+        nextReading = nil
+        readsLater = false
+        let generation = loadGeneration
+        return Task {
+            // Closed right after someone asked for it, as in `read(from:after:)`.
+            guard generation == loadGeneration else { return }
             do {
-                let load = try await store.load(readOnly: readOnly)
+                let load = try await opening.store.load(readOnly: opening.isReadOnly)
                 guard generation == loadGeneration else { return }
-                didOpen(load, store: store)
-            } catch CalendarStoreError.nameTakenBySpace {
-                guard generation == loadGeneration else { return }
-                let calendarKey = NameSanitizer.key(NameSanitizer.calendarFolderName)
-                let space = spaces.first { NameSanitizer.key($0.name) == calendarKey }
-                closeCalendar(as: .nameTakenBySpace(space?.id ?? SpaceID()))
+                didOpen(load, store: opening.store)
             } catch {
                 guard generation == loadGeneration else { return }
-                let reason = String(describing: error)
-                logger.error("Could not open the calendar: \(reason, privacy: .private)")
-                closeCalendar(as: .unreadable(message: CalendarMessages.couldNotOpen(error)))
+                openingFailed(error)
             }
         }
+    }
+
+    /// The first try that fails closes the calendar that was open before, and everyone hears of that. After a later
+    /// one, nothing changes but the reason, when it is another one.
+    private func openingFailed(_ error: any Error) {
+        opening?.isUnderWay = false
+        var failed = CalendarState.unreadable(message: CalendarMessages.couldNotOpen(error))
+        if (error as? CalendarStoreError) == .nameTakenBySpace {
+            // The library opens its calendar again once the space has another name.
+            opening = nil
+            let calendarKey = NameSanitizer.key(NameSanitizer.calendarFolderName)
+            let space = spaces.first { NameSanitizer.key($0.name) == calendarKey }
+            failed = .nameTakenBySpace(space?.id ?? SpaceID())
+        }
+        if failed != state {
+            let reason = String(describing: error)
+            logger.error("Could not open the calendar: \(reason, privacy: .private)")
+            if state == .loading {
+                closeCalendar(as: failed)
+            } else {
+                state = failed
+            }
+        }
+        if CalendarModel.passesByItself(error) { readAfterWait() }
+        readIfDue()
     }
 
     /// Closes the calendar: no library is open any more.
@@ -861,10 +897,11 @@ final class CalendarModel {
     }
 
     /// Lets go of the calendar's store. A save or a reading that is under way ends by itself, and changes nothing that
-    /// is shown. One that waits is never made.
+    /// is shown. One that waits is never made. The same for a calendar that couldn't be opened yet.
     private func leaveStore() {
         saveQueue = nil
         store = nil
+        opening = nil
         reading = nil
         lastReadingFailed = false
         nextReading?.cancel()
@@ -906,13 +943,17 @@ final class CalendarModel {
     }
 
     /// events.json changed outside Elenath (Finder, a sync, another app), or the watcher reports what Elenath saved:
-    /// reads it again and shows it when it is another version. While the calendar opens, a change is being saved or the
-    /// library moves, that waits until it is over. Returns the reading, for whoever has to wait for it; nil when none
-    /// has begun.
+    /// reads it again and shows it when it is another version. A calendar that couldn't be opened is tried again. While
+    /// the calendar is being opened, a change is being saved or the library moves, that waits until it is over. Returns
+    /// the reading, for whoever has to wait for it; nil when none has begun.
     @discardableResult
     func reloadFromDisk() -> Task<Void, Never>? {
-        if state == .loading {
-            readsLater = true
+        if let opening {
+            guard !opening.isUnderWay, !isMovingLibrary else {
+                readsLater = true
+                return nil
+            }
+            return tryToOpen()
         }
         guard state == .ready, !isReadOnly, let store else { return nil }
         if let reading {
@@ -933,8 +974,10 @@ final class CalendarModel {
         }
     }
 
-    /// Reads events.json again after a wait, because it couldn't be read. Whoever reads it sooner ends the wait.
+    /// Reads events.json again after a wait, because it couldn't be read. Whoever reads it sooner ends the wait, and
+    /// nobody puts it off.
     private func readAfterWait() {
+        guard nextReading == nil else { return }
         let delay = retryDelays.next()
         nextReading = Task {
             try? await Task.sleep(for: delay)
@@ -1147,6 +1190,8 @@ final class CalendarModel {
         undoManager?.removeAllActions(withTarget: self)
         lastSubjectEdit = nil
         self.store = store
+        opening = nil
+        retryDelays.startOver()
         if load.isReadOnly {
             saveQueue = nil
         } else {
@@ -1377,6 +1422,15 @@ private struct SubjectEditUndo {
         guard !undoManager.isUndoing, !undoManager.isRedoing else { return false }
         return undoManager.undoActionName == CalendarUndoAction.editSubjects.name
     }
+}
+
+/// A calendar that isn't open yet, because it is being loaded or couldn't be so far.
+private struct CalendarOpening {
+    let store: CalendarStore
+    /// Whether the library is read-only. Its calendar is then read as it is, and nothing is made or recovered.
+    let isReadOnly: Bool
+    /// Whether the store is loading it just now.
+    var isUnderWay = false
 }
 
 /// A reading of events.json that is under way.

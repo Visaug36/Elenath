@@ -58,10 +58,7 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2f.** A change to your calendar that couldn't be saved is never replaced without a word. (here, Mac)
 - [x] **2l.** The calendar reads its file again by itself when it couldn't at first. (Mac)
 - [x] **2q.** No change of yours goes over a settings or calendar file that changed without Elenath having read it. (here, Mac)
-- [ ] **2n.** A calendar that couldn't be opened opens by itself as soon as it can. Until now you have to quit Elenath and open it again. (Mac)
-  - Found while working out 2l. The job: `plan/02n.md`.
-- [ ] **2r.** A calendar saved by a newer version of Elenath follows its file, and can be changed again as soon as this version may. (here, Mac)
-  - The other half of 2n. The job: `plan/02r.md`.
+- [x] **2n.** A calendar that couldn't be opened opens by itself as soon as it can. Until now you had to quit Elenath and open it again. (Mac)
 - [ ] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)
   - The job: `plan/02g.md`.
 - [ ] **2m.** What goes wrong while a message is open gets a message of its own. (Mac)
@@ -232,6 +229,11 @@ A first estimate on this machine: Apple's model puts the right note in its first
   - icloud-storage 6 steps 4, 5 and 7. One commit each.
 - [ ] **68.** Settings, spaces and the calendar wait for iCloud instead of guessing. (here, Mac)
   - icloud-storage 6 steps 6, 8, 9 and 10; calendar 8 steps 3 and 4. One commit each.
+  - A home that another Mac chose isn't noticed until the spaces are read again: `LibraryPathClassifier` leaves out what changes in
+    `.elenath`, library.json too.
+- [ ] **2r.** A calendar saved by a newer version of Elenath follows its file, and can be changed again as soon as this version may. (here, Mac)
+  - It was part of 2n, and waits for this part, because it takes two Macs with different versions and one library to need it. The job:
+    `plan/02r.md`.
 - [ ] **69.** A screen that says Elenath is waiting for iCloud. (Mac)
   - icloud-storage 6 step 12, app-core A4e and A4f, views 5 piece 12.
 - [ ] **70.** Notes that are only in iCloud are listed by title and downloaded when you open them. (here, Mac)
@@ -247,7 +249,7 @@ A first estimate on this machine: Apple's model puts the right note in its first
   - Known gaps: every save looks at the file first (2q), but a version that arrives between that look and the write is saved
     over. The disk can hang just there, and the library can be closed, opened again and saved meanwhile. And a library.json
     that another Mac wrote whole can lack an entry for a subject its calendar didn't have, which then counts as one without
-    a home, never sealed.
+    a home, never sealed. The same for a subject that comes from another Mac only after damaged homes were settled.
     And when the file is gone or damaged, `load()` writes a restored or an empty one, which goes over a version that arrives
     in just that moment.
 - [ ] **75.** When iCloud has two versions of a file, both are kept and you are told. (here, Mac)

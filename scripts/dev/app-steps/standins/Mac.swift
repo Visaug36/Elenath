@@ -46,6 +46,13 @@ final class UndoManager {
 // swift-format-ignore: AlwaysUseLowerCamelCase
 @MainActor let NSApp = NSApplication()
 
+// swift-format-ignore: AlwaysUseLowerCamelCase
+let UNNotificationDismissActionIdentifier = "dismiss"
+
+enum UserNotificationScheduler {
+    static let openFilesActionIdentifier = "open files"
+}
+
 enum NSSound {
     static func beep() { FileHandle.standardOutput.write(Data("    (beep)\n".utf8)) }
 }

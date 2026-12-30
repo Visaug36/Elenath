@@ -1141,9 +1141,10 @@ public enum CalendarStoreError { case nameTakenBySpace, notAFolder }
   calendar's safety copy as `<calendar id>.json`, beside the spaces'. The calendar's id is kept in
   library.json (`CalendarSettings.calendarID`), so the safety copy is found when the calendar's own
   folder is gone. With nothing to recover from, an empty calendar starts and `startedOverLostFile` says so.
-- **The watcher** (`LibraryChange`): `reloadsCalendar` when `.ithil/events.json` changed (or the folder
-  came or went), `calendarFiles` when anything in an event folder did, and both in `everything`. Backups and
-  `.DS_Store` cost nothing.
+- **The watcher** (`LibraryChange`): `reloadsCalendar` when `.ithil/events.json` changed (or `Calendar` or `.ithil`
+  came or went: macOS names only the folder when one is moved as a whole, and the same holds for a space's `.space`),
+  `calendarFiles` when anything in an event folder did, and both in `everything`. The catalog is read as well when
+  `Calendar` itself came or went, because that can be a space's folder. Backups and `.DS_Store` cost nothing.
 - **Markers** are read up to 64 KB, never through a link.
 
 ### Subjects and their homes
@@ -1380,10 +1381,21 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   only after a report: a damaged file that nothing could be recovered for, and a link or a file in the place of the
   calendar's folder. The log says once that the file can't be read. The wait ends when the calendar closes or opens
   again, one that is read-only isn't read any more, and quitting doesn't wait for it.
+- **A calendar that couldn't be opened opens by itself as soon as it can.** Its store is kept for that
+  (`CalendarModel.opening`), apart from the one of the calendar on the screen, and has it loaded again
+  (`tryToOpen()`): after the same waits while events.json can't be read just now, and at once after a report, whatever
+  the reason was. So a good file in a damaged one's place opens the calendar, and so does moving away what stood in the
+  place of its folder.
+  - *Only the calendar is loaded again.* The spaces, the homes and the workplace can be newer by then than when the
+    library opened.
+  - *It closed once,* however many tries it takes: the observers hear `closed` when the first one fails and `opened`
+    when one works. The state stays `unreadable` during a try, and is replaced, and logged, only when the reason is
+    another one than before.
+  - *A move of the library* waits for a try, as for a reading (`isUsingDisk`), and nothing is tried while it moves.
 - **A report that comes at a bad moment isn't dropped** (`CalendarModel.readsLater`). While a change is being saved,
   the file is read as soon as the newest save has ended, whichever way: it can be another version by then. While the
-  calendar opens, the file is read once more after that, and while the library moves, when the library has stayed
-  where it was.
+  calendar is being opened, the file is read once more after that, whether it could be opened or not, and while the
+  library moves, when the library has stayed where it was.
 - **A calendar change that couldn't be saved stands:** it is on the screen only (`CalendarModel.changeStands`),
   because the disk is full, say, or the file can't be read just now. Try Again saves it, and so do the next change and
   the first reading that works after the file couldn't be read. No other reading does, or the user would be told at
@@ -1400,7 +1412,8 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   the sandbox allows.
 - **`NotificationsController`** (Ithil's, with `AlertSynchronizer`): alerts are scheduled with
   `UNUserNotificationCenter`, so they arrive while Elenath is closed, under identifiers that start
-  `elenath.alert.`.
+  `elenath.alert.`. A click on one waits until the calendar is open, for 30 seconds at most
+  (`NotificationResponse.isStillWanted`): a calendar that couldn't be opened can open by itself hours later.
 - **Undo:** each change registers a step that puts the whole calendar back as it was (`restore`), and Redo
   the same way. Edits of one subject within two seconds share a step, as in Ithil.
 

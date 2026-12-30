@@ -33,6 +33,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **When your calendar's file can't be read for a moment, Elenath reads it again by itself**, after a few seconds at first and
   every half minute later on. It used to show the old calendar until the file changed once more. A change of yours that couldn't
   be saved meanwhile is saved then. And a version from outside that arrives while your own change is being saved isn't missed.
+- **A calendar that couldn't be opened opens by itself as soon as it can.** When its file couldn't be read for a moment as
+  Elenath started, it stayed closed until you quit Elenath and opened it again. So it did when you had put a good file in a
+  damaged one's place.
+- **A settings folder that comes back as a whole is noticed**, from a backup for example, and so is a space called "Calendar"
+  that is moved in while Elenath is open: Rename Space… works for it at once.
 - **Changes in Finder are noticed after you open another library.** When something had changed right before, Elenath noticed
   nothing any more until you quit it.
 - **Moving the library waits until the calendar's file has been read**, so no empty calendar can stay behind in the old folder.

@@ -535,9 +535,11 @@ with Rename Space… (amber).
 
 **A calendar file that can't be opened**: `exclamationmark.triangle`, "Elenath can't open the calendar", what
 happened, and Show Calendar Folder in Finder. A file that can't be read just now isn't called damaged: "Elenath
-couldn't read the calendar file just now. Nothing was changed. To try again, quit Elenath and open it again." When
-that stops a change from being saved, the alert says "Elenath couldn't read the calendar file just now. Your
-changes are still open in Elenath. Try again in a moment.", with Try Again.
+couldn't read the calendar file just now. Nothing was changed. Elenath tries again by itself." It does, after a few
+seconds at first and every half minute later on. Whatever the reason was, it also tries as soon as the file or the
+calendar's folder changes. The screen stays as it is meanwhile, and the calendar takes its place once it opens. When a
+file that can't be read stops a change from being saved, the alert says "Elenath couldn't read the calendar file just
+now. Your changes are still open in Elenath. Try again in a moment.", with Try Again.
 
 **A calendar that changed outside Elenath:** a change made in Elenath isn't saved over a version that Elenath hasn't
 read, also when macOS hasn't reported it yet, and neither is one that is made while Elenath reads it. The calendar is

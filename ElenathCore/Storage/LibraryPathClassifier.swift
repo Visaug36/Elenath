@@ -95,7 +95,8 @@ public enum LibraryPathClassifier {
                 continue
             }
             if rest[0] == LibraryLayout.spaceMetadataFolderName {
-                if rest.last == LibraryLayout.spaceFileName && rest.count == 2 {
+                // The space's settings, or their folder moved in or away as a whole.
+                if rest.count == 1 || rest == [LibraryLayout.spaceMetadataFolderName, LibraryLayout.spaceFileName] {
                     change.reloadsCatalog = true
                 }
                 continue
@@ -118,14 +119,17 @@ public enum LibraryPathClassifier {
     /// space before this).
     private static func classifyCalendar(_ rest: [String], into change: inout LibraryChange) {
         guard let first = rest.first else {
-            // The calendar's folder itself came, went or was renamed.
+            // The calendar's folder itself came, went or was renamed. It can be a space's too, or have been one's until
+            // now, and only the catalog can tell.
             change.reloadsCalendar = true
             change.calendarFiles = true
+            change.reloadsCatalog = true
             return
         }
         if first == LibraryLayout.calendarMetadataFolderName {
-            // Only events.json matters; backups, damaged copies set aside and half-written files don't.
-            if rest.count == 2, rest[1] == CalendarDocument.fileName {
+            // Only events.json matters, or its folder moved in or away as a whole. Backups, damaged copies set aside and
+            // half-written files don't.
+            if rest.count == 1 || rest == [LibraryLayout.calendarMetadataFolderName, CalendarDocument.fileName] {
                 change.reloadsCalendar = true
             }
             return

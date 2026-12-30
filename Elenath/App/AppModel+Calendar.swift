@@ -27,10 +27,13 @@ extension AppModel {
     }
 
     /// The library's spaces and settings were read again: the calendar follows, and opens once a space from
-    /// Elenath 0.1 that had its name was renamed.
+    /// Elenath 0.1 that had its name was renamed. When the calendar found that space before the library did, it hears
+    /// here which one it is.
     func calendarSnapshotChanged(_ snapshot: LibrarySnapshot) {
         calendar.libraryChanged(spaces: snapshot.spaces, calendarSettings: snapshot.calendarSettings)
-        if case .nameTakenBySpace = calendar.state, snapshot.spaceNamedCalendar == nil, let services, let libraryID {
+        if case .nameTakenBySpace(let space) = calendar.state, snapshot.spaceNamedCalendar != space, let services,
+            let libraryID
+        {
             calendar.open(
                 libraryRoot: services.root, libraryID: libraryID, safetyDirectory: services.support.safetyCopies,
                 snapshot: snapshot)

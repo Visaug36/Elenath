@@ -50,6 +50,8 @@ struct LibraryPathClassifierTests {
         #expect(classify("/Ideas/First.md").reloadsCatalog)
         #expect(classify("/Uni").reloadsCatalog)  // a space's folder was renamed away or deleted
         #expect(classify("/Uni/.space/space.json").reloadsCatalog)
+        // Moved in or away as a whole. macOS names only the folder then.
+        #expect(classify("/Uni/.space").reloadsCatalog)
         #expect(!classify("/Uni/Physics/space.json").reloadsCatalog)
     }
 
@@ -79,6 +81,10 @@ struct LibraryPathClassifierTests {
 
         let folder = classify("/Calendar")
         #expect(folder.reloadsCalendar && folder.calendarFiles)
+        // It can be a space's, or have been one's. Only the library knows its spaces.
+        #expect(folder.reloadsCatalog)
+        // Moved in or away as a whole. macOS names only the folder then.
+        #expect(classify("/Calendar/.ithil").reloadsCalendar)
 
         let noise = classify(
             "/Calendar/.ithil/backups/events-20261116-143000.json", "/Calendar/.ithil/events.corrupt-1.json",

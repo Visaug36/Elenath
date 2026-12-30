@@ -48,9 +48,20 @@ struct NoIndexer: Sendable {
 }
 
 struct Services {
+    struct Support {
+        let safetyCopies: URL
+    }
+
     let catalog: LibraryCatalog
     let root: URL
+    let support: Support
     let indexer = NoIndexer()
+
+    init(catalog: LibraryCatalog, root: URL, safetyDirectory: URL) {
+        self.catalog = catalog
+        self.root = root
+        support = Support(safetyCopies: safetyDirectory)
+    }
 }
 
 /// macOS tells the real one what changed in the library folder. This one looks at events.json and the spaces' settings
@@ -94,6 +105,29 @@ struct Services {
     }
 }
 
+/// What a click on an alert comes to. The real one also schedules the alerts.
+@MainActor final class NotificationsController: CalendarChangeObserver {
+    struct Files {
+        func revealInFinder(_ occurrence: Occurrence) {}
+    }
+
+    let model: CalendarModel
+    let files = Files()
+    var pendingResponse: NotificationResponse?
+    var needsFreshPipeline = false
+    /// What clicks showed in the calendar.
+    var shown: [Occurrence.ID] = []
+
+    init(model: CalendarModel) {
+        self.model = model
+        model.addChangeObserver(self)
+    }
+
+    func show(_ occurrence: Occurrence) { shown.append(occurrence.id) }
+    func activateApp() {}
+    func scheduleSync() {}
+}
+
 struct AppLog: Sendable {
     func error(_ message: String, private detail: String = "") {
         FileHandle.standardOutput.write(Data("    error AppModel: \(message) (\(detail))\n".utf8))
@@ -130,6 +164,7 @@ struct AppLog: Sendable {
     var isReadOnly = false
     var canEdit: Bool { state == .ready && !isReadOnly && !isMovingLibrary }
     var rootURL: URL?
+    var libraryID: LibraryID?
     /// The safety copies, which the app keeps in its container.
     let safetyDirectory: URL
 
@@ -191,7 +226,8 @@ struct AppLog: Sendable {
     /// What the real one does for the calendar, in the same order.
     func didOpen(_ snapshot: LibrarySnapshot, catalog: LibraryCatalog, root: URL, safetyDirectory: URL) {
         librarySession += 1
-        services = Services(catalog: catalog, root: root)
+        services = Services(catalog: catalog, root: root, safetyDirectory: safetyDirectory)
+        libraryID = snapshot.id
         rootURL = root
         spaces = []
         apply(snapshot)
@@ -204,7 +240,7 @@ struct AppLog: Sendable {
     func apply(_ snapshot: LibrarySnapshot) {
         spaces = snapshot.spaces
         isReadOnly = snapshot.isReadOnly
-        calendar.libraryChanged(spaces: snapshot.spaces, calendarSettings: snapshot.calendarSettings)
+        calendarSnapshotChanged(snapshot)
     }
 
     /// Only for the top of a space.

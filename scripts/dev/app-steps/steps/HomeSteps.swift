@@ -27,6 +27,7 @@ import Foundation
     Step(name: "a home waits while the library moves") { try await $0.homeWhileMoving() },
     Step(name: "a home isn't saved, and its library is opened again") { try await $0.homeInLibraryOpenedAgain() },
     Step(name: "a home isn't saved, and another library is opened") { try await $0.homeAndAnotherLibrary() },
+    Step(name: "homes change before the calendar can be opened") { try await $0.homesBeforeOpening() },
     Step(name: "another library opens while a home is being saved") { try await $0.otherLibraryWhileSaving() },
     Step(name: "another library opens while the one before is read") { try await $0.otherLibraryWhileReading() },
     Step(name: "a home is chosen when no library is open any more") { try await $0.homeWithoutLibrary() },
@@ -429,7 +430,7 @@ extension DemoSelfCheck {
         let (catalog, snapshot) = try await readLibrary(at: other)
         model.closeLibrary()
         // The app shows its spaces before it opens its calendar, though right before.
-        model.services = Services(catalog: catalog, root: other)
+        model.services = Services(catalog: catalog, root: other, safetyDirectory: safetyDirectory)
         model.rootURL = other
         let before = try Data(contentsOf: libraryFile)
         model.apply(snapshot)
@@ -440,6 +441,36 @@ extension DemoSelfCheck {
         try check(calendar.saveError == nil, said)
         try check(calendar.calendarSettings == homes, "another library shows a home from the one before")
         try checkSaved(homes.homes[subject], of: subject)
+    }
+
+    /// One was chosen before the library closed and is saved since it is open again, the other one comes from another
+    /// Mac. The calendar opens after that, and brings back nothing that was read with the library.
+    func homesBeforeOpening() async throws {
+        watchNothing()
+        let (subject, sealed, open) = try newHomes()
+        let other = try otherSubjects(than: subject)[0]
+        try await chooseWhileUnwritable(sealed, for: subject)
+        let events = root.appending(path: "Calendar/.ithil/events.json")
+        try setReadable(false, events)
+        let (catalog, snapshot) = try await readLibrary(at: root)
+        model.closeLibrary()
+        model.didOpen(snapshot, catalog: catalog, root: root, safetyDirectory: safetyDirectory)
+        try await waitFor("the first try", seconds: 5) { calendar.state != .loading }
+        try setWritable(true, libraryFolder)
+        try chooseOutside([other: open])
+        let order = Array(model.spaces.map(\.id).reversed())
+        try changeLibrary { $0.spaces.reverse() }
+        await model.reloadSpaces()
+        calendar.work(in: .space(sealed.space))
+        try await calendarSaved()
+        try setReadable(true, events)
+        await calendar.reloadFromDisk()?.value
+        try await calendarOpened()
+        try checkShown(open, of: other)
+        try checkSaved(sealed, of: subject)
+        try check(calendar.spaces.map(\.id) == order, "the spaces are shown as they were before")
+        try check(calendar.workplace == .space(sealed.space), "the calendar works somewhere else")
+        try check(calendar.saveError == nil, said)
     }
 
     /// A save of the library before is answered while one of the other library is on its way. It changes nothing there.

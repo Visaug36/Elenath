@@ -15,7 +15,7 @@ import os
 //
 // Known gaps are found and counted, but the step doesn't fail for them: their texts are in brackets. When a chunk of PLAN.md
 // closes one, its brackets go.
-// - 2n: a calendar from a newer version isn't read again while it is open. And its file is read twice: when it goes away in
+// - 2r: a calendar from a newer version isn't read again while it is open. And its file is read twice: when it goes away in
 //   between, an empty calendar is shown.
 // - 2p: there is one message at a time. "Your change is gone" can be replaced before its alert is closed. It is also
 //   said when a save without a change was refused: after a Try Again with nothing left to save, or when the calendar on
@@ -323,7 +323,7 @@ struct SplitMix64: RandomNumberGenerator {
 
     func quiet(_ seconds: Double) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
-        while calendar.hasPendingSaves || calendar.reading != nil {
+        while calendar.isUsingDisk {
             if ContinuousClock.now > deadline { return false }
             try? await Task.sleep(for: .microseconds(500))
         }
@@ -441,7 +441,7 @@ struct SplitMix64: RandomNumberGenerator {
             case 2: await Task.yield()
             case 3: try? await Task.sleep(for: .microseconds(Int.random(in: 50...500, using: &random)))
             case 4: try? await Task.sleep(for: .microseconds(Int.random(in: 500...4_000, using: &random)))
-            default: _ = await quiet(calendar.state == .ready ? 1 : 0.01)
+            default: _ = await quiet(1)
             }
         }
         // The disk is well again, and the watcher reports what is there.
@@ -449,9 +449,6 @@ struct SplitMix64: RandomNumberGenerator {
         log.add(.note("— the disk is well"))
         orderDisk.set(unreadable: false, unwritable: false, writesAndFails: false)
         if !(await quiet(3)) { found.append("HANG: a save or a reading never ends") }
-        if closes, calendar.state != .ready {
-            return (found + judge(screen: [], inFile: nil) + ["(the calendar didn't open again)"], story())
-        }
         if closes {
             // For the last save of a calendar that was closed. The watcher would report that one, too.
             try await Task.sleep(for: .milliseconds(20))
@@ -497,7 +494,8 @@ struct SplitMix64: RandomNumberGenerator {
     ///   has none, so the core's tests see to that one;
     /// - in the end, with a disk that is well and one more report, the screen shows what the file says (DIFFERENT), or
     ///   a change stands, and the user was told after the last one (STANDS). None stands because the file couldn't be
-    ///   read.
+    ///   read;
+    /// - a calendar that couldn't be opened is open by then, when its file can be shown (NOT OPEN).
     /// `run` sees to the rest: every save and every reading ends (HANG), and with a disk that is well another try saves
     /// the change that stands.
     func judge(screen final: Set<UUID>, inFile: Set<UUID>?) -> [String] {
@@ -548,7 +546,7 @@ struct SplitMix64: RandomNumberGenerator {
                 } else if isAnotherVersion, ids.isEmpty, !screen.isEmpty {
                     found.append(
                         kind == "newer"
-                            ? "(a newer version's file went away, and an empty calendar is shown: 2n)"
+                            ? "(a newer version's file went away, and an empty calendar is shown: 2r)"
                             : "LOST: an empty calendar took the place of the one on the screen")
                 }
                 unsaved.subtract(vanished)
@@ -594,9 +592,11 @@ struct SplitMix64: RandomNumberGenerator {
         for how in Set(atClose.values) {
             found.append("(unsaved when the library closed, \(how), and gone without a word: 11)")
         }
-        if calendar.state == .ready, inFile == nil {
+        if inFile == nil {
             found.append("(the file can't be shown in the end)")
-        } else if calendar.state == .ready, final != inFile, !calendar.isReadOnly {
+        } else if calendar.state != .ready {
+            found.append("NOT OPEN: the calendar didn't open again, though its file can be shown")
+        } else if final != inFile, !calendar.isReadOnly {
             if !calendar.changeStands {
                 found.append("DIFFERENT: the screen isn't what the file says, and no change stands")
             } else if lastFailureSaid < lastChange {
@@ -606,7 +606,7 @@ struct SplitMix64: RandomNumberGenerator {
             }
         }
         if calendar.isReadOnly, calendar.state == .ready, let inFile, final != inFile {
-            found.append("(read-only, and the file changed since: 2n)")
+            found.append("(read-only, and the file changed since: 2r)")
         }
         return found
     }

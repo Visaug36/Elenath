@@ -259,6 +259,13 @@ public actor LibraryCatalog {
         orderedSpaces()
     }
 
+    /// The library as last opened, with every change saved since. It is what there is to show when `open()` throws: a
+    /// space's settings are in a file of their own, so a change to them is saved also while library.json can't be read.
+    /// Reads nothing. What was restored or sealed by default, only `open()` tells.
+    public func heldSnapshot() -> LibrarySnapshot {
+        snapshot(recoveries: [], sealedByDefault: [])
+    }
+
     // MARK: - Calendar settings
 
     /// Elenath's calendar settings, from library.json.

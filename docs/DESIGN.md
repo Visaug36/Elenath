@@ -398,7 +398,10 @@ A sheet, 420 pt wide, for a new space and for editing one:
 - **Description** and **Keywords** (as tokens), with the footnote "These help file things here."
 - Buttons bottom right: Cancel, and Create Space or Done (amber).
 
-Sealing or unsealing takes effect at once and can be undone.
+Sealing or unsealing takes effect at once, in the sidebar and the calendar too, and can be undone.
+
+When the space is gone by the time Done is clicked, the "That didn't work" alert says "That space isn't there any more.
+It may have been moved or deleted in Finder." The sheet of a space that is gone before it opens closes at once.
 
 ### 9. Settings (General / Spaces / Calendar / Subjects / Files)
 

@@ -114,6 +114,8 @@ enum LibraryMessages {
             return String(localized: "There is already something called “\(name)” in your library.")
         case LibraryCatalogError.reservedName(let name):
             return String(localized: "“\(name)” is a name Elenath keeps for itself. Choose another.")
+        case LibraryCatalogError.unknownSpace:
+            return String(localized: "That space isn't there any more. It may have been moved or deleted in Finder.")
         case LibraryCatalogError.outsideLibrary:
             return String(localized: "That would lead outside your library folder, so Elenath didn't do it.")
         case DocumentStoreError.unavailable:

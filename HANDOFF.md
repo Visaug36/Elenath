@@ -59,7 +59,7 @@ Checked on 2026-12-22:
   - How all this behaves on the user's own Mac is **UNVERIFIED**: their diagnostics report from 0.3.0 hasn't
     arrived.
 
-Phase 6 so far. All of it is on the branch and green on CI (last full run: `0c6d782`, the crash check included):
+Phase 6 so far. All of it is on the branch and green on CI (last full run: `eaa65c0`, the crash check included):
 
 - **6.1, macOS 27 only:** deployment target 27.0, arm64 only. Every workflow runs on `xcode-27` with the newest
   stable Xcode, picked by `scripts/ci/select-xcode.sh` (no betas, no release candidates).

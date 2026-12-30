@@ -38,6 +38,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   damaged one's place.
 - **A settings folder that comes back as a whole is noticed**, from a backup for example, and so is a space called "Calendar"
   that is moved in while Elenath is open: Rename Space… works for it at once.
+- **A space you seal is sealed in the calendar at once**, also while the library's own file can't be read for a moment. The
+  sidebar and the calendar used to show it open until that file could be read again.
+- **Done in a space's sheet never does nothing without a word.** When the space's settings could be read only after its sheet
+  had opened, your change is made all the same. When the space is gone, Elenath says so.
+- **A change that still waits when you open another library is never made in that one.**
 - **Changes in Finder are noticed after you open another library.** When something had changed right before, Elenath noticed
   nothing any more until you quit it.
 - **Moving the library waits until the calendar's file has been read**, so no empty calendar can stay behind in the old folder.

@@ -317,6 +317,32 @@ extension DemoSelfCheck {
         try await closeAlerts()
     }
 
+    /// A space is sealed while Elenath can't read library.json. The seal is saved in the space's own settings, so the
+    /// sidebar and the calendar show it at once, and so they do when it is taken away again.
+    func spaceIsSealedWhileUnreadable() async throws {
+        let calendar = model.calendar
+        guard let root = model.rootURL, let space = model.spaces.first(where: { $0.name == "Uni" }),
+            let event = calendar.library.events.first(where: { calendar.reach.home(of: $0)?.space == space.id })
+        else { throw Failure(description: "the demo library has no event that belongs to Uni") }
+        let library = root.appending(path: ".elenath/library.json")
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        try check(!space.isSealed && calendar.reach.mayReadContent(of: event), "Uni is sealed already")
+        var sealed = space
+        sealed.isSealed = true
+
+        try setReadable(false, library)
+        for (shown, edited) in [(space, sealed), (sealed, space)] {
+            model.updateSpace(from: shown, to: edited)
+            await model.lastStep?.value
+            try check(model.operationError == nil, "the app said: \(model.operationError ?? "nothing")")
+            try check(model.space(space.id) == edited, "the sidebar shows the space as it was")
+            try check(
+                calendar.reach.mayReadContent(of: event) != edited.isSealed, "the calendar has the space as it was")
+        }
+        try setReadable(true, library)
+    }
+
     /// A newer Elenath's events.json arrives (through a synced folder): the calendar shows it read-only, so no
     /// change is made that couldn't be saved, and nothing is saved over it.
     func newerCalendarArrives() async throws {

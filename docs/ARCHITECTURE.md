@@ -150,6 +150,10 @@ public struct Space: Hashable, Sendable, Identifiable {
     /// This space, with what differs between `shown` and `edited` taken from `edited`. Never the id or `isReadOnly`.
     public func applying(changesFrom shown: Space, to edited: Space) -> Space
 }
+extension [Space] {
+    /// The space that `shown` is by now: the one with its id, or else the one in the folder with its name.
+    public func current(of shown: Space) -> Space?
+}
 
 public enum NoteKind: String, CaseIterable, Sendable { case note, idea, goal }
 
@@ -357,6 +361,7 @@ public actor LibraryCatalog {
     public func open() async throws -> LibrarySnapshot     // loads library.json, finds and adopts spaces
     public func create() async throws -> LibrarySnapshot   // a brand-new library in an empty folder
     public func spaces() -> [Space]
+    public func heldSnapshot() -> LibrarySnapshot          // from memory, for when `open()` throws
     public func createSpace(named name: String, color: SpaceColor, symbol: String, sealed: Bool,
                             description: String, keywords: [String]) async throws -> Space
     /// Everything but the name. Changes only what differs between `shown` (nil: the space as it is) and `edited`, and
@@ -383,8 +388,11 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
 - **One change at a time.** `create`, `open` and every function that changes something take turns (`TurnQueue`), because
   they wait for the disk in the middle: a change to library.json is made in a copy of it, and `open()` puts what it has
   read in the place of what the catalog knew. Each works with what the one before it left. Functions that only read
-  (`spaces()`, `calendarSettings()`, `url(for:in:isDirectory:)`, listings) and `ensureInbox()` don't wait. Finder and
-  other Macs know no turns: what they do can still come in the middle.
+  (`spaces()`, `heldSnapshot()`, `calendarSettings()`, `url(for:in:isDirectory:)`, listings) and `ensureInbox()` don't
+  wait. Finder and other Macs know no turns: what they do can still come in the middle.
+- **When `open()` throws, the catalog still holds the library** as it last read it, with every change saved since: a
+  space's settings are in a file of their own, so they can be saved while library.json can't be read. `heldSnapshot()`
+  gives that. It names no recoveries and no `sealedByDefault`: only `open()` tells of those.
 - `open()` reads every visible top-level folder except `Inbox` as a space. A folder Elenath has never seen
   gets a `space.json` (not sealed). A `space.json` that can't be read or restored makes the space sealed and
   lists it in `sealedByDefault`; so does a `.space` folder that vanished from a space Elenath knows, when
@@ -434,6 +442,12 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   makes the change in the settings as they are by then. What undoes it is the space as saved, with what was changed
   as it was before: `saved.applying(changesFrom: edited, to: before)`. Undoing a decision about a stand-in
   therefore seals the space again, and keeps the id and the other settings in its file.
+- **The space that a change goes to** is the one that the user saw, as it is by then (`[Space].current(of:)`): the one
+  with its id, or else the one in the folder with its name, because a stand-in can have an id of its own until its
+  settings are read. `AppModel`'s step gives that id to both, the space as shown and as edited, before it saves. When
+  there is no such space any more, it throws `unknownSpace` and the user is told. Undo goes the same way. Steps run one
+  after the other, and one that still waits when another library opens isn't made there (`AppModel.run`): that library can
+  have a space, or a note, of the same name.
 - **Keys of a space.json that Elenath doesn't know** are kept by every change, and by a copied folder that gets an
   id of its own: the catalog remembers them with the space.
 - Every path it hands out is checked with `PathContainment`: inside the library, symbolic links resolved.
@@ -1328,13 +1342,14 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   yet. A change is unsaved while the two differ.
   - *Whatever is read* goes under those changes (`CalendarSettings.applying(changesFrom:to:)`): a home that another Mac
     gave another subject arrives, and one that was chosen here isn't put back. What is read is never older than
-    `savedSettings`, because reading and saving take turns in the catalog, and it answers in that order.
+    `savedSettings`, because reading and saving take turns in the catalog, and it answers in that order. Neither is what
+    the catalog holds when a reading failed.
   - *During a save* they are two layers: what the save changes, and what was changed here since it began
     (`settingsBeingSaved` tells them apart). So a home that is set back meanwhile counts as a change too, though
     library.json may say the same at that moment. The same holds when the library closes during the save and is opened
     again, because nobody hears then how the save ended.
   - *Saving* is a loop: one save at a time, and round again for what was changed meanwhile. Every change starts it, Try
-    Again does, and so does each reading of the library.
+    Again does, and so does each reading of the library, also one that fails.
   - *A save that is refused* with `changedOnDisk` has the library read again (`CalendarModel.readLibraryAgain`, which
     `AppModel` sets to `reloadSpaces()`) and is made once more. Nobody has to choose again, because it is known what was
     changed. So does one that is refused with `readOnly`: the library is from a newer version and shown as read-only
@@ -1352,6 +1367,11 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
     afterwards. It does the same when a save meets a file from a newer version (`readOnly`).
   - *A change to the library or a space:* `AppModel.changeFailed(_:)` reads the library again before the step ends, so
     the next step starts from what the files say. It does the same for `readOnly`.
+- **What was saved shows at once, also when the library can't be read after it.** A space that is sealed while
+  library.json can't be read is sealed in its own file, so what may be read of it changes at that moment. When
+  `open()` throws, `AppModel.reloadSpaces()` therefore takes in what the catalog holds (`heldSnapshot()`), and the
+  sidebar and the calendar follow. It does nothing when another library is open by then, and a library that is gone
+  (`missing`) closes instead. A home that isn't saved yet stays on top, as it does whenever something is read.
 - **Events.json is read and saved in turns.** The store saves over the version it read last, so that one has to be on the
   screen first. While `CalendarModel.read(from:after:)` is at work, after a refused save or a change the watcher saw, nothing
   is saved, and a change made meanwhile waits. Only one reading is at work at a time. When the file changes again

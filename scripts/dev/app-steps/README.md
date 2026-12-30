@@ -7,8 +7,9 @@ the top of the script.
 - **Real:** all of `ElenathCore`; `Elenath/Calendar/Model/*.swift` without `ClockMonitor.swift`; `LibraryMessages.swift`
   and `RetryDelays.swift`; and what `extract.py` takes word for word out of `AppModel`, its extensions,
   `NotificationsController` and `DemoSelfCheck` (its lists `TAKEN` and `TYPES`): what follows a report of the watcher, a
-  move of the library and some of the crash check's calendar steps, among others. `watch.py` gives the calendar's model
-  a disk that can be slow or fail, and lets the random orders see what it does. Its logic stays as it is.
+  change to a space, a move of the library and some of the crash check's calendar steps, among others. `watch.py` gives
+  the calendar's model a disk that can be slow or fail, and lets the random orders see what it does. Its logic stays as
+  it is.
 - **Stand-ins:** `standins/os.swift` (logs are printed), `standins/Mac.swift` (AppKit, localized strings, an undo manager that
   only counts), `standins/App.swift` (the rest of `AppModel`, a watcher that looks at events.json and the spaces' settings
   five times a second, the editor's session). An error opens a sheet that stays open until it is closed.

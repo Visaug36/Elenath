@@ -72,3 +72,13 @@ public struct Space: Hashable, Sendable, Identifiable {
         return result
     }
 }
+
+extension [Space] {
+    /// The space that `shown`, as the user saw it, is by now, or nil when it is gone: the one with its id, or else the
+    /// one in the folder with its name. A stand-in for settings that couldn't be read can have had an id of its own.
+    public func current(of shown: Space) -> Space? {
+        let key = NameSanitizer.key(shown.name)
+        return first { $0.id == shown.id } ?? first { $0.name == shown.name }
+            ?? first { NameSanitizer.key($0.name) == key }
+    }
+}

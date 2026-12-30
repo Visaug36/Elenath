@@ -157,15 +157,20 @@ struct SpaceSheet: View {
     private func load() {
         guard !hasLoaded else { return }
         hasLoaded = true
-        if case .edit(let id) = request, let space = model.space(id) {
-            shown = space
-            draft = space
-            keywords = space.keywords.joined(separator: ", ")
-            if case .custom(let red, let green, let blue) = space.color {
-                customColor = Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
-            }
-        } else {
+        guard case .edit(let id) = request else {
             draft = Space(name: "", color: .palette(.teal), symbol: "folder")
+            return
+        }
+        // The space can be gone by the time its sheet opens.
+        guard let space = model.space(id) else {
+            dismiss()
+            return
+        }
+        shown = space
+        draft = space
+        keywords = space.keywords.joined(separator: ", ")
+        if case .custom(let red, let green, let blue) = space.color {
+            customColor = Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
         }
     }
 

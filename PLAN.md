@@ -59,8 +59,7 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2l.** The calendar reads its file again by itself when it couldn't at first. (Mac)
 - [x] **2q.** No change of yours goes over a settings or calendar file that changed without Elenath having read it. (here, Mac)
 - [x] **2n.** A calendar that couldn't be opened opens by itself as soon as it can. Until now you had to quit Elenath and open it again. (Mac)
-- [ ] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)
-  - The job: `plan/02g.md`.
+- [x] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)
 - [ ] **2m.** What goes wrong while a message is open gets a message of its own. (Mac)
   - Found by the check of 2k: today the second message is lost. The job: `plan/02m.md`.
 - [ ] **2p.** The same for the calendar's messages. (Mac)

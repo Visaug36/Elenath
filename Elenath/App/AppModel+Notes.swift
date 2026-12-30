@@ -30,6 +30,7 @@ extension AppModel {
         // dropped rather than fail one after another.
         let isUndoOrRedo = undoManager?.isUndoing == true || undoManager?.isRedoing == true
         let previous = lastStep
+        let library = librarySession
         let work = Task { @MainActor () -> UndoableStep? in
             await previous?.value
             // The note open when the step starts saves what was typed before it, and nothing while it runs;
@@ -38,7 +39,9 @@ extension AppModel {
             await open?.beginStep()
             let inverse: UndoableStep?
             do {
-                inverse = try await step.perform(self)
+                // Another library can be open after these waits, with notes and spaces of the same names.
+                let isStillOpen = library == librarySession
+                inverse = try await isStillOpen ? step.perform(self) : nil
             } catch {
                 inverse = nil
                 if isUndoOrRedo {
@@ -269,7 +272,7 @@ extension AppModel {
     /// Changes a space's settings and its name: what differs between `shown`, the space as the user saw it, and
     /// `edited`, what they made of it. Sealing and unsealing take effect at once.
     func updateSpace(from shown: Space, to edited: Space) {
-        guard edited != shown, space(shown.id) != nil else { return }
+        guard edited != shown else { return }
         run(
             String(localized: "Edit Space", comment: "Undo action name"),
             AppModel.updateSpaceStep(from: shown, to: edited))
@@ -488,10 +491,14 @@ extension AppModel {
     // MARK: - Steps: spaces
 
     /// Makes the change from `shown` to `edited` in the space as it is when the step runs: the library can have read
-    /// the space again since the user saw it, or its settings only then.
+    /// the space again since the user saw it, or its settings only then, and with them its id.
     private static func updateSpaceStep(from shown: Space, to edited: Space) -> UndoableStep {
         UndoableStep { model in
-            guard let services = model.services, let current = model.space(shown.id) else { return nil }
+            guard let services = model.services else { return nil }
+            guard let current = model.spaces.current(of: shown) else { throw LibraryCatalogError.unknownSpace }
+            var (shown, edited) = (shown, edited)
+            shown.id = current.id
+            edited.id = current.id
             let wanted = current.applying(changesFrom: shown, to: edited)
             var saved = current
             var changed: [NoteRef] = []

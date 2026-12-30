@@ -30,6 +30,7 @@ import Foundation
     Step(name: "homes change before the calendar can be opened") { try await $0.homesBeforeOpening() },
     Step(name: "another library opens while a home is being saved") { try await $0.otherLibraryWhileSaving() },
     Step(name: "another library opens while the one before is read") { try await $0.otherLibraryWhileReading() },
+    Step(name: "another library opens while a change waits") { try await $0.otherLibraryWhileWaiting() },
     Step(name: "a home is chosen when no library is open any more") { try await $0.homeWithoutLibrary() },
 ]
 
@@ -547,30 +548,72 @@ extension DemoSelfCheck {
         }
     }
 
+    /// Both libraries have a space called Uni, and the change was meant for the first one's. It is made in neither.
+    func otherLibraryWhileWaiting() async throws {
+        watchNothing()
+        let other = try await makeOtherLibrary()
+        guard let shown = model.spaces.first(where: { $0.name == "Uni" }) else {
+            throw Failure(description: "the demo library has no Uni space")
+        }
+        var edited = shown
+        edited.isSealed = true
+        edited.name = "University"
+        let (catalog, snapshot) = try await readLibrary(at: other)
+        try check(
+            snapshot.spaces.contains { $0.name == shown.name && !$0.isSealed }, "the other library has no such space")
+        let (before, end) = AsyncStream.makeStream(of: Void.self)
+        model.run(
+            "Before",
+            UndoableStep { _ in
+                for await _ in before {}
+                return nil
+            })
+        model.updateSpace(from: shown, to: edited)
+        model.closeLibrary()
+        model.didOpen(snapshot, catalog: catalog, root: other, safetyDirectory: safetyDirectory)
+        end.finish()
+        await model.lastStep?.value
+        try check(model.operationError == nil, "the app said: \(model.operationError ?? "nothing")")
+        try check(model.spaces == snapshot.spaces, "the change was made in the other library")
+        for root in [root, other] {
+            let spaces = try await readLibrary(at: root).snapshot.spaces
+            try check(spaces.contains { $0.name == shown.name && !$0.isSealed }, "the change is in \(root.path)")
+        }
+        try await calendarOpened()
+    }
+
     /// How a save ends for a library that isn't open any more.
     private enum Answer: CaseIterable { case saved, refused, refusedThenRead, failed }
 
-    /// The answer about the library before changes nothing: neither its spaces, nor that its folder is gone.
+    /// What happened to the library before when it is read once more.
+    private enum LibraryBefore: CaseIterable { case asItWas, unreadable, gone }
+
+    /// The answer about the library before changes nothing: neither its spaces, read or remembered, nor that its folder
+    /// is gone.
     func otherLibraryWhileReading() async throws {
         watchNothing()
         let other = try await makeOtherLibrary()
         try changeLibrary(in: other.appending(path: ".elenath/library.json")) { $0.spaces.reverse() }
-        for isGone in [false, true] {
+        let file = libraryFile
+        for before in LibraryBefore.allCases {
             // It has been read by then, so that it opens before the answer comes.
             let (catalog, snapshot) = try await readLibrary(at: other)
             try check(snapshot.spaces != model.spaces, "both libraries have the same spaces")
-            if isGone {
-                try FileManager.default.removeItem(at: root)
+            switch before {
+            case .asItWas: break
+            case .unreadable: try setReadable(false, file)
+            case .gone: try FileManager.default.removeItem(at: root)
             }
             let reading = Task { await model.reloadSpaces() }
             await Task.yield()
             model.closeLibrary()
             model.didOpen(snapshot, catalog: catalog, root: other, safetyDirectory: safetyDirectory)
             await reading.value
-            try check(model.state == .ready && model.rootURL == other, "the library before closed this one")
-            try check(model.spaces == snapshot.spaces, "the spaces of the library before are shown")
+            try check(model.state == .ready && model.rootURL == other, "\(before): the library before closed this one")
+            try check(model.spaces == snapshot.spaces, "\(before): the spaces of the library before are shown")
             try await calendarOpened()
-            if !isGone {
+            if before != .gone {
+                try setReadable(true, file)
                 try await openLibrary(at: root)
             }
         }

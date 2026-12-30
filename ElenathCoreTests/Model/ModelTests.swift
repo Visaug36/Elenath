@@ -103,6 +103,24 @@ struct ModelTests {
         }
     }
 
+    /// The library can have read the space again while its sheet was open, under another name or with another id.
+    @Test func aSpaceIsFoundByItsIDOrElseByTheNameOfItsFolder() {
+        let shown = Space(name: "Café", symbol: "book")
+        var renamed = shown
+        renamed.name = "Coffee"
+        renamed.isSealed = true
+        // Another folder can have the old name by then.
+        #expect([Space(name: "Café"), renamed].current(of: shown) == renamed)
+
+        // As the file system compares names: in any case and any normal form.
+        let read = Space(name: "CAFE\u{301}", color: .palette(.clay))
+        #expect([Space(name: "Cafe"), read].current(of: shown) == read)
+        #expect([Space(name: "Cafe"), renamed].current(of: Space(name: "Café")) == nil)
+        // A disk that tells case apart can have both.
+        #expect([read, shown].current(of: Space(name: "Café")) == shown)
+        #expect([Space]().current(of: shown) == nil)
+    }
+
     @Test func keywordsAreNormalized() {
         let space = Space(name: "Uni", keywords: [" Uni ", "lecture", "UNI", "", "Exam"])
         #expect(space.keywords == ["uni", "lecture", "exam"])

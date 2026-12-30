@@ -545,7 +545,8 @@ final class AppModel {
 
     // MARK: - Spaces
 
-    /// Reads the spaces again after one was added, changed or removed, in Elenath or in Finder.
+    /// Reads the spaces again after one was added, changed or removed, in Elenath or in Finder. What Elenath changed
+    /// shows also when library.json can't be read: a seal counts from the moment it is saved.
     func reloadSpaces() async {
         guard let services, state == .ready else { return }
         let session = librarySession
@@ -562,6 +563,9 @@ final class AppModel {
             state = .folderMissing(path: path)
         } catch {
             AppModel.log.error("Could not read the spaces again", private: String(describing: error))
+            let held = await services.catalog.heldSnapshot()
+            guard session == librarySession else { return }
+            apply(held)
         }
     }
 

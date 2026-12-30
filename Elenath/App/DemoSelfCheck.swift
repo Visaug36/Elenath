@@ -54,6 +54,9 @@ final class DemoSelfCheck {
             try await step("the calendar changes outside Elenath") { try await self.calendarChangesOutside() }
             try await step("the library changes outside Elenath") { try await self.libraryChangesOutside() }
             try await step("a space changes outside Elenath") { try await self.spaceChangesOutside() }
+            try await step("a space is sealed while the library can't be read") {
+                try await self.spaceIsSealedWhileUnreadable()
+            }
             // Last, since the calendar can't be changed afterwards.
             try await step("a calendar from a newer version arrives") { try await self.newerCalendarArrives() }
         } catch {
@@ -338,6 +341,11 @@ final class DemoSelfCheck {
             window.close()
         }
         try await settle()
+        // The sheet of a space that isn't there closes by itself.
+        model.spaceSheet = .edit(SpaceID())
+        try await waitFor("the sheet of a space that is gone to close", seconds: 10) {
+            self.model.spaceSheet == nil && NSApp.windows.allSatisfy { $0.attachedSheet == nil }
+        }
     }
 
     private func switchAppearance() async throws {

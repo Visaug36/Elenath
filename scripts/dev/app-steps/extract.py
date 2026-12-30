@@ -10,17 +10,18 @@ import sys
 worktree, overlay = pathlib.Path(sys.argv[1]), sys.argv[2]
 TAKEN = [
     ("Elenath/App/AppModel.swift", "AppModel", [
-        "report", "changeFailed", "reloadSpaces", "closeLibrary", "startWatching", "folderChanged",
+        "space", "report", "changeFailed", "reloadSpaces", "closeLibrary", "startWatching", "folderChanged",
         "handlePendingChangeSoon", "pauseWatching", "resumeWatching", "stepsFinished", "processPendingChange"]),
     ("Elenath/App/AppModel+Calendar.swift", "AppModel", ["calendarSnapshotChanged"]),
-    ("Elenath/App/AppModel+Notes.swift", "AppModel", ["run"]),
+    ("Elenath/App/AppModel+Notes.swift", "AppModel", ["run", "updateSpace", "updateSpaceStep"]),
     ("Elenath/App/AppModel+Files.swift", "AppModel", ["moveLibrary"]),
     ("Elenath/Calendar/Notifications/NotificationsController.swift", "NotificationsController", [
         "handleResponse", "calendarDidChange", "handlePendingResponse"]),
     ("Elenath/App/DemoSelfCheck.swift", "DemoSelfCheck", ["step", "settle", "waitFor", "check", "say"]),
     ("Elenath/App/DemoSelfCheck+Calendar.swift", "DemoSelfCheck", [
-        "calendarChangesOutside", "libraryChangesOutside", "spaceChangesOutside", "newerCalendarArrives",
-        "jsonObject", "homeInFile", "setReadable", "holdWatcher", "releaseWatcher", "closeAlerts"]),
+        "calendarChangesOutside", "libraryChangesOutside", "spaceChangesOutside", "spaceIsSealedWhileUnreadable",
+        "newerCalendarArrives", "jsonObject", "homeInFile", "setReadable", "holdWatcher", "releaseWatcher",
+        "closeAlerts"]),
 ]
 TYPES = [
     ("Elenath/App/AppModel+Notes.swift", "struct UndoableStep"),
@@ -53,7 +54,7 @@ for path, type_name, names in TAKEN:
     lines = lines_of(path)
     out.append(f"extension {type_name} {{")
     for name in names:
-        starts = [i for i, line in enumerate(lines) if re.match(rf"    (private )?func {name}\(", line)]
+        starts = [i for i, line in enumerate(lines) if re.match(rf"    (private )?(static )?func {name}\(", line)]
         if not starts:
             sys.exit(f"extract.py: {name}() isn't in {path} any more")
         for start in starts:

@@ -13,6 +13,9 @@ struct Step {
     Step(name: "the calendar changes outside Elenath") { try await $0.calendarChangesOutside() },
     Step(name: "the library changes outside Elenath") { try await $0.libraryChangesOutside() },
     Step(name: "a space changes outside Elenath") { try await $0.spaceChangesOutside() },
+    Step(name: "a space is sealed while the library can't be read") { try await $0.spaceIsSealedWhileUnreadable() },
+    Step(name: "a space's settings are read while its sheet is open") { try await $0.spaceReadWhileSheetIsOpen() },
+    Step(name: "a space is gone when its change is saved") { try await $0.spaceIsGone() },
     Step(name: "a space is changed before a newer version's settings are reported") {
         try await $0.spaceMeetsNewer()
     },
@@ -86,6 +89,68 @@ struct Step {
 }
 
 extension DemoSelfCheck {
+    /// On a Mac that never read a space's settings, what stands in for them has an id of its own. The user's changes go
+    /// to the space all the same, a new name and Undo too, and change nothing else.
+    func spaceReadWhileSheetIsOpen() async throws {
+        guard let space = model.spaces.first(where: { $0.name == "Uni" }) else {
+            throw Failure(description: "the demo library has no Uni space")
+        }
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        let settings = root.appending(path: "Uni/.space/space.json")
+        let otherMac = safetyDirectory.deletingLastPathComponent().appending(path: "Another Mac")
+        try LocalFileSystem().createDirectory(at: otherMac)
+        try setReadable(false, settings)
+        let (catalog, snapshot) = try await AppModel.readLibrary(at: root, safetyDirectory: otherMac)
+        model.closeLibrary()
+        model.didOpen(snapshot, catalog: catalog, root: root, safetyDirectory: otherMac)
+        try await calendarOpened()
+        guard let shown = model.spaces.first(where: { $0.name == "Uni" }), shown.id != space.id, shown.isSealed else {
+            throw Failure(description: "nothing stands in for Uni's settings")
+        }
+        try setReadable(true, settings)
+        await model.reloadSpaces()
+
+        var edited = shown
+        edited.symbol = "star"
+        model.updateSpace(from: shown, to: edited)
+        await model.lastStep?.value
+        var changed = space
+        changed.symbol = "star"
+        try check(model.operationError == nil, "the app said: \(model.operationError ?? "nothing")")
+        try check(model.space(space.id) == changed, "the change wasn't made, or more was changed than that")
+
+        // A new name is the folder's, so the settings aren't written again for it.
+        let written = try FileManager.default.attributesOfItem(atPath: settings.path)[.modificationDate] as? Date
+        edited = shown
+        edited.name = "University"
+        changed.name = "University"
+        let undo = try await AppModel.updateSpaceStep(from: shown, to: edited).perform(model)
+        try check(model.space(space.id) == changed, "Uni didn't get its new name")
+        _ = try await undo?.perform(model)
+        changed.name = "Uni"
+        try check(model.space(space.id) == changed, "Undo didn't bring the old name back")
+        let now = try FileManager.default.attributesOfItem(atPath: settings.path)[.modificationDate] as? Date
+        try check(now == written, "the settings were written again for a new name")
+    }
+
+    /// It was deleted in Finder while its sheet was open, and the user hears of it.
+    func spaceIsGone() async throws {
+        guard let space = model.spaces.first else { throw Failure(description: "the demo library has no space") }
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        try FileManager.default.removeItem(at: root.appending(path: space.name))
+        await model.reloadSpaces()
+        var edited = space
+        edited.symbol = "star"
+        model.updateSpace(from: space, to: edited)
+        await model.lastStep?.value
+        try check(
+            model.operationError == "That space isn't there any more. It may have been moved or deleted in Finder.",
+            "the app said: \(model.operationError ?? "nothing")")
+        try await closeAlerts()
+    }
+
     /// Nobody hears an error's raw text, and the space is shown as it is.
     func spaceMeetsNewer() async throws {
         guard let root = model.rootURL, let space = model.spaces.first else {

@@ -47,6 +47,15 @@ struct NoIndexer: Sendable {
     func refresh(_ container: Container) async throws -> Report { Report() }
 }
 
+/// And no link is found that a space's new name would break.
+struct NoRetrieval: Sendable {
+    struct Context: Sendable {
+        func renaming(_ space: SpaceID, to name: String) -> Context { self }
+    }
+    func linkContext(for container: Container, from workplace: Workplace) async throws -> Context { Context() }
+    func notesLinking(throughFolderNamed name: String, from workplace: Workplace) async throws -> [NoteRef] { [] }
+}
+
 struct Services {
     struct Support {
         let safetyCopies: URL
@@ -56,6 +65,7 @@ struct Services {
     let root: URL
     let support: Support
     let indexer = NoIndexer()
+    let retrieval = NoRetrieval()
 
     init(catalog: LibraryCatalog, root: URL, safetyDirectory: URL) {
         self.catalog = catalog
@@ -178,7 +188,11 @@ struct AppLog: Sendable {
     func replaceInNavigation(_ old: Route, with new: Route) {}
     func contentChanged() {}
     func scheduleBackgroundIndexing() {}
+    func noteChanged(_ notes: [NoteRef]) async {}
     func notesMovedOutside(_ moves: [NoteMove]) async {}
+    func rewriteLinks(
+        moves: [NoteRef: NoteRef], linking: [NoteRef], before: NoRetrieval.Context, after: NoRetrieval.Context
+    ) async -> [NoteRef] { [] }
 
     // What else the app lets go of when it closes a library.
     struct IndexBacklog {}
@@ -249,19 +263,6 @@ struct AppLog: Sendable {
             return nil
         }
         return rootURL.appending(path: space.name, directoryHint: .isDirectory)
-    }
-
-    /// Without what a new name does to links.
-    func updateSpace(from shown: Space, to edited: Space) {
-        guard edited != shown else { return }
-        run(
-            "Edit Space",
-            UndoableStep { model in
-                guard let services = model.services else { return nil }
-                _ = try await services.catalog.update(edited, changedFrom: shown)
-                await model.reloadSpaces()
-                return nil
-            })
     }
 }
 

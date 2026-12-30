@@ -1031,18 +1031,25 @@ struct LibraryCatalogTests {
         try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
     }
 
-    /// The library opens again by itself while the sheet is open that showed the stand-in.
-    @Test func aChangeMadeToAStandInChangesNothingElseOnceTheSettingsAreRead() async throws {
+    /// The library opens again by itself while the sheet is open that showed the stand-in. On a Mac that hasn't opened
+    /// the library before, the stand-in had an id of its own.
+    @Test(arguments: [false, true])
+    func aChangeMadeToAStandInChangesNothingElseOnceTheSettingsAreRead(onAnotherMac: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         var uni = try await Self.makeUni(in: fixture)
         let files = UnreadableFileSystem(base: fixture.fileSystem)
         files.forbid(Self.uniSettings)
-        let catalog = fixture.catalog(fileSystem: files)
-        let shown = try #require(try await catalog.open().spaces.first)
+        let catalog = fixture.catalog(
+            fileSystem: files, safety: onAnotherMac ? fixture.folder.child("OtherMac") : nil)
+        var shown = try #require(try await catalog.open().spaces.first)
+        #expect((shown.id == uni.id) == !onAnotherMac)
         files.allow(Self.uniSettings)
-        #expect(try await catalog.open().spaces == [uni])
+        let read = try await catalog.open().spaces
+        #expect(read == [uni])
 
+        // As the app does before it saves.
+        shown.id = try #require(read.current(of: shown)).id
         var edited = shown
         edited.color = .palette(.iris)
         uni.color = .palette(.iris)
@@ -1155,6 +1162,53 @@ struct LibraryCatalogTests {
     }
 
     // MARK: - After library.json couldn't be read
+
+    /// The seal goes into the space's own file, so it is saved all the same. The app shows what the catalog holds then.
+    @Test func everySavedChangeIsHeldWhileTheLibraryFileCannotBeRead() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeUni(in: fixture)
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        let catalog = fixture.catalog(fileSystem: files)
+        _ = try await catalog.open()
+        let ideas = try await catalog.createSpace(named: "Ideas")
+        try await catalog.reorderSpaces([ideas.id, uni.id])
+        var settings = CalendarSettings()
+        settings.setHome(SubjectHome(space: uni.id), forSubject: UUID())
+        try await catalog.saveCalendarSettings(settings, changedFrom: CalendarSettings())
+
+        files.forbid(".elenath/library.json")
+        var sealed = uni
+        sealed.isSealed = true
+        try await catalog.update(sealed, changedFrom: uni)
+        await #expect(throws: DocumentStoreError.self) { try await catalog.open() }
+        let held = await catalog.heldSnapshot()
+        #expect(held.spaces == [ideas, sealed])
+        #expect(held.calendarSettings == settings)
+        #expect(!held.isReadOnly)
+
+        // It is what is in the files.
+        files.allow(".elenath/library.json")
+        let read = try await catalog.open()
+        #expect(read.spaces == held.spaces)
+        #expect(read.calendarSettings == held.calendarSettings)
+        #expect(read.id == held.id)
+    }
+
+    /// The user hears of a space that is sealed by default when the library opens, and not again for what is held.
+    @Test func whatIsHeldTellsOfNothingThatWasRestored() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let damaged = try await Self.makeDamagedUni(in: fixture)
+        let catalog = fixture.catalog(safety: fixture.folder.child("OtherMac"))
+        let opened = try await catalog.open()
+        #expect(opened.recoveries.count == 1)
+        #expect(opened.sealedByDefault == [damaged.id])
+        let held = await catalog.heldSnapshot()
+        #expect(held.recoveries.isEmpty)
+        #expect(held.sealedByDefault.isEmpty)
+        #expect(held.spaces == opened.spaces)
+    }
 
     /// `open()` fails on library.json, before it gets to the spaces.
     private static func failToOpen(

@@ -57,6 +57,7 @@ final class DemoSelfCheck {
             try await step("a space is sealed while the library can't be read") {
                 try await self.spaceIsSealedWhileUnreadable()
             }
+            try await step("alerts come one after another") { try await self.alertsComeOneAfterAnother() }
             // Last, since the calendar can't be changed afterwards.
             try await step("a calendar from a newer version arrives") { try await self.newerCalendarArrives() }
         } catch {
@@ -217,7 +218,7 @@ final class DemoSelfCheck {
         say("SELF-CHECK   \(name)")
         body()
         try await stepsDone()
-        if let error = model.operationError {
+        if let error = reported {
             say("SELF-CHECK   the open note: \(model.session?.ref.path.description ?? "none")")
             say("SELF-CHECK   the notes in Uni: \(demoFiles(in: try uni()))")
             throw Failure(description: "\(name): the app reported: \(error)")
@@ -248,7 +249,7 @@ final class DemoSelfCheck {
         say("SELF-CHECK   undo Move to Trash")
         undoManager.undo()
         try await stepsDone()
-        guard let error = model.operationError else {
+        guard let error = reported else {
             say("SELF-CHECK note: a move to the Trash was undone")
             return
         }
@@ -256,7 +257,7 @@ final class DemoSelfCheck {
             throw Failure(description: "undoing the move to the Trash: the app reported: \(error)")
         }
         say("SELF-CHECK note: the sandbox keeps Elenath out of the Trash; the app pointed to Finder's Put Back")
-        model.operationError = nil
+        model.alerts.remove(.operation)
     }
 
     private func search() async throws {
@@ -364,14 +365,17 @@ final class DemoSelfCheck {
 
     // MARK: - Helpers
 
+    /// What the app told the user that it couldn't do.
+    var reported: String? { model.alerts.message(of: .operation) }
+
     private func step(_ name: String, _ body: @MainActor () async throws -> Void) async throws {
         currentStep = name
         say("SELF-CHECK step: \(name)")
-        model.operationError = nil
+        model.alerts.remove(.operation)
         try await body()
         try await settle()
         // An error Elenath reported to the user is a failure here.
-        if let error = model.operationError {
+        if let error = reported {
             throw Failure(description: "the app reported: \(error)")
         }
     }

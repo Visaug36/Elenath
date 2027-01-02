@@ -13,6 +13,16 @@ extension String {
     init(localized: EnglishText, table: String?, comment: StaticString? = nil) { self = localized.text }
 }
 
+extension AttributedString {
+    /// With what macOS makes of `^[2 note](inflect: true)`.
+    init(localized: EnglishText) {
+        self.init(
+            localized.text.replacing(#/\^\[(\d+) (\w+)\]\(inflect: true\)/#) { counted in
+                "\(counted.1) \(counted.2)\(counted.1 == "1" ? "" : "s")"
+            })
+    }
+}
+
 /// Counts the steps that were registered and dropped. It doesn't undo anything.
 final class UndoManager {
     var levelsOfUndo = 0
@@ -33,7 +43,33 @@ final class UndoManager {
     @MainActor func registerAsOwnGroup(_ body: () -> Void) { body() }
 }
 
+/// The parts of an alert that the crash check looks for.
+@MainActor class NSView {
+    var subviews: [NSView] = []
+}
+
+final class NSTextField: NSView {
+    let stringValue: String
+    init(labelWithString text: String) { stringValue = text }
+}
+
+final class NSTextView: NSView {
+    var string = ""
+}
+
+final class NSButton: NSView {
+    let title: String
+    private let onClick: @MainActor () -> Void
+    init(title: String, onClick: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.onClick = onClick
+    }
+    func performClick(_ sender: Any?) { onClick() }
+}
+
 @MainActor final class NSWindow {
+    var isVisible = true
+    var contentView: NSView?
     var attachedSheet: NSWindow?
     func endSheet(_ sheet: NSWindow, returnCode: NSApplication.ModalResponse) { attachedSheet = nil }
 }

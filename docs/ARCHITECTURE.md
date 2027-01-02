@@ -966,11 +966,12 @@ once by the owner listed.
 
 ```
   App/AppModel.swift             library state, workplace, selection, navigation history        (shell)
+  App/AlertQueue.swift           what the main window's alert says, one thing after another     (shell)
   App/FolderAccess.swift         security-scoped bookmark, open and save panels (from Ithil)    (shell)
   App/LibraryWatcher.swift       FSEvents on the library, classified by ElenathCore             (shell)
   App/IndexController.swift      runs the Indexer in the background, pauses on Low Power Mode   (shell)
   App/AppDelegate.swift          quitting waits (up to 5 s) for the last saves                  (shell)
-  Views/MainView.swift           one screen per library state; alerts                           (shell)
+  Views/MainView.swift           one screen per library state; the alert                        (shell)
   Views/FolderSetup/*.swift      choose folder, folder missing, library problems (from Ithil)   (shell)
   Views/LibraryWindow.swift      NavigationSplitView, toolbar, search field                     (sidebar)
   Views/Sidebar/*.swift          Today, Inbox, spaces with folders, tags                        (sidebar)
@@ -1013,6 +1014,24 @@ func relocateFolder(_ chosen: URL)                   // only an existing library
 - The states, the folder screens, the security-scoped bookmark, the recovery and save-error alerts, the
   read-only banner and moving the library all work as in Ithil (`AppModel`, `FolderAccess`, `MainView`,
   `FilesController.moveLibrary`), with `LibraryCatalog` in place of `LibraryStore`.
+- **Everything that goes wrong gets an alert of its own** (`AppModel.alerts`, an `AlertQueue`). SwiftUI ignores what
+  changes in an alert after it was presented, so a message that took the place of an open one would never be seen. An
+  `AppAlert` is a kind, which gives it its title and buttons, and its words. They come on the screen in the order they
+  were added (`add(_:)`), and the same one isn't there twice. `close(_:)` closes only the alert whose button was
+  pressed, because SwiftUI can say so late. `remove(_:)` takes away a kind when what it says is over: what waits, and
+  the open one, which closes by itself when `isPresented` turns false (seen on macOS 27). What one action of the user
+  meets in many places, such as a full disk at every note, is one alert (`report(_:)` with all the errors). The
+  calendar's alerts aren't in the queue.
+  - *The next one comes when the sheet of the one before is gone.* `isPresented` is false earlier than that: `NSAlert`
+    calls its handler first, and takes its sheet away after it. So the window is asked (`showWaiting(whenFree:)`). It
+    has to be on the screen without an `attachedSheet` twice, with a pause between, in case it lets go of a sheet
+    that is still closing. In the pause SwiftUI also draws the window without an alert, or it wouldn't present the next
+    one. An alert waits for every other sheet of the window in the same way.
+  - *What waits doesn't have the view drawn again under an open alert* (`wantsNext` looks at it only while none is open).
+    On Apple's forums, an alert whose view is evaluated again can miss that it was closed. `MainView` can still be drawn
+    again for a reason of its own, such as another state of the library.
+  - *Without a window nothing is shown.* When it closes under an alert, nobody has pressed a button, and the same alert
+    is the first one when there is a window again.
 - **Undo and Redo.** Text edits use the text view's own undo. Everything else (create, rename, move, delete,
   file, tick a task from a list, a link rewrite, a space change, every calendar change) registers one step on
   the window's undo manager that does the opposite through the same code path. Each step is an undo group of
@@ -1047,8 +1066,8 @@ func relocateFolder(_ chosen: URL)                   // only an existing library
 - **Nothing typed is dropped when a note closes or the app quits** (`saveEverything`): edits to a note whose
   file, space or library vanished become "Title (conflict …)" in the Inbox; edits that can't be written at
   all go to `Recovery/` with the time in their name, and the next time the library opens an alert offers to
-  put them in the Inbox (each copy then goes to the Trash). Quitting waits at most five seconds; indexing is
-  never waited for.
+  put them back, in the Inbox or their space (each copy then goes to the Trash). Quitting waits at most five
+  seconds; indexing is never waited for.
 - **Moving the library** closes the open note, refuses while a step runs, and pauses the watcher, so files
   leaving don't look like changes; nothing can be edited, captured or imported meanwhile. Events.json isn't read
   meanwhile either: the store would find nothing and make a calendar in the folder that is being emptied. So the move

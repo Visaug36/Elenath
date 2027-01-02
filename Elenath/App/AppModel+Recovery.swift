@@ -25,6 +25,9 @@ extension AppModel {
             }.value
             guard libraryID == id, state == .ready else { return }
             recoveredEdits = found
+            if !found.isEmpty {
+                alerts.add(AppAlert(kind: .keptEdits, message: LibraryMessages.keptEdits(found.count)))
+            }
         }
     }
 
@@ -39,6 +42,7 @@ extension AppModel {
             var made: [NoteRef] = []
             var putBack: [URL] = []
             var leftOver: [URL] = []
+            var failures: [any Error] = []
             for copy in copies {
                 let container: Container
                 if let id = copy.space {
@@ -60,9 +64,10 @@ extension AppModel {
                     made.append(note)
                     putBack.append(copy.file)
                 } catch {
-                    report(error)
+                    failures.append(error)
                 }
             }
+            report(failures)
             let toTrash = putBack
             await Task.detached(priority: .utility) {
                 for url in toTrash {

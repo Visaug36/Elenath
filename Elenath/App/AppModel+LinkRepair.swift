@@ -133,6 +133,7 @@ extension AppModel {
                 }
                 let edits = LinkRewriter.edits(
                     forMoving: newPlace, notes: bodies, before: before.resolver, after: after.resolver)
+                var failures: [any Error] = []
                 for (place, noteEdits) in Dictionary(grouping: edits, by: \.note) {
                     guard let read = loaded[place], var text = read.text else { continue }
                     let old = text.body
@@ -145,9 +146,10 @@ extension AppModel {
                         }
                         rewritten.append(BodyChange(note: place, from: old, to: text.body))
                     } catch {
-                        model.report(error)
+                        failures.append(error)
                     }
                 }
+                model.report(failures)
             }
             await model.noteChanged(rewritten.map(\.note))
             return rewritten.isEmpty ? nil : replaceBodiesStep(rewritten.map(\.reversed))
@@ -160,6 +162,7 @@ extension AppModel {
         UndoableStep { model in
             guard let services = model.services else { return nil }
             var done: [BodyChange] = []
+            var failures: [any Error] = []
             for change in changes {
                 guard let read = try? await services.notes.read(change.note), var text = read.text,
                     text.body == change.from
@@ -171,9 +174,10 @@ extension AppModel {
                     }
                     done.append(change)
                 } catch {
-                    model.report(error)
+                    failures.append(error)
                 }
             }
+            model.report(failures)
             await model.noteChanged(done.map(\.note))
             return done.isEmpty ? nil : replaceBodiesStep(done.map(\.reversed))
         }

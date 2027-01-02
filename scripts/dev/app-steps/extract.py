@@ -22,6 +22,9 @@ TAKEN = [
         "calendarChangesOutside", "libraryChangesOutside", "spaceChangesOutside", "spaceIsSealedWhileUnreadable",
         "newerCalendarArrives", "jsonObject", "homeInFile", "setReadable", "holdWatcher", "releaseWatcher",
         "closeAlerts"]),
+    ("Elenath/App/DemoSelfCheck+Alerts.swift", "DemoSelfCheck", [
+        "alertsComeOneAfterAnother", "alertSays", "click", "noAlertComes", "openSheet", "openAlert", "alertViews",
+        "describeAlert"]),
 ]
 TYPES = [
     ("Elenath/App/AppModel+Notes.swift", "struct UndoableStep"),

@@ -43,6 +43,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Done in a space's sheet never does nothing without a word.** When the space's settings could be read only after its sheet
   had opened, your change is made all the same. When the space is gone, Elenath says so.
 - **A change that still waits when you open another library is never made in that one.**
+- **What goes wrong while a message is open gets a message of its own**, once you have closed the first one. You never heard
+  of it before: OK cleared both. When something can't be done for many notes, one message tells you why. The calendar's own
+  messages don't wait for each other yet.
 - **Changes in Finder are noticed after you open another library.** When something had changed right before, Elenath noticed
   nothing any more until you quit it.
 - **Moving the library waits until the calendar's file has been read**, so no empty calendar can stay behind in the old folder.

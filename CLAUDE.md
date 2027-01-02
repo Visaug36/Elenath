@@ -213,6 +213,14 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2m (2027-01-02): the main window shows one alert at a time, and the next one waits.**
+  - What goes wrong goes into one queue (`AppModel.alerts`). SwiftUI ignores what changes in an alert that is open, so a second
+    message used to be lost when OK cleared both.
+  - The next one comes when the window has had no sheet for a moment, because an alert's sheet goes later than `isPresented`
+    says. The queue looks again until the window is free: it never waits for a signal that might not come.
+  - An action that fails at many notes gives one alert, for the first failure.
+  - The calendar's alerts follow in 2p. So does what the check found: if SwiftUI never said that an alert was closed, every
+    later message would wait, so the queue will look at the window itself.
 - **Chunk 2g (2026-12-30): what was saved shows at once, and a change goes to the space that the user saw.**
   - When the library can't be read after a change, the app shows what the catalog holds in memory (`heldSnapshot()`). A seal
     is saved in the space's own file, so it counts from that moment, in the sidebar and the calendar.
@@ -844,6 +852,8 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
+- 2027-01-02: **Chunk 2m done** (793 core tests, 90 app steps). CI passed at `3f10d61` on macOS 27, everything up to 2g, the
+  crash check included. Next: 2p, 2o, 2c, then 3.
 - 2026-12-30: **Chunks 2n and 2g done** (793 core tests, 82 app steps). CI passed at `eaa65c0` on macOS 27, everything
   up to 2q, the crash check included. Next: 2m, 2p, 2o, 2c, then 3.
 - 2026-12-29: **Chunks 2l and 2q done** (790 core tests, 68 app steps).

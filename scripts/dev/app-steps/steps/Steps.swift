@@ -117,7 +117,7 @@ extension DemoSelfCheck {
         await model.lastStep?.value
         var changed = space
         changed.symbol = "star"
-        try check(model.operationError == nil, "the app said: \(model.operationError ?? "nothing")")
+        try check(reported == nil, "the app said: \(reported ?? "nothing")")
         try check(model.space(space.id) == changed, "the change wasn't made, or more was changed than that")
 
         // A new name is the folder's, so the settings aren't written again for it.
@@ -146,8 +146,8 @@ extension DemoSelfCheck {
         model.updateSpace(from: space, to: edited)
         await model.lastStep?.value
         try check(
-            model.operationError == "That space isn't there any more. It may have been moved or deleted in Finder.",
-            "the app said: \(model.operationError ?? "nothing")")
+            reported == "That space isn't there any more. It may have been moved or deleted in Finder.",
+            "the app said: \(reported ?? "nothing")")
         try await closeAlerts()
     }
 
@@ -168,8 +168,8 @@ extension DemoSelfCheck {
         model.updateSpace(from: space, to: edited)
         await model.lastStep?.value
         try check(
-            model.operationError == LibraryMessages.operationFailed(LibraryCatalogError.readOnly),
-            "after a refused change to a space the app said: \(model.operationError ?? "nothing")")
+            reported == LibraryMessages.operationFailed(LibraryCatalogError.readOnly),
+            "after a refused change to a space the app said: \(reported ?? "nothing")")
         let shown = model.spaces.first { $0.id == space.id }
         try check(shown?.isReadOnly == true, "the space can still be changed")
         try check(shown?.symbol == space.symbol, "the symbol that wasn't saved is still shown")
@@ -1165,6 +1165,8 @@ extension DemoSelfCheck {
     var libraryFile: URL { (model.rootURL ?? root).appending(path: ".elenath/library.json") }
     private var refused: String { CalendarMessages.saveFailed(DocumentStoreError.changedOnDisk) }
     var said: String { "the calendar said: \(calendar.saveError ?? "nothing")" }
+    /// What the app said it couldn't do.
+    var reported: String? { model.alerts.message(of: .operation) }
     /// The backups of events.json, and every safety copy.
     private var copiesOfTheCalendar: [URL] { [hiddenFolder.appending(path: "backups"), safetyDirectory] }
     private var placesOfTheCalendar: [URL] { [eventsFile] + copiesOfTheCalendar }

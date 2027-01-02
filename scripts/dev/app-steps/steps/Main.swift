@@ -9,7 +9,8 @@ import os
         let folder = URL(filePath: arguments[1], directoryHint: .isDirectory)
         let part = Int(arguments[3])!
         let parts = Int(arguments[4])!
-        let chosen = (calendarSteps + homeSteps).filter { arguments[2].isEmpty || $0.name.contains(arguments[2]) }
+        let chosen = (calendarSteps + homeSteps + alertSteps)
+            .filter { arguments[2].isEmpty || $0.name.contains(arguments[2]) }
             .enumerated().filter { $0.offset % parts == part }.map(\.element)
         var failed: [String] = []
         for (number, step) in chosen.enumerated() {
@@ -46,21 +47,24 @@ import os
         try await check.openLibrary(at: root)
 
         os.onError = nil
-        NSApp.windows[0].attachedSheet = nil
-        let alerts = Task { await showAlerts(of: model) }
+        check.mainWindow.open()
+        let alerts = Task { await showAlerts(of: calendar) }
         defer {
             // Nothing of this step goes on in the next one.
             model.closeLibrary()
             alerts.cancel()
+            check.mainWindow.close()
         }
         try await check.step(step.name) { try await step.body(check) }
+        let faults = check.mainWindow.faults
+        try check.check(faults.isEmpty, faults.joined(separator: "; "))
     }
 
-    /// An error opens a sheet, which stays open when the error is cleared: the harder of the two things that an alert
-    /// could do on a Mac.
-    @MainActor private static func showAlerts(of model: AppModel) async {
+    /// The calendar's own alert: a sheet that stays open when its error is cleared, the harder of the two things that
+    /// an alert could do on a Mac.
+    @MainActor private static func showAlerts(of calendar: CalendarModel) async {
         while !Task.isCancelled {
-            if model.calendar.saveError != nil || model.operationError != nil, NSApp.windows[0].attachedSheet == nil {
+            if calendar.saveError != nil, NSApp.windows[0].attachedSheet == nil {
                 NSApp.windows[0].attachedSheet = NSWindow()
             }
             try? await Task.sleep(for: .milliseconds(20))

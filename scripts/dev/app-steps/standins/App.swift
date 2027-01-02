@@ -1,5 +1,6 @@
 import ElenathCore
 import Foundation
+import Observation
 
 // The app's own types that are too much of a Mac, or too large, to be compiled here. extract.py adds the functions it
 // takes from the app to `AppModel` and `DemoSelfCheck`.
@@ -159,7 +160,7 @@ struct AppLog: Sendable {
         }
     }
     var librarySession = 0
-    var operationError: String?
+    let alerts = AlertQueue()
     var session: EditorSession?
     var undoManager: UndoManager?
     var stepsInFlight = 0
@@ -266,14 +267,106 @@ struct AppLog: Sendable {
     }
 }
 
+/// The main window with its alert: what `MainView` asks of the queue, and what SwiftUI and AppKit do with it, as far as
+/// Apple's pages tell. Where they don't, it is the harder way round: a sheet goes on closing when its window has let go
+/// of it, and an alert that is presented before that is over is never seen.
+@MainActor final class MainWindow {
+    private let alerts: AlertQueue
+    private let window = NSApp.windows[0]
+    /// The alert on the screen, also while it closes.
+    private var presented: AppAlert?
+    private var isDrawnOpen = false
+    private var isDrawnWaiting = false
+    private var looking: Task<Void, Never>?
+    /// How often it was opened. What changes isn't drawn for a window that was closed since.
+    private var opened = 0
+    /// What a user would have missed, or wondered at.
+    private(set) var faults: [String] = []
+
+    init(alerts: AlertQueue) { self.alerts = alerts }
+
+    func open() {
+        opened += 1
+        window.attachedSheet = nil
+        window.isVisible = true
+        (presented, isDrawnOpen, isDrawnWaiting) = (nil, false, false)
+        draw()
+    }
+
+    func close() {
+        window.isVisible = false
+        window.attachedSheet = nil
+        looking?.cancel()
+        alerts.windowClosed()
+    }
+
+    /// Like a view, it is drawn again when something that it read has changed.
+    private func draw() {
+        guard window.isVisible else { return }
+        let (alert, isOpen, wantsNext) = withObservationTracking {
+            (alerts.latest, alerts.isOpen, alerts.wantsNext)
+        } onChange: { [weak self, opened] in
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(10))
+                guard let self, self.opened == opened else { return }
+                self.draw()
+            }
+        }
+        if let presented, presented != alert { faults.append("the words of an alert changed: \(presented.message)") }
+        if isOpen, isDrawnOpen { faults.append("the window was drawn again under an alert") }
+        if isOpen != isDrawnOpen {
+            isDrawnOpen = isOpen
+            if isOpen, let alert { present(alert) } else { dismiss() }
+        }
+        if wantsNext != isDrawnWaiting {
+            isDrawnWaiting = wantsNext
+            looking?.cancel()
+            guard wantsNext else { return }
+            looking = Task { [alerts, window] in
+                await alerts.showWaiting { window.isVisible && window.attachedSheet == nil }
+            }
+        }
+    }
+
+    private func present(_ alert: AppAlert) {
+        guard presented == nil, window.attachedSheet == nil else {
+            faults.append("an alert was never seen: \(alert.message)")
+            return
+        }
+        presented = alert
+        let texts = [LibraryMessages.title(of: alert.kind), alert.message]
+        let buttons = alert.kind == .keptEdits ? ["Put Them Back", "Later"] : ["OK"]
+        let content = NSView()
+        content.subviews += texts.map { NSTextField(labelWithString: $0) }
+        content.subviews += buttons.map { title in NSButton(title: title) { [alerts] in alerts.close(alert) } }
+        let sheet = NSWindow()
+        sheet.contentView = content
+        window.attachedSheet = sheet
+    }
+
+    private func dismiss() {
+        guard presented != nil, let sheet = window.attachedSheet else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            if window.attachedSheet === sheet { window.attachedSheet = nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            presented = nil
+        }
+    }
+}
+
 @MainActor final class DemoSelfCheck {
     struct Failure: Error, CustomStringConvertible { var description: String }
 
     let model: AppModel
+    let mainWindow: MainWindow
     var currentStep = ""
     var safetyDirectory: URL { model.safetyDirectory }
 
-    init(model: AppModel) { self.model = model }
+    init(model: AppModel) {
+        self.model = model
+        mainWindow = MainWindow(alerts: model.alerts)
+    }
 
     /// Opens a library as the app does, instead of the one that is open.
     func openLibrary(at root: URL) async throws {

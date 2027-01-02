@@ -1,8 +1,8 @@
+import AppKit
 import ElenathCore
 import SwiftUI
 
-/// The main window's content: one screen per `LibraryState`, plus the alerts for a restored settings
-/// file, a folder that can't be used and something that couldn't be done.
+/// The main window's content: one screen per `LibraryState`, plus the alert for what Elenath has to tell.
 ///
 /// Until onboarding is done (`AppSettings.hasCompletedOnboarding`), `.needsFolder` shows onboarding's
 /// welcome and folder pages, and `.ready` its first-spaces page; afterwards they show `ChooseFolderView`
@@ -22,10 +22,7 @@ struct MainView: View {
     var body: some View {
         content
             .frame(minWidth: Metrics.windowMinimumWidth, minHeight: Metrics.windowMinimumHeight)
-            .modifier(RecoveryAlert())
-            .modifier(FolderErrorAlert())
-            .modifier(OperationErrorAlert())
-            .modifier(RecoveredEditsAlert())
+            .modifier(QueuedAlert())
             .modifier(CalendarAlerts())
             .onAppear {
                 model.undoManager = undoManager
@@ -141,75 +138,83 @@ private struct ReadOnlyBanner: View {
     }
 }
 
-/// When the library opens with edits kept in Recovery: offers to put them back where they were written.
-private struct RecoveredEditsAlert: ViewModifier {
+/// The alert that `AppModel.alerts` shows, with the title and the buttons of its kind. A button closes its alert before it
+/// does anything, so what goes wrong then gets the next one.
+private struct QueuedAlert: ViewModifier {
     @Environment(AppModel.self) private var model
+    @State private var window = WindowReference()
 
     func body(content: Content) -> some View {
-        let count = model.recoveredEdits.count
+        let alerts = model.alerts
+        let alert = alerts.latest
         let isPresented = Binding(
-            get: { !model.recoveredEdits.isEmpty },
-            set: { shown in
-                if !shown {
-                    model.postponeRecoveredEdits()
+            get: { alerts.isOpen },
+            set: { isOpen in
+                if !isOpen, let alert {
+                    alerts.close(alert)
                 }
             })
-        content.alert("Elenath kept edits it couldn't save", isPresented: isPresented) {
+        let title = alert.map { LibraryMessages.title(of: $0.kind) } ?? ""
+        content
+            .background {
+                WindowReader(reference: window)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+            .alert(Text(verbatim: title), isPresented: isPresented, presenting: alert) { alert in
+                buttons(of: alert)
+            } message: { alert in
+                Text(verbatim: alert.message)
+            }
+            .task(id: alerts.wantsNext) {
+                guard alerts.wantsNext else { return }
+                await alerts.showWaiting { window.isFree }
+            }
+            .onDisappear {
+                alerts.windowClosed()
+            }
+    }
+
+    @ViewBuilder private func buttons(of alert: AppAlert) -> some View {
+        switch alert.kind {
+        case .keptEdits:
             Button("Put Them Back") {
+                model.alerts.close(alert)
                 model.putRecoveredEditsBack()
             }
             Button("Later", role: .cancel) {
+                model.alerts.close(alert)
                 model.postponeRecoveredEdits()
             }
-        } message: {
-            Text(
-                "^[\(count) note](inflect: true) couldn't be saved before Elenath closed. The text is safe: put it back where it was written, the Inbox or its space, to look at it."
-            )
+        case .recovery, .folder, .operation:
+            Button("OK") {
+                model.alerts.close(alert)
+            }
         }
     }
 }
 
-private struct RecoveryAlert: ViewModifier {
-    @Environment(AppModel.self) private var model
+/// The window that an alert would open on.
+@MainActor private final class WindowReference {
+    weak var view: NSView?
 
-    func body(content: Content) -> some View {
-        @Bindable var alerts = model
-        let message = model.recoveryNotice
-        let isPresented = $alerts.showsRecoveryNotice
-        content.alert("Elenath looked after your library", isPresented: isPresented, presenting: message) { _ in
-            Button("OK") {}
-        } message: { message in
-            Text(verbatim: message)
-        }
+    /// Whether it is on the screen and has no sheet. `isPresented` can't tell: it is false before the sheet of an alert
+    /// is gone.
+    var isFree: Bool {
+        guard let window = view?.window else { return false }
+        return window.isVisible && window.attachedSheet == nil
     }
 }
 
-private struct FolderErrorAlert: ViewModifier {
-    @Environment(AppModel.self) private var model
+/// An empty view, only there to know its window.
+private struct WindowReader: NSViewRepresentable {
+    let reference: WindowReference
 
-    func body(content: Content) -> some View {
-        @Bindable var alerts = model
-        let message = model.folderError
-        let isPresented = $alerts.showsFolderError
-        content.alert("Elenath can't use that folder", isPresented: isPresented, presenting: message) { _ in
-            Button("OK") {}
-        } message: { message in
-            Text(verbatim: message)
-        }
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        reference.view = view
+        return view
     }
-}
 
-private struct OperationErrorAlert: ViewModifier {
-    @Environment(AppModel.self) private var model
-
-    func body(content: Content) -> some View {
-        @Bindable var alerts = model
-        let message = model.operationError
-        let isPresented = $alerts.showsOperationError
-        content.alert("That didn't work", isPresented: isPresented, presenting: message) { _ in
-            Button("OK") {}
-        } message: { message in
-            Text(verbatim: message)
-        }
-    }
+    func updateNSView(_ view: NSView, context: Context) {}
 }

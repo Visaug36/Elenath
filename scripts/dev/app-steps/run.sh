@@ -66,8 +66,8 @@ while IFS= read -r file; do
         file=$work/CalendarModel.swift
     fi
     files+=("$file")
-done < <(cd "$worktree" && ls Elenath/Calendar/Model/*.swift Elenath/App/{LibraryMessages,RetryDelays}.swift |
-    grep -v ClockMonitor)
+done < <(cd "$worktree" &&
+    ls Elenath/Calendar/Model/*.swift Elenath/App/{AlertQueue,LibraryMessages,RetryDelays}.swift | grep -v ClockMonitor)
 python3 -I "$here/extract.py" "$worktree" "$overlay" > "$work/Extracted.swift"
 swiftc -swift-version 6 -warnings-as-errors -parse-as-library -j "$jobs" -module-name Steps \
     -I "$products" -I "$work/core/Sources/SQLite3" -I "$work/os" \

@@ -4,18 +4,21 @@
 demo library, in about a minute once the core is built. It ends with 0 when every step passed. The settings it knows are at
 the top of the script.
 
-- **Real:** all of `ElenathCore`; `Elenath/Calendar/Model/*.swift` without `ClockMonitor.swift`; `LibraryMessages.swift`
-  and `RetryDelays.swift`; and what `extract.py` takes word for word out of `AppModel`, its extensions,
-  `NotificationsController` and `DemoSelfCheck` (its lists `TAKEN` and `TYPES`): what follows a report of the watcher, a
-  change to a space, a move of the library and some of the crash check's calendar steps, among others. `watch.py` gives
-  the calendar's model a disk that can be slow or fail, and lets the random orders see what it does. Its logic stays as
-  it is.
+- **Real:** all of `ElenathCore`; `Elenath/Calendar/Model/*.swift` without `ClockMonitor.swift`; `AlertQueue.swift`,
+  `LibraryMessages.swift` and `RetryDelays.swift`; and what `extract.py` takes word for word out of `AppModel`, its
+  extensions, `NotificationsController` and `DemoSelfCheck` (its lists `TAKEN` and `TYPES`): what follows a report of
+  the watcher, a change to a space, a move of the library and some of the crash check's steps, among others. `watch.py`
+  gives the calendar's model a disk that can be slow or fail, and lets the random orders see what it does. Its logic
+  stays as it is.
 - **Stand-ins:** `standins/os.swift` (logs are printed), `standins/Mac.swift` (AppKit, localized strings, an undo manager that
   only counts), `standins/App.swift` (the rest of `AppModel`, a watcher that looks at events.json and the spaces' settings
-  five times a second, the editor's session). An error opens a sheet that stays open until it is closed.
+  five times a second, the editor's session). `MainWindow` in there shows what is in the alert queue as SwiftUI would,
+  and a step fails when one of its alerts is never seen. An error of the calendar opens a sheet that stays open until it
+  is closed.
 - **It can't tell** whether Xcode compiles the app, or what SwiftUI, a real alert, Undo or macOS's file events do. CI does.
 
-**To add a step:** `steps/Steps.swift`, or `steps/HomeSteps.swift` for a subject's home. Each step gets a new demo library.
+**To add a step:** `steps/Steps.swift`, `steps/HomeSteps.swift` for a subject's home, or `steps/AlertSteps.swift` for
+the main window's alerts. Each step gets a new demo library.
 `os.onError` runs code between a save that was refused and what comes after it, `aroundSaves` while a home is being saved.
 
 **To run more of the app:** a whole file goes into `files` in `run.sh`, a function into `TAKEN`, a type into `TYPES`, and

@@ -308,8 +308,8 @@ extension DemoSelfCheck {
         model.updateSpace(from: space, to: edited)
         await model.lastStep?.value
         try check(
-            model.operationError == LibraryMessages.operationFailed(DocumentStoreError.changedOnDisk),
-            "after a refused change to a space the app said: \(model.operationError ?? "nothing")")
+            reported == LibraryMessages.operationFailed(DocumentStoreError.changedOnDisk),
+            "after a refused change to a space the app said: \(reported ?? "nothing")")
         let shown = model.spaces.first { $0.id == space.id }
         try check(shown?.color == .palette(color), "the color from outside isn't shown")
         try check(shown?.symbol == space.symbol, "the symbol that wasn't saved is still shown")
@@ -335,7 +335,7 @@ extension DemoSelfCheck {
         for (shown, edited) in [(space, sealed), (sealed, space)] {
             model.updateSpace(from: shown, to: edited)
             await model.lastStep?.value
-            try check(model.operationError == nil, "the app said: \(model.operationError ?? "nothing")")
+            try check(reported == nil, "the app said: \(reported ?? "nothing")")
             try check(model.space(space.id) == edited, "the sidebar shows the space as it was")
             try check(
                 calendar.reach.mayReadContent(of: event) != edited.isSealed, "the calendar has the space as it was")
@@ -398,9 +398,9 @@ extension DemoSelfCheck {
     /// Clears the errors, once they were checked, and waits for their alert to close: Elenath doesn't quit under one.
     private func closeAlerts() async throws {
         // An alert that is still opening gets there first.
-        try await settle(seconds: 0.5)
+        try await settle(seconds: 1)
         model.calendar.showsSaveError = false
-        model.operationError = nil
+        model.alerts.remove(.operation)
         try await settle(seconds: 1)
         for window in NSApp.windows {
             guard let sheet = window.attachedSheet else { continue }

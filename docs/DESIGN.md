@@ -202,10 +202,18 @@ All", and its folders and notes. A folder's page has the folder's name and the s
 
 VoiceOver reads a space row as "Uni, space" or "Red Cross, sealed space", and the Inbox as "Inbox, 3 items".
 
+**Alerts** come one after another, in the order things happened: what goes wrong while an alert is open gets one of its
+own once that is closed. One also waits for a sheet that is open, and for the window when it is closed. "That didn't
+work" is the title for something the user asked for, "Elenath can't use that folder" for a folder they chose, and
+"Elenath looked after your library" for a settings file that was restored or a space that was sealed because its
+settings couldn't be read. Each of these has OK. When many notes can't be saved for one action, one alert tells why the
+first one couldn't. The calendar's own alerts aren't among them.
+
 **Alerts about kept edits.** When the library opens with edits kept in Recovery: "Elenath kept edits it
-couldn't save" / "2 notes couldn't be saved before Elenath closed. The text is safe: put it in the Inbox to look
-at it." with Put Them in the Inbox (default) and Later. When a note closes with edits that couldn't go where it
-was, the "That didn't work" alert says where they went ("They are in the Inbox as “Plan (conflict …)”").
+couldn't save" / "2 notes couldn't be saved before Elenath closed. The text is safe: put it back where it was written,
+the Inbox or its space, to look at it." with Put Them Back (default) and Later. When a note closes with edits that
+couldn't go where it was, the "That didn't work" alert says where they went ("They are in “Inbox” as “Plan (conflict
+…)”").
 
 **When a settings file changed outside Elenath** while it couldn't be read, a change to the library or a space isn't
 saved over it. The sidebar shows the library as it is on the disk, and the "That didn't work" alert says "A settings

@@ -76,13 +76,8 @@ final class AppModel {
     let isDemo: Bool
     let timeSource: any TimeSource
 
-    /// Set after a settings file was restored, or a space was sealed because its settings couldn't be
-    /// read; the UI shows an alert, then sets nil.
-    var recoveryNotice: String? = nil
-    /// Why the folder the user just chose can't be used; the UI shows an alert, then sets nil.
-    var folderError: String? = nil
-    /// Why something the user asked for couldn't be done; the UI shows an alert, then sets nil.
-    var operationError: String? = nil
+    /// What the main window tells the user, one alert after another.
+    let alerts = AlertQueue()
     /// How the saved folder's bookmark resolved at launch, for the diagnostics report.
     private(set) var bookmarkStatus: String = "not used"
     /// While the library is being moved to another folder, nothing may change.
@@ -164,7 +159,7 @@ final class AppModel {
     /// Places Elenath's own steps just wrote to: a move the index sees there is Elenath's, not Finder's.
     @ObservationIgnored var ownChanges: [OwnChange] = []
     /// Edits that couldn't be saved before Elenath last closed, kept in its Recovery folder: an alert offers
-    /// to put them in the Inbox.
+    /// to put them back.
     var recoveredEdits: [RecoveryFolder.Copy] = []
     /// How many of Elenath's own steps are running. The watcher's changes wait for them, so a rename
     /// Elenath made is never taken for one made in Finder.
@@ -498,11 +493,19 @@ final class AppModel {
 
     /// Shows a failure to the user.
     func report(_ error: any Error) {
-        if error is CancellationError {
-            return
+        report([error])
+    }
+
+    /// Shows the first failure of an action that goes on after one. On a full disk every note fails, and the user
+    /// would have to close an alert for each.
+    func report(_ errors: [any Error]) {
+        let failures = errors.filter { !($0 is CancellationError) }
+        for failure in failures {
+            AppModel.log.error("An operation failed", private: String(describing: failure))
         }
-        AppModel.log.error("An operation failed", private: String(describing: error))
-        operationError = LibraryMessages.operationFailed(error)
+        if let first = failures.first {
+            alerts.add(AppAlert(kind: .operation, message: LibraryMessages.operationFailed(first)))
+        }
     }
 
     /// Shows the user why a change to the library failed. When a settings file was changed outside Elenath, the library
@@ -514,33 +517,6 @@ final class AppModel {
             await reloadSpaces()
         }
         report(error)
-    }
-
-    var showsRecoveryNotice: Bool {
-        get { recoveryNotice != nil }
-        set {
-            if !newValue {
-                recoveryNotice = nil
-            }
-        }
-    }
-
-    var showsFolderError: Bool {
-        get { folderError != nil }
-        set {
-            if !newValue {
-                folderError = nil
-            }
-        }
-    }
-
-    var showsOperationError: Bool {
-        get { operationError != nil }
-        set {
-            if !newValue {
-                operationError = nil
-            }
-        }
     }
 
     // MARK: - Spaces
@@ -602,7 +578,7 @@ final class AppModel {
             snapshot.recoveries,
             sealedByDefault: snapshot.sealedByDefault.compactMap { id in snapshot.spaces.first { $0.id == id }?.name })
         {
-            recoveryNotice = notice
+            alerts.add(AppAlert(kind: .recovery, message: notice))
         }
     }
 
@@ -664,6 +640,7 @@ final class AppModel {
         linkRepairOffers = [:]
         ownChanges = []
         recoveredEdits = []
+        alerts.remove(.keptEdits)
         closeSession()
         backgroundIndexing?.cancel()
         backgroundIndexing = nil
@@ -731,7 +708,7 @@ final class AppModel {
 
     private func openChosenFolder(_ chosen: URL, relocating: Bool) {
         guard !isDemo else {
-            folderError = LibraryMessages.demoCannotChangeFolder
+            alerts.add(AppAlert(kind: .folder, message: LibraryMessages.demoCannotChangeFolder))
             return
         }
         let previousState = state
@@ -745,7 +722,7 @@ final class AppModel {
             } catch {
                 guard generation == loadGeneration else { return }
                 AppModel.log.error("Could not use the chosen folder", private: String(describing: error))
-                folderError = LibraryMessages.cannotUseFolder(error)
+                alerts.add(AppAlert(kind: .folder, message: LibraryMessages.cannotUseFolder(error)))
                 if previousState == .ready || previousState == .loading {
                     retryLoadAfterFailedChoice()
                 } else {

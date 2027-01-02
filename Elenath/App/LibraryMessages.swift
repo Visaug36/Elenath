@@ -4,6 +4,18 @@ import Foundation
 /// The user-facing explanations `AppModel` puts in its states and alerts. Technical details go to the
 /// log, never here. Each sentence is its own localized string.
 enum LibraryMessages {
+    // MARK: - Alerts
+
+    /// The title of an alert.
+    static func title(of kind: AppAlert.Kind) -> String {
+        switch kind {
+        case .recovery: String(localized: "Elenath looked after your library")
+        case .keptEdits: String(localized: "Elenath kept edits it couldn't save")
+        case .folder: String(localized: "Elenath can't use that folder")
+        case .operation: String(localized: "That didn't work")
+        }
+    }
+
     // MARK: - Opening
 
     static var damaged: String {
@@ -86,6 +98,16 @@ enum LibraryMessages {
             sentences.append(String(localized: "Your notes themselves were not changed."))
         }
         return sentences.isEmpty ? nil : sentences.joined(separator: " ")
+    }
+
+    /// How many notes have edits in the Recovery folder. Foundation makes "1 note" or "2 notes" of the count only in an
+    /// attributed string.
+    static func keptEdits(_ count: Int) -> String {
+        let text = AttributedString(
+            localized:
+                "^[\(count) note](inflect: true) couldn't be saved before Elenath closed. The text is safe: put it back where it was written, the Inbox or its space, to look at it."
+        )
+        return String(text.characters)
     }
 
     // MARK: - Notes

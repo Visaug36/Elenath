@@ -573,7 +573,7 @@ extension DemoSelfCheck {
         model.didOpen(snapshot, catalog: catalog, root: other, safetyDirectory: safetyDirectory)
         end.finish()
         await model.lastStep?.value
-        try check(model.operationError == nil, "the app said: \(model.operationError ?? "nothing")")
+        try check(reported == nil, "the app said: \(reported ?? "nothing")")
         try check(model.spaces == snapshot.spaces, "the change was made in the other library")
         for root in [root, other] {
             let spaces = try await readLibrary(at: root).snapshot.spaces

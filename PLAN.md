@@ -60,8 +60,7 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2q.** No change of yours goes over a settings or calendar file that changed without Elenath having read it. (here, Mac)
 - [x] **2n.** A calendar that couldn't be opened opens by itself as soon as it can. Until now you had to quit Elenath and open it again. (Mac)
 - [x] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)
-- [ ] **2m.** What goes wrong while a message is open gets a message of its own. (Mac)
-  - Found by the check of 2k: today the second message is lost. The job: `plan/02m.md`.
+- [x] **2m.** What goes wrong while a message is open gets a message of its own. (Mac)
 - [ ] **2p.** The same for the calendar's messages. (Mac)
   - The job: `plan/02p.md`.
 - [ ] **2o.** A copy of a space that you made in Finder never takes the original's place. (here)
@@ -117,6 +116,8 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
   - SearchResultsView.swift (284-288), `Elenath/Localizable.xcstrings`, `docs/DESIGN.md`. Notes: views 5, piece 4.
 - [ ] **23.** Small wording and VoiceOver fixes, such as "1 spaces". (Mac)
   - JumpPanel.swift, NoteHeaderView.swift, NoteRows.swift (40), OnboardingView.swift (261), the filter capsules in SearchResultsView.swift, `Elenath/Localizable.xcstrings`. Notes: views 5, piece 7.
+  - The counts in the sheet that brings in an Ithil calendar (BringInIthilSheet.swift 315, 321 and 333): `String(localized:)` leaves `^[2 event](inflect: true)` as it is.
+    `LibraryMessages.keptEdits` shows how it works. Found while building 2m.
 - [ ] **24.** The link to a file you drop on a note always lands where you dropped it. (Mac)
   - `Elenath/Views/Editor/NoteTextView.swift` (438-449), EditorCoordinator. Notes: notes-import L6.
 - [ ] **25.** Quick Capture never makes the same note twice. (Mac)
@@ -305,3 +306,5 @@ Found while building, and small enough to wait until after 0.3.1 too:
 
 - a library file that is damaged while its safety copy can't be read for good (two faults at once) keeps the library closed.
   Elenath could offer its newest backup then (check of 2b).
+- "Make your change again" is said without a change of yours, when every copy of the calendar's file had vanished and another
+  version arrived before Elenath had saved the one on the screen again (check of 2l).

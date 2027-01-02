@@ -576,6 +576,7 @@ extension AppModel {
         }
         let edits = LinkRewriter.edits(forMoving: moves, notes: bodies, before: before.resolver, after: after.resolver)
         var changed: [NoteRef] = []
+        var failures: [any Error] = []
         for (note, noteEdits) in Dictionary(grouping: edits, by: \.note) {
             guard let read = loaded[note], var text = read.text else { continue }
             text.body = LinkRewriter.apply(noteEdits, to: text.body)
@@ -583,9 +584,10 @@ extension AppModel {
                 _ = try await services.notes.save(text, to: note, expecting: read.stamp)
                 changed.append(note)
             } catch {
-                report(error)
+                failures.append(error)
             }
         }
+        report(failures)
         return changed
     }
 

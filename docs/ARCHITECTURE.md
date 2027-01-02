@@ -1411,8 +1411,8 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   - *The version the store knew* is on the screen already, so it isn't taken in. The change that waited or was refused is
     saved, without a word.
   - *Nothing is there any more,* and the store started an empty calendar (`CalendarLoad.isNew`): the one that is shown
-    is all that is left, so it is saved in its place. The next reading sees to it when the store couldn't write the
-    empty one, and also when that got there all the same.
+    is all that is left, so it is saved in its place. When the store couldn't write the empty one, the next reading sees
+    to it, or this one when it reads once more, and also when the empty one got there all the same.
   - *It can't be read.* The change that waited is still saved, and the store looks at the file once more for it. One
     that was refused already stands, or this could go on forever. When the file is a newer version's that can't even
     be shown, the calendar can't be changed from then on, and the user is told why.

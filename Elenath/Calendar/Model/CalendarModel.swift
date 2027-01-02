@@ -1003,6 +1003,7 @@ final class CalendarModel {
             // a calendar in the folder it left.
             guard generation == loadGeneration || reading.unsaved != nil else { return }
             var failure: (any Error)?
+            var hasFailed = false
             var isLost = false
             var isInFile = false
             repeat {
@@ -1013,6 +1014,7 @@ final class CalendarModel {
                     failure = nil
                 } catch {
                     failure = error
+                    hasFailed = true
                 }
                 let isAnotherVersion = load.map { $0.isNewVersion && !$0.isNew } ?? false
                 guard generation == loadGeneration, session == librarySession else {
@@ -1060,7 +1062,9 @@ final class CalendarModel {
                 } else {
                     tell(.calendarNotSaved, CalendarMessages.changesStillOpen)
                 }
-            } else if isLost || reading.unsaved != nil || (failedBefore && failure == nil && !isInFile) {
+            } else if isLost || reading.unsaved != nil
+                || (failedBefore || hasFailed) && failure == nil && !isInFile
+            {
                 scheduleSave()
             }
             if let failure {

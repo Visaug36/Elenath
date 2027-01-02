@@ -213,6 +213,9 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2s (2027-01-02): a reading that reads once more remembers that an earlier try of it failed.** The calendar on the screen
+  is saved then, as after the next reading. An empty one could stay in the file until the next change, when every copy of
+  the calendar had vanished while Elenath was open.
 - **Chunk 2p (2027-01-02): the calendar's messages wait in the same queue, and each goes when its reason is over.**
   - A change or a home that isn't saved has Try Again. "Your change is gone" is an alert of its own, with OK only: it used to
     be lost behind an open "Elenath couldn't save your calendar".
@@ -860,8 +863,8 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
-- 2027-01-02: **Chunks 2m and 2p done** (793 core tests, 100 app steps). CI passed at `56ea70d` on macOS 27, everything up
-  to 2m, the crash check included. Next: 2s, 2o, 2c, then 3.
+- 2027-01-02: **Chunks 2m, 2p and 2s done** (793 core tests, 100 app steps). CI passed at `cd4e0fb` on macOS 27, everything
+  up to 2p, the crash check included. Next: 2o, 2c, then 3.
 - 2026-12-30: **Chunks 2n and 2g done** (793 core tests, 82 app steps). CI passed at `eaa65c0` on macOS 27, everything
   up to 2q, the crash check included. Next: 2m, 2p, 2o, 2c, then 3.
 - 2026-12-29: **Chunks 2l and 2q done** (790 core tests, 68 app steps).

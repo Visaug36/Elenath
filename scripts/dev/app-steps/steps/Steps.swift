@@ -1137,21 +1137,29 @@ extension DemoSelfCheck {
         try check(calendar.saveError == nil, said)
     }
 
-    /// The empty calendar got there, but the disk said it didn't. The next reading finds it, and it takes the place of
-    /// nothing.
+    /// The empty calendar got there, but the disk said it didn't. The next reading finds it, or the same one when there
+    /// was a report meanwhile, and it takes the place of nothing.
     func nothingLeftAndNoAnswer() async throws {
         try await holdWatcher()
         defer { releaseWatcher() }
         calendar.retryDelays.delays = [.milliseconds(50)]
         let shown = calendar.library
-        placesOfTheCalendar.forEach { try? FileManager.default.removeItem(at: $0) }
-        try await withoutAnswer { await calendar.reloadFromDisk()?.value }
-        try check(try eventsInFile().isEmpty, "the store didn't start an empty calendar")
-        try await waitFor("the calendar to be saved", seconds: 5) { (try? self.eventsInFile().isEmpty) == false }
-        try await calendarSaved()
-        try check(calendar.library == shown, "another calendar is shown")
-        try checkFileHoldsWhatIsShown()
-        try check(calendar.saveError == nil, said)
+        for isReported in [false, true] {
+            placesOfTheCalendar.forEach { try? FileManager.default.removeItem(at: $0) }
+            try await withoutAnswer {
+                orderDisk.holdNext(.write)
+                let reading = calendar.reloadFromDisk()
+                try await waitFor("the store to start an empty calendar", seconds: 5) { orderDisk.isHolding }
+                if isReported { calendar.reloadFromDisk() }
+                orderDisk.letGo()
+                await reading?.value
+            }
+            try await waitFor("the calendar to be saved", seconds: 5) { (try? self.eventsInFile().isEmpty) == false }
+            try await calendarSaved()
+            try check(calendar.library == shown, "another calendar is shown")
+            try checkFileHoldsWhatIsShown()
+            try check(calendar.saveError == nil, said)
+        }
     }
 
     func anotherCalendar() async throws {

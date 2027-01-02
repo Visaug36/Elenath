@@ -62,9 +62,8 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2g.** A space you seal is sealed in the calendar at once, and saving a space's settings never does nothing without a word. (here, Mac)
 - [x] **2m.** What goes wrong while a message is open gets a message of its own. (Mac)
 - [x] **2p.** The same for the calendar's messages. (Mac)
-- [ ] **2s.** When the calendar's file and all its copies are lost while Elenath is open, the calendar on your screen is always saved again. (here, Mac)
-  - Older, found while building 2p. `CalendarModel.read(from:after:)` reads once more when a report comes meanwhile, and forgets then that its first `load()` failed: when the empty
-    calendar that the store started got there all the same, it stays in the file until the next change. `nothingLeftAndNoAnswer` in the app steps, with a report while the store writes.
+- [x] **2s.** When the calendar's file and all its copies are lost while Elenath is open, the calendar on your screen is always saved again. (here, Mac)
+  - Older, found while building 2p.
 - [ ] **2o.** A copy of a space that you made in Finder never takes the original's place. (here)
   - It was part of 2c. The job: `plan/02o.md`.
 - [ ] **2c.** Elenath recognizes a space's folder even after you renamed it in Finder, also when its settings are damaged. (here)
@@ -311,3 +310,4 @@ Found while building, and small enough to wait until after 0.3.1 too:
 - "Make your change again" is said without a change of yours, when every copy of the calendar's file had vanished and another
   version arrived before Elenath had saved the one on the screen again (check of 2l), or when a change was saved although
   the disk said that it wasn't (22 of 7,200 random orders, 2p).
+- a message about the calendar that nobody has read yet is dropped when the library is moved at that moment (check of 2p).

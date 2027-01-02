@@ -44,12 +44,19 @@ public struct RecoveryReport: Hashable, Sendable {
     public var damagedFileMovedTo: URL?
     /// Whether the document isn't the copy as it was: `DocumentStore.load(restoring:)` changed it.
     public var wasChanged: Bool
+    /// Whether the document's id isn't the one the store knew, so that only a backup says it. A folder copied in Finder
+    /// has the backups of its original, so the id can be another document's.
+    public var hasGuessedID: Bool
 
-    public init(source: Source, recoveredSavedAt: Date?, damagedFileMovedTo: URL?, wasChanged: Bool = false) {
+    public init(
+        source: Source, recoveredSavedAt: Date?, damagedFileMovedTo: URL?, wasChanged: Bool = false,
+        hasGuessedID: Bool = false
+    ) {
         self.source = source
         self.recoveredSavedAt = recoveredSavedAt
         self.damagedFileMovedTo = damagedFileMovedTo
         self.wasChanged = wasChanged
+        self.hasGuessedID = hasGuessedID
     }
 }
 
@@ -166,9 +173,10 @@ public actor DocumentStore<Document: VersionedDocument> {
     /// from a backup before it is written, so that the file never holds what must not come back, even when nothing
     /// else can be written afterwards. A changed document goes to the safety copy too, like a save.
     ///
-    /// A folder copied in Finder has the backups of its original. So when no id was known and it comes from the newest
-    /// backup, it can be another document's, and so can the safety copy under it: what comes from that copy is changed
-    /// too, and nothing is written over it. Whoever makes sure of the id calls `writeSafetyCopy(of:)`.
+    /// A folder copied in Finder has the backups of its original. So an id that the store didn't know, and that only the
+    /// newest backup says, is a guess (`RecoveryReport.hasGuessedID`). It can be another document's, and so can the
+    /// safety copy under it: what comes from that copy is changed too, and nothing is written over it. Whoever makes sure
+    /// of the id calls `writeSafetyCopy(of:)`.
     ///
     /// Throws `missing` when there's nothing to load (or `owner` is missing), `unreadable` when
     /// the file is damaged and nothing could be recovered (it is then left untouched), `newerSchema` for a
@@ -216,8 +224,9 @@ public actor DocumentStore<Document: VersionedDocument> {
         }
         var restored = winner.decoded
         var data = winner.data
-        // Without a known id the safety copy was found by a backup's, and can be another document's.
-        if !winner.isSafetyCopy || knownDocumentID == nil {
+        let hasGuessedID = restored.document.documentID != knownDocumentID
+        // With a guessed id the safety copy was found by a backup's, and can be another document's.
+        if !winner.isSafetyCopy || hasGuessedID {
             change(&restored.document)
         }
         let wasChanged = restored.document != winner.decoded.document
@@ -236,10 +245,12 @@ public actor DocumentStore<Document: VersionedDocument> {
             }
         }
 
+        var knownID = knownDocumentID
         do {
             try fileSystem.createDirectory(at: metadataFolder)
             try fileSystem.writeAtomically(data, to: file)
-            if wasChanged, restored.document.documentID == knownDocumentID {
+            knownID = restored.document.documentID
+            if wasChanged, !hasGuessedID {
                 writeSafetyCopy(data, documentID: restored.document.documentID)
             }
         } catch {
@@ -247,8 +258,9 @@ public actor DocumentStore<Document: VersionedDocument> {
             log.error("Could not write the recovered file", private: String(describing: error))
         }
 
-        // Also when the write failed: then the file is still missing, or it is this version all the same.
-        adopt(restored.document.documentID, schemaVersion: restored.schemaVersion, version: data)
+        // Also when the write failed: then the file is still missing, or it is this version all the same. The id is only
+        // taken over with the file, or the next load would take a guess for the document's own.
+        adopt(knownID, schemaVersion: restored.schemaVersion, version: data)
         if winner.isSafetyCopy {
             log.notice("Recovered from the safety copy")
         } else {
@@ -256,7 +268,7 @@ public actor DocumentStore<Document: VersionedDocument> {
         }
         let report = RecoveryReport(
             source: winner.source, recoveredSavedAt: winner.decoded.savedAt, damagedFileMovedTo: damagedFileMovedTo,
-            wasChanged: wasChanged)
+            wasChanged: wasChanged, hasGuessedID: hasGuessedID)
         return DocumentLoad(document: restored.document, recovery: report, isNewVersion: true)
     }
 
@@ -348,7 +360,7 @@ public actor DocumentStore<Document: VersionedDocument> {
     // MARK: - Helpers
 
     /// The store knows the file, so a save may take its place. `version` is what was read from it or written there.
-    private func adopt(_ documentID: UUID, schemaVersion: Int, version: Data) {
+    private func adopt(_ documentID: UUID?, schemaVersion: Int, version: Data) {
         knownDocumentID = documentID
         loadedSchemaVersion = schemaVersion
         knownVersion = ContentHash.of(version)

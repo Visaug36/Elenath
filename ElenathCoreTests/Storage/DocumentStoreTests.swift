@@ -269,6 +269,35 @@ struct DocumentStoreTests {
         #expect(!TestFiles.exists(fixture.safety))
     }
 
+    /// A folder copied in Finder has the backups of its original, so an id that only they say can be another document's.
+    /// A store that took it for its own before a file has it would restore the original's safety copy as it is.
+    @Test func anIDFromABackupIsAGuessUntilTheFileHasIt() async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let document = try await Self.makeDocument(in: fixture)
+        try FileManager.default.removeItem(at: fixture.file)
+        let disk = FaultyFileSystem(failingWritesUnder: fixture.file)
+        let store = fixture.store(fileSystem: disk)
+        for allowedWrites in [0, 1] {
+            disk.allowWrites(allowedWrites)
+            let loaded = try await store.load { $0.spaces = [] }
+            #expect(loaded.recovery?.source == .safetyCopy(fixture.safetyCopy(of: document)))
+            #expect(loaded.recovery?.hasGuessedID == true)
+            #expect(loaded.document.spaces.isEmpty)
+            #expect(TestFiles.exists(fixture.file) == (allowedWrites == 1))
+        }
+
+        try FileManager.default.removeItem(at: fixture.file)
+        disk.allowWrites(1)
+        let loaded = try await store.load { $0.spaces = [] }
+        #expect(loaded.recovery?.hasGuessedID == false)
+        #expect(loaded.document == document)
+
+        // The store knows another id, which was never written.
+        try FileManager.default.removeItem(at: fixture.file)
+        #expect(try await fixture.store(knownID: UUID()).load().recovery?.hasGuessedID == true)
+    }
+
     @Test func undecodableCopiesAreSkipped() async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }

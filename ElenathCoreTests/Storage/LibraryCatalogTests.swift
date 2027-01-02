@@ -480,8 +480,10 @@ struct LibraryCatalogTests {
         try Self.expectSettings(of: uni, at: fixture.spaceFile("Uni"))
     }
 
-    /// On a Mac whose own safety copy is as old as the backup, and as open.
-    @Test func aRestoredSpaceStaysSealedWhenItsSettingsAreLostLater() async throws {
+    /// On a Mac whose own safety copy is as old as the backup, and as open. When the folder is on record there, the
+    /// library takes no writes as the space is restored, so only the safety copy can keep the seal.
+    @Test(arguments: [false, true])
+    func aRestoredSpaceStaysSealedWhenItsSettingsAreLostLater(isOnRecord: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         var uni = try await Self.makeDamagedUni(in: fixture)
@@ -494,8 +496,16 @@ struct LibraryCatalogTests {
         try FileManager.default.copyItem(
             at: backups.appending(component: try #require(TestFiles.names(in: backups).first)),
             to: safetyCopies.appending(component: "\(uni.id.rawValue.uuidString).json"))
+        let files = FaultyFileSystem(failingWritesUnder: fixture.root)
+        if isOnRecord {
+            try FileManager.default.copyItem(
+                at: fixture.safety.appending(components: library, "folders.json"),
+                to: safetyCopies.appending(component: "folders.json"))
+        } else {
+            files.allowWrites(.max)
+        }
 
-        #expect(try await fixture.catalog(safety: otherMac).open().spaces == [uni])
+        #expect(try await fixture.catalog(fileSystem: files, safety: otherMac).open().spaces == [uni])
         try FileManager.default.removeItem(at: fixture.space("Uni").appending(path: ".space"))
         #expect(try await fixture.catalog(safety: otherMac).open().spaces == [uni])
     }
@@ -1599,9 +1609,11 @@ struct LibraryCatalogTests {
 
     private static let copySettings = "Uni copy/.space/space.json"
 
-    /// "Uni", which was sealed for a while, and "Uni copy", made in Finder during that while or after it. The copy took
+    /// "Uni", which was sealed for a while, and its copy, made in Finder during that while or after it. The copy took
     /// Uni's backups along, so once its space.json is lost, the only id to be found in it is Uni's.
-    private static func makeCopiedUni(in fixture: Fixture, whileSealed: Bool) async throws -> Space {
+    private static func makeCopiedUni(
+        in fixture: Fixture, whileSealed: Bool, copyName: String = "Uni copy"
+    ) async throws -> Space {
         var uni = try await makeUni(in: fixture)
         let catalog = fixture.catalog()
         _ = try await catalog.open()
@@ -1610,7 +1622,7 @@ struct LibraryCatalogTests {
             uni.isSealed = isSealed
             try await catalog.update(uni)
             if isSealed == whileSealed {
-                try FileManager.default.copyItem(at: fixture.space("Uni"), to: fixture.space("Uni copy"))
+                try FileManager.default.copyItem(at: fixture.space("Uni"), to: fixture.space(copyName))
             }
         }
         return uni
@@ -1623,23 +1635,37 @@ struct LibraryCatalogTests {
             contentsOf: fixture.safety.appending(components: library, "\(space.id.rawValue.uuidString).json"))
     }
 
-    /// Checks that "Uni copy" comes back sealed with an id of its own, also after it lost its settings once more, and
-    /// that Uni keeps what it has, its safety copy byte for byte.
+    /// Uni as it is shown while its settings can't be read.
+    private static func standIn(for uni: Space) -> Space {
+        Space(id: uni.id, name: uni.name, isSealed: true)
+    }
+
+    /// Checks that the copy comes back sealed with an id of its own, also after it lost its settings once more, and
+    /// that Uni keeps what it has, its safety copy byte for byte. With `isUniRead` false, Uni's settings can't be read at
+    /// first, and then they can.
     private static func expectSealedCopy(
-        of uni: Space, in fixture: Fixture, sourceLocation: SourceLocation = #_sourceLocation
+        _ copyName: String = "Uni copy", of uni: Space, in fixture: Fixture, isUniRead: Bool = true,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let before = try safetyCopy(of: uni, in: fixture)
-        let opened = try await fixture.catalog().open()
+        let files = UnreadableFileSystem(base: fixture.fileSystem)
+        if !isUniRead { files.forbid(uniSettings) }
+        let shownUni = isUniRead ? uni : standIn(for: uni)
+        let opened = try await fixture.catalog(fileSystem: files).open()
         var copy = uni
         copy.id = try #require(opened.spaces.last, sourceLocation: sourceLocation).id
-        copy.name = "Uni copy"
+        copy.name = copyName
         copy.isSealed = true
         #expect(copy.id != uni.id, sourceLocation: sourceLocation)
-        #expect(opened.spaces == [uni, copy], sourceLocation: sourceLocation)
-        #expect(opened.sealedByDefault == [copy.id], sourceLocation: sourceLocation)
+        #expect(opened.spaces == [shownUni, copy], sourceLocation: sourceLocation)
+        #expect(
+            Set(opened.sealedByDefault) == (isUniRead ? [copy.id] : [uni.id, copy.id]), sourceLocation: sourceLocation)
         #expect(try safetyCopy(of: uni, in: fixture) == before, sourceLocation: sourceLocation)
+        #expect(
+            try await fixture.catalog(fileSystem: files).open().spaces == [shownUni, copy],
+            sourceLocation: sourceLocation)
         #expect(try await fixture.catalog().open().spaces == [uni, copy], sourceLocation: sourceLocation)
-        try FileManager.default.removeItem(at: fixture.space("Uni copy").appending(path: ".space"))
+        try FileManager.default.removeItem(at: fixture.space(copyName).appending(path: ".space"))
         #expect(try await fixture.catalog().open().spaces == [uni, copy], sourceLocation: sourceLocation)
         #expect(try safetyCopy(of: uni, in: fixture) == before, sourceLocation: sourceLocation)
     }
@@ -1659,27 +1685,74 @@ struct LibraryCatalogTests {
         try await Self.expectSealedCopy(of: uni, in: fixture)
     }
 
+    /// What keeps Elenath from seeing at once that the id is Uni's.
+    enum Obstacle: CaseIterable {
+        /// Uni's settings can't be read just now. Its folder is on record.
+        case uniIsUnread
+        /// No folder is on record.
+        case nothingIsRecorded
+    }
+
+    /// The copy has Uni's id by a guess, so it gives way, whichever of the two comes first.
+    @Test(arguments: Obstacle.allCases, ["Archive", "Uni copy"])
+    func aCopyThatLostItsSettingsNeverTakesUnisPlace(obstacle: Obstacle, copyName: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeCopiedUni(in: fixture, whileSealed: true, copyName: copyName)
+        try FileManager.default.removeItem(at: fixture.spaceFile(copyName))
+        if obstacle == .nothingIsRecorded {
+            let library = try #require(TestFiles.names(in: fixture.safety).first { !$0.hasSuffix(".json") })
+            try FileManager.default.removeItem(at: fixture.safety.appending(components: library, "folders.json"))
+        }
+        try await Self.expectSealedCopy(copyName, of: uni, in: fixture, isUniRead: obstacle != .uniIsUnread)
+    }
+
+    /// Nobody else has the id, so the folder is the space itself, renamed in Finder, or all that is left of it. Uni's
+    /// safety copy, which is open, isn't the copy's, also when that had an id of its own that was never written.
+    @Test(arguments: [false, true])
+    func aCopyWhoseOriginalIsGoneKeepsTheID(hadAnotherOnRecord: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        var copy = try await Self.makeCopiedUni(in: fixture, whileSealed: true)
+        copy.name = "Uni copy"
+        copy.isSealed = true
+        if hadAnotherOnRecord {
+            let fullDisk = FaultyFileSystem(failingWritesUnder: fixture.space("Uni copy"))
+            #expect(try await fixture.catalog(fileSystem: fullDisk).open().spaces.count == 2)
+        }
+        try FileManager.default.removeItem(at: fixture.space("Uni"))
+        for _ in 1...2 {
+            try FileManager.default.removeItem(at: fixture.spaceFile("Uni copy"))
+            #expect(try await fixture.catalog().open().spaces == [copy])
+            try Self.expectSettings(of: copy, at: fixture.spaceFile("Uni copy"))
+            #expect(try await fixture.catalog().open().spaces == [copy])
+        }
+    }
+
     /// The disk was full for the id of its own that the copy got. Elenath has it on record, the copy's backups have
     /// Uni's.
-    @Test func aCopyWhoseIDWasNeverWrittenLeavesUniItsSafetyCopy() async throws {
+    @Test(arguments: [false, true])
+    func aCopyWhoseIDWasNeverWrittenLeavesUniItsSafetyCopy(isUniRead: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         let uni = try await Self.makeCopiedUni(in: fixture, whileSealed: false)
         let fullDisk = FaultyFileSystem(failingWritesUnder: fixture.space("Uni copy"))
         #expect(try await fixture.catalog(fileSystem: fullDisk).open().spaces.count == 2)
         try fixture.write("{ damaged", to: Self.copySettings)
-        try await Self.expectSealedCopy(of: uni, in: fixture)
+        try await Self.expectSealedCopy(of: uni, in: fixture, isUniRead: isUniRead)
     }
 
-    /// The copy's settings couldn't be read at first, and are damaged by the time they are read for a change.
-    @Test(arguments: [false, true])
-    func aCopyReadLateIsSealedAndUniKeepsItsSafetyCopy(isRenamed: Bool) async throws {
+    /// The copy's settings couldn't be read at first, and are damaged by the time they are read for a change. Uni's
+    /// can be read, or they still can't.
+    @Test(arguments: [false, true], [false, true])
+    func aCopyReadLateIsSealedAndUniKeepsItsSafetyCopy(isRenamed: Bool, isUniRead: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.folder.remove() }
         let uni = try await Self.makeCopiedUni(in: fixture, whileSealed: true)
         let before = try Self.safetyCopy(of: uni, in: fixture)
         let files = UnreadableFileSystem(base: fixture.fileSystem)
         files.forbid(Self.copySettings)
+        if !isUniRead { files.forbid(Self.uniSettings) }
         let catalog = fixture.catalog(fileSystem: files)
         var shown = try #require(try await catalog.open().spaces.last)
         if isRenamed {
@@ -1696,8 +1769,73 @@ struct LibraryCatalogTests {
         copy.color = edited.color
         copy.isSealed = true
         #expect(try await catalog.update(edited, changedFrom: shown) == copy)
+        #expect(await catalog.spaces() == [isUniRead ? uni : Self.standIn(for: uni), copy])
         #expect(try Self.safetyCopy(of: uni, in: fixture) == before)
         #expect(try await fixture.catalog().open().spaces == [uni, copy])
+    }
+
+    /// The disk is full when the copy's settings are read for a change. The next try finds them damaged, with Uni's id
+    /// known from the first one: from Uni's safety copy, or from the copy's own file, which was good then.
+    @Test(arguments: [false, true])
+    func aCopyReadLateStaysSealedWhenTheDiskWasFull(isDamagedAtFirst: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeCopiedUni(in: fixture, whileSealed: true)
+        let before = try Self.safetyCopy(of: uni, in: fixture)
+        let fullDisk = FaultyFileSystem(failingWritesUnder: fixture.space("Uni copy"))
+        let files = UnreadableFileSystem(base: fullDisk)
+        files.forbid(Self.copySettings)
+        let catalog = fixture.catalog(fileSystem: files)
+        let shown = try #require(try await catalog.open().spaces.last)
+        files.allow(Self.copySettings)
+        if isDamagedAtFirst { try fixture.write("{ damaged", to: Self.copySettings) }
+
+        var edited = shown
+        edited.color = .palette(.rose)
+        await #expect(throws: CocoaError.self) { try await catalog.update(edited, changedFrom: shown) }
+        try fixture.write("{ damaged", to: Self.copySettings)
+        fullDisk.allowWrites(.max)
+        var copy = uni
+        copy.id = shown.id
+        copy.name = shown.name
+        copy.color = edited.color
+        copy.isSealed = true
+        #expect(try await catalog.update(edited, changedFrom: shown) == copy)
+        #expect(try Self.safetyCopy(of: uni, in: fixture) == before)
+        #expect(try await fixture.catalog().open().spaces == [uni, copy])
+    }
+
+    /// A change fails right after the copy's file was read, which says Uni's id: Uni's own settings can't be read either, or
+    /// Uni is gone and the disk is full. The next try finds the file damaged. Uni's safety copy, which is open, isn't the
+    /// copy's.
+    @Test(arguments: [false, true])
+    func aCopyStaysSealedWhenItsChangeFailedAfterItWasRead(isUniThere: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.folder.remove() }
+        let uni = try await Self.makeCopiedUni(in: fixture, whileSealed: true)
+        let before = try Self.safetyCopy(of: uni, in: fixture)
+        if !isUniThere { try FileManager.default.removeItem(at: fixture.space("Uni")) }
+        let fullDisk = FaultyFileSystem(failingWritesUnder: fixture.space("Uni copy"))
+        let files = UnreadableFileSystem(base: fullDisk)
+        files.forbid(Self.uniSettings)
+        files.forbid(Self.copySettings)
+        let catalog = fixture.catalog(fileSystem: files)
+        let shown = try #require(try await catalog.open().spaces.last)
+        files.allow(Self.copySettings)
+
+        var edited = shown
+        edited.color = .palette(.rose)
+        await #expect(throws: (any Error).self) { try await catalog.update(edited, changedFrom: shown) }
+        try fixture.write("{ damaged", to: Self.copySettings)
+        fullDisk.allowWrites(.max)
+        var copy = uni
+        copy.id = isUniThere ? shown.id : uni.id
+        copy.name = shown.name
+        copy.color = edited.color
+        copy.isSealed = true
+        #expect(try await catalog.update(edited, changedFrom: shown) == copy)
+        #expect(try await fixture.catalog().open().spaces == (isUniThere ? [uni, copy] : [copy]))
+        if isUniThere { #expect(try Self.safetyCopy(of: uni, in: fixture) == before) }
     }
 
     // MARK: - Homes of the calendar's subjects

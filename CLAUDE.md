@@ -213,6 +213,14 @@ A Windows or phone version, sync between devices, a different local language mod
 Keep this section current. Newest first.
 
 ### Decisions
+- **Chunk 2o (2027-01-02): an id that only a backup says is a guess, and gives way first.**
+  - A folder copied in Finder has the backups of its original. So a copy that lost its space.json gets an id of its own, whichever
+    folder comes first and whether the original could be read or not, and the original keeps its id and its safety copy.
+  - A store takes an id over only with a file that has it. When nobody else has a guessed id, it is kept: the folder is the
+    space itself, renamed in Finder, or all that is left of it.
+  - The check tried 27,000 random combinations. It found one more way in: a change that failed after the copy's settings were
+    read left the store with the original's id. The store goes back to the space's own id then. What else it found is in the
+    jobs of 2c and, as a chunk of its own, 4b: a sealed space that Finder is still copying.
 - **Chunk 2s (2027-01-02): a reading that reads once more remembers that an earlier try of it failed.** The calendar on the screen
   is saved then, as after the next reading. An empty one could stay in the file until the next change, when every copy of
   the calendar had vanished while Elenath was open.
@@ -863,8 +871,8 @@ Keep this section current. Newest first.
 - Planned for later, from the review for 0.3.0: reading PDFs and pictures in a process of their own (an XPC service), so a hostile file that crashes PDFKit or ImageIO can't take Elenath down (review A, 9; the attempt count already stops it from happening at every launch).
 
 ### Status
-- 2027-01-02: **Chunks 2m, 2p and 2s done** (793 core tests, 100 app steps). CI passed at `cd4e0fb` on macOS 27, everything
-  up to 2p, the crash check included. Next: 2o, 2c, then 3.
+- 2027-01-02: **Chunks 2m, 2p, 2s and 2o done** (798 core tests, 100 app steps). CI passed at `1f2c534` on macOS 27,
+  everything up to 2s, the crash check included. Next: 2c, then 3.
 - 2026-12-30: **Chunks 2n and 2g done** (793 core tests, 82 app steps). CI passed at `eaa65c0` on macOS 27, everything
   up to 2q, the crash check included. Next: 2m, 2p, 2o, 2c, then 3.
 - 2026-12-29: **Chunks 2l and 2q done** (790 core tests, 68 app steps).

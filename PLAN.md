@@ -64,8 +64,8 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
 - [x] **2p.** The same for the calendar's messages. (Mac)
 - [x] **2s.** When the calendar's file and all its copies are lost while Elenath is open, the calendar on your screen is always saved again. (here, Mac)
   - Older, found while building 2p.
-- [ ] **2o.** A copy of a space that you made in Finder never takes the original's place. (here)
-  - It was part of 2c. The job: `plan/02o.md`.
+- [x] **2o.** A copy of a space that you made in Finder never takes the original's place. (here)
+  - It was part of 2c.
 - [ ] **2c.** Elenath recognizes a space's folder even after you renamed it in Finder, also when its settings are damaged. (here)
   - Found while building 2a. The job: `plan/02c.md`. Before chunk 3, which changes the same record.
 - [ ] **3.** If the library folder can't be read for a moment, Elenath says so and forgets no space. (here, Mac)
@@ -74,6 +74,10 @@ Faults in 0.3.0 today. Most need something to go wrong first, such as a file tha
   - `ElenathCore/Storage/LibraryCatalog.swift` loadSpace (521-574), its tests, `ElenathCoreTests/Index/SealingLeakTests.swift`, `docs/FORMAT.md`. Sealed and pending while a known space is missing or library.json lists an id no folder has; an ordinary new folder on this Mac stays open. The iCloud rule comes with the iCloud part. Notes: links-rename 6.3, icloud-storage 3.5, app-core A4c.
 - [ ] **4a.** A space that was sealed never comes back open from an old copy of its settings. (here)
   - Found by the checks of 2a and 2e. The job: `plan/04a.md`.
+- [ ] **4b.** A sealed space that you copy in Finder while Elenath is open is never shown open, not even for a moment. (here, Mac)
+  - Older, found by the check of 2o. When Elenath looks before Finder has copied the hidden `.space` folder, the copy is a new folder without settings, so it becomes an open space and
+    its notes are indexed (`LibraryCatalog.loadSpace`). It can be held, as in chunk 4, until nothing has changed in it for some seconds. First a probe on CI: in which order, and with
+    which dates, does Finder copy a folder? An item that isn't finished is said to have a creation date of 24 January 1984.
 - [ ] **5.** A second calendar folder, such as iCloud's "Calendar 2", never becomes an open space. (here)
   - `ElenathCore/Storage/LibraryCatalog.swift`: a top-level folder holding `.ithil` is never adopted as a space; its tests, `ElenathCoreTests/Index/SealingLeakTests.swift`, `docs/FORMAT.md`. Notes: calendar 3.8.
 - [ ] **6.** A missing calendar file never becomes an empty calendar by itself. Elenath asks first. (here, Mac)

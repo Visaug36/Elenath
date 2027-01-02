@@ -125,6 +125,9 @@ public actor LibraryCatalog {
         /// file says. Its id is the one last recorded for its folder's name, or a new one. Nothing is written from it
         /// before its settings have been looked for again (`update(_:changedFrom:)`).
         var hasUnreadSettings = false
+        /// Only a backup says its id (`RecoveryReport.hasGuessedID`), which is then the id of the space it was copied from
+        /// in Finder, if there is one: `open()` gives this one another id when a second folder has it.
+        var hasGuessedID = false
 
         /// What to write into its space.json.
         var document: SpaceDocument {
@@ -223,6 +226,11 @@ public actor LibraryCatalog {
                     // renamed in Finder: the id stays with the space.json that says it.
                     otherGivesWay = other.hasUnreadSettings
                 }
+                if other.hasGuessedID != result.entry.hasGuessedID {
+                    // Only one has it by a backup, and a folder copied in Finder has the backups of its original. That
+                    // one is the original also when its settings can't be read.
+                    otherGivesWay = other.hasGuessedID
+                }
                 if otherGivesWay {
                     found[id] = nil
                     let moved = await giveNewIdentity(to: other)
@@ -241,9 +249,10 @@ public actor LibraryCatalog {
             }
         }
         // Who has which id is settled now, so every restored space gets its safety copy: the one there can be as old as
-        // the backup the space came from, and open. Only then is its folder recorded under the id.
-        for id in sealedByDefault {
-            if let entry = found[id], !entry.hasUnreadSettings {
+        // the backup the space came from, and open. With a guessed id it can also be a space's that is gone, and newer
+        // than the backup. Only then is its folder recorded under the id.
+        for (id, entry) in found where !entry.hasUnreadSettings {
+            if entry.hasGuessedID || sealedByDefault.contains(id) {
                 await entry.store.writeSafetyCopy(of: entry.document)
             }
         }
@@ -365,7 +374,8 @@ public actor LibraryCatalog {
     /// When the space's settings couldn't be read as the library opened, they are read first, and the change is
     /// made to them and not to the stand-in shown for them. While they still can't be read, this throws
     /// `DocumentStoreError.unavailable` and writes nothing. It does the same when they have the id of another
-    /// stand-in, which opening the library again settles. Afterwards the space has the id in its file.
+    /// stand-in, which opening the library again settles, unless only a backup says that id. Afterwards the space has
+    /// the id in its file, or keeps its own when another space has that one.
     ///
     /// Settings that aren't the version the catalog last read or wrote are never written over: this throws
     /// `DocumentStoreError.changedOnDisk` until `open()` has read them. With nothing changed, as after a rename, they are
@@ -380,11 +390,30 @@ public actor LibraryCatalog {
         let shown = shown ?? entry.space
         // What was shown tells whether there is a change. A stand-in can't: it is sealed whatever its file says.
         guard Self.document(of: edited) != Self.document(of: shown) else { return entry.space }
+        do {
+            try await save(&entry, changedFrom: shown, to: edited)
+        } catch {
+            // The space keeps the id it has. Its settings may have been read for this, and say the id of the space it was
+            // copied from. If the store went on with that one, the next try could bring back that space's safety copy.
+            await entry.store.goOn(as: edited.id.rawValue)
+            throw error
+        }
+        entries[edited.id] = nil
+        entries[entry.space.id] = entry
+        if entry.space.id != edited.id {
+            writeKnownFolders(of: library.id)
+        }
+        return entry.space
+    }
+
+    /// Saves a space with what differs between `shown` and `edited`, after reading its settings if they weren't read when
+    /// the library opened.
+    private func save(_ entry: inout Entry, changedFrom shown: Space, to edited: Space) async throws {
         var onDisk = entry.document
         if entry.hasUnreadSettings {
             if let load = try await readSettings(of: entry) {
                 onDisk = load.document
-                try take(load, into: &entry)
+                try await take(load, into: &entry)
             }
             entry.hasUnreadSettings = false
         }
@@ -395,12 +424,6 @@ public actor LibraryCatalog {
         try await entry.store.save(
             document, backingUpNewVersion: document.sealed != onDisk.sealed || document.id != onDisk.id)
         entry.space = Self.space(named: name, from: document, isReadOnly: false)
-        entries[edited.id] = nil
-        entries[document.id] = entry
-        if document.id != edited.id {
-            writeKnownFolders(of: library.id)
-        }
-        return entry.space
     }
 
     /// Renames a space's folder. The name is made safe first; a name already taken is refused. Links that
@@ -665,7 +688,9 @@ public actor LibraryCatalog {
             let load = try await loadSettings(from: store)
             let space = Self.space(named: folderName, from: load.document, isReadOnly: isReadOnly)
             return LoadedSpace(
-                entry: Entry(space: space, unknownKeys: load.document.unknownKeys, store: store),
+                entry: Entry(
+                    space: space, unknownKeys: load.document.unknownKeys, store: store,
+                    hasGuessedID: load.recovery?.hasGuessedID ?? false),
                 recovery: load.recovery, sealedByDefault: load.recovery?.wasChanged ?? false)
         } catch DocumentStoreError.missing where knownID == nil {
             // A folder Elenath has never seen: it becomes a space that mixes, like any new space.
@@ -723,15 +748,18 @@ public actor LibraryCatalog {
     }
 
     /// Puts the settings read late in the stand-in's place. Throws `unavailable` when their id is that of another
-    /// stand-in, which has it by its folder's name only: `open()` settles which folder an id belongs to.
-    private func take(_ load: DocumentLoad<SpaceDocument>, into entry: inout Entry) throws {
+    /// stand-in, which has it by its folder's name only: `open()` settles which folder an id belongs to. A guessed id
+    /// (`RecoveryReport.hasGuessedID`) is the other one's without that.
+    private func take(_ load: DocumentLoad<SpaceDocument>, into entry: inout Entry) async throws {
         var space = Self.space(named: entry.space.name, from: load.document, isReadOnly: false)
         if let other = entries[space.id], other.space.name != space.name {
-            guard !other.hasUnreadSettings else {
+            guard !other.hasUnreadSettings || load.recovery?.hasGuessedID == true else {
                 throw DocumentStoreError.unavailable("another space that wasn't read stands in under its id")
             }
-            // Another folder with the same id is the space this one was copied from in Finder.
+            // Another folder with the same id is the space this one was copied from in Finder. The safety copy under
+            // that id is the other's too, so the store must not know this one by it.
             space.id = entry.space.id
+            await entry.store.goOn(as: space.id.rawValue)
         }
         entry.space = space
         entry.unknownKeys = load.document.unknownKeys
@@ -742,6 +770,7 @@ public actor LibraryCatalog {
     private func giveNewIdentity(to entry: Entry) async -> Entry {
         var copy = entry
         copy.space.id = SpaceID()
+        copy.hasGuessedID = false
         await copy.store.goOn(as: copy.space.id.rawValue)
         if !isReadOnly, !copy.space.isReadOnly, !copy.hasUnreadSettings {
             do {

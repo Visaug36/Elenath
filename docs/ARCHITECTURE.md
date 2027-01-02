@@ -247,6 +247,7 @@ public struct RecoveryReport: Hashable, Sendable {
     public var recoveredSavedAt: Date?
     public var damagedFileMovedTo: URL?
     public var wasChanged: Bool                      // load(restoring:) changed what the copy held
+    public var hasGuessedID: Bool                    // the id isn't one the store knew: only a backup says it
 }
 public struct DocumentLoad<Document: VersionedDocument>: Sendable {
     public var document: Document
@@ -298,6 +299,10 @@ public enum LibraryPathClassifier {
   Finder has the backups of its original, so the id in the newest one, and the safety copy under it, can be another
   document's. What comes from that copy is changed too, and nothing is written over it until whoever settles the ids
   says so (`writeSafetyCopy(of:)`).
+- **An id that only a backup says is a guess** (`RecoveryReport.hasGuessedID`): the store knew none, or another one, as
+  for a copy whose own id couldn't be written. The store takes an id over only with a file that has it, one that it read
+  or wrote. When the write that restores a document fails, the next `load()` guesses again, and doesn't take the safety
+  copy under that id for its own.
 - **A file that can't be read just now isn't damaged.** Damage is bytes that were read and don't decode, or a
   link, a folder or a pipe in the file's place, which certainly holds no settings (a link itself is set aside,
   and what it points at is never read or touched). When reading a file fails (a disk error, no permission, a file
@@ -403,14 +408,20 @@ public enum LibraryCatalogError: Error, Equatable, Sendable {
   can be older than the last sealing. So it stays sealed when nothing more can be written, in a read-only library
   too, and when its settings are only read for a change. `sealedByDefault` lists it if the backup had it unsealed.
   The same goes for a space that comes from a safety copy while its folder isn't on record: the copy can be another
-  space's. When `open()` has settled who has which id, it writes the safety copies of the restored spaces in that list,
-  never of a stand-in, and only then records the folders.
+  space's. When `open()` has settled who has which id, it writes the safety copies of the restored spaces in that list
+  and of those that keep a guessed id (below), never of a stand-in, and only then records the folders.
 - **Two folders with one id.** A stand-in for settings that weren't read has the id recorded for its folder's name,
   and folders can have been renamed in Finder since. So a space that was read keeps its id over a stand-in,
   whichever comes first. The stand-in gets another id, which `open()` writes into folders.json and into no
   space.json. Of two that were read (a folder copied in Finder), the one Elenath knew keeps the id, and the other
   gets a new one in its space.json. Only `open()` settles this: `update(_:changedFrom:)` throws `unavailable`,
   writing nothing, when the settings it reads have the id of another stand-in.
+- **A guessed id gives way first** (`RecoveryReport.hasGuessedID`), whichever folder comes first, and whether the other
+  one was read, restored or stands in. A folder copied in Finder that lost its space.json has only the backups of its
+  original. So it gets an id of its own in its space.json, and the original keeps its id and its safety copy.
+  `update(_:changedFrom:)` doesn't throw then: the space keeps the id it stands in with. When nobody else has the id, it is
+  kept, because the folder is the space itself, renamed in Finder, or all that is left of it. And when a change fails, the
+  space's store goes on with the id that the space has, whatever id it read for the change.
 - **A new space is in library.json before it has a folder.** `createSpace` saves the order with the new id first. When
   that throws, nothing was made and nothing in memory changed, so the space can be made again under the same name. An
   id without a folder does no harm there: a space in the Trash keeps its place the same way.

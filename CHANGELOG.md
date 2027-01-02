@@ -53,8 +53,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Moving the library waits until the calendar's file has been read**, so no empty calendar can stay behind in the old folder.
 - **If the calendar's file and all its backups vanish while Elenath is open**, the calendar on your screen is saved again. An
   empty one used to stay in its place.
-- **A copy of a sealed space, made in Finder, stays sealed when its settings are lost.** They used to come back from the
-  original's, which may be open by now.
+- **A copy of a sealed space, made in Finder, stays sealed when its settings are lost, and never takes the original's place.**
+  They used to come back from the original's, which may be open by now, and the original's subjects could end up at the copy.
 - **A new space that can't be finished never shows up.** Its folder used to stay when only its settings couldn't be saved, and
   it came back as a space that mixes, even when you had asked for a sealed one. Now nothing is left behind, and you can make
   the space again under the same name.

@@ -13,8 +13,7 @@ the top of the script.
 - **Stand-ins:** `standins/os.swift` (logs are printed), `standins/Mac.swift` (AppKit, localized strings, an undo manager that
   only counts), `standins/App.swift` (the rest of `AppModel`, a watcher that looks at events.json and the spaces' settings
   five times a second, the editor's session). `MainWindow` in there shows what is in the alert queue as SwiftUI would,
-  and a step fails when one of its alerts is never seen. An error of the calendar opens a sheet that stays open until it
-  is closed.
+  and a step fails when one of its alerts is never seen.
 - **It can't tell** whether Xcode compiles the app, or what SwiftUI, a real alert, Undo or macOS's file events do. CI does.
 
 **To add a step:** `steps/Steps.swift`, `steps/HomeSteps.swift` for a subject's home, or `steps/AlertSteps.swift` for

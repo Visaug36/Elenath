@@ -13,10 +13,32 @@ struct AppAlert: Equatable {
         case folder
         /// Something the user asked for couldn't be done.
         case operation
+        /// The calendar came back from a backup or the safety copy.
+        case calendarRestored
+        /// The calendar was lost, with nothing to bring it back from, and an empty one was started.
+        case calendarStartedOver
+        /// A change to the calendar isn't saved yet.
+        case calendarNotSaved
+        /// The home of a subject isn't saved yet. It is in another file than the calendar.
+        case homeNotSaved
+        /// A change to the calendar is gone, or can never be saved, because another version took its place.
+        case changeGone
+        /// Something went wrong with an event's files or its folder.
+        case files
     }
 
     let kind: Kind
     let message: String
+}
+
+/// What the window that alerts open on looks like.
+enum AlertWindow {
+    /// It isn't on the screen: closed, hidden or in the Dock.
+    case away
+    /// It is on the screen, without a sheet.
+    case free
+    /// It is on the screen with a sheet, an alert's or another one.
+    case covered
 }
 
 /// The main window's alerts, one after another. SwiftUI ignores what changes in an alert that is open, so whatever else
@@ -34,9 +56,9 @@ final class AlertQueue {
     /// The alert on the screen. Another one never takes its place while it is open.
     var shown: AppAlert? { isOpen ? latest : nil }
 
-    /// Whether `showWaiting(whenFree:)` has something to do. What waits is looked at only while no alert is open: the
-    /// window isn't drawn again under one when something is added.
-    var wantsNext: Bool { !isOpen && !waiting.isEmpty }
+    /// Whether an alert is open or waits, and `showWaiting(on:)` has something to do. What waits is looked at only
+    /// while none is open: the window isn't drawn again under one when something is added.
+    var hasAlerts: Bool { isOpen || !waiting.isEmpty }
 
     /// Shows an alert once the ones before it are closed. The same one isn't there twice.
     func add(_ alert: AppAlert) {
@@ -50,10 +72,13 @@ final class AlertQueue {
         isOpen = false
     }
 
-    /// What the alerts of this kind say is over: none of them comes any more, and an open one closes.
-    func remove(_ kind: AppAlert.Kind) {
-        waiting.removeAll { $0.kind == kind }
-        if shown?.kind == kind {
+    /// What the alerts of these kinds say is over: none of them comes any more, and an open one closes. The calendar
+    /// calls this at every save, so the window isn't drawn again when nothing was taken away.
+    func remove(_ kinds: AppAlert.Kind...) {
+        if waiting.contains(where: { kinds.contains($0.kind) }) {
+            waiting.removeAll { kinds.contains($0.kind) }
+        }
+        if let shown, kinds.contains(shown.kind) {
             isOpen = false
         }
     }
@@ -73,19 +98,32 @@ final class AlertQueue {
         return waiting.first { $0.kind == kind }?.message
     }
 
-    /// Shows what waits, one alert at a time, until it is cancelled. `isFree` tells whether the window is on the screen
-    /// and has no sheet. It has to be free for a whole pause: the sheet of the alert before is gone then, and SwiftUI
-    /// has drawn the window without an alert, or it wouldn't present another one.
-    func showWaiting(whenFree isFree: @MainActor () -> Bool) async {
+    /// Shows what waits, one alert at a time, until it is cancelled. It looks at the window again and again, and does
+    /// something only when that was free for a whole pause:
+    /// - *No alert is open:* the next one comes. The sheet of the one before is gone then, and SwiftUI has drawn the
+    ///   window without an alert, or it wouldn't present another one.
+    /// - *One is open, and its sheet was there:* it was closed, and SwiftUI didn't say so. It counts as closed, or no
+    ///   other alert would ever come.
+    func showWaiting(on window: @MainActor () -> AlertWindow) async {
+        var before = (isFree: false, isOpen: false)
+        var hadSheet = false
         do {
             while true {
-                if wantsNext, isFree() {
-                    try await Task.sleep(for: AlertQueue.pause)
-                    if wantsNext, isFree() {
+                let look = window()
+                let now = (isFree: look == .free, isOpen: isOpen)
+                if isOpen, look == .covered {
+                    hadSheet = true
+                }
+                if now.isFree, now == before {
+                    if isOpen, hadSheet {
+                        isOpen = false
+                    } else if !isOpen, !waiting.isEmpty {
                         latest = waiting.removeFirst()
                         isOpen = true
+                        hadSheet = false
                     }
                 }
+                before = now
                 try await Task.sleep(for: AlertQueue.pause)
             }
         } catch {}

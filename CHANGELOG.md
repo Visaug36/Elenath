@@ -44,8 +44,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   had opened, your change is made all the same. When the space is gone, Elenath says so.
 - **A change that still waits when you open another library is never made in that one.**
 - **What goes wrong while a message is open gets a message of its own**, once you have closed the first one. You never heard
-  of it before: OK cleared both. When something can't be done for many notes, one message tells you why. The calendar's own
-  messages don't wait for each other yet.
+  of it before: OK cleared both. When something can't be done for many notes, one message tells you why.
+- **The calendar's messages wait their turn, too, and close by themselves when they are over.** When your calendar changed
+  outside Elenath while "Elenath couldn't save your calendar" was open, nobody told you that your change was gone. Now that
+  message closes, and the next one asks you to make your change again. It also closes when your change was saved after all.
 - **Changes in Finder are noticed after you open another library.** When something had changed right before, Elenath noticed
   nothing any more until you quit it.
 - **Moving the library waits until the calendar's file has been read**, so no empty calendar can stay behind in the old folder.

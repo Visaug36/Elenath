@@ -58,6 +58,8 @@ final class DemoSelfCheck {
                 try await self.spaceIsSealedWhileUnreadable()
             }
             try await step("alerts come one after another") { try await self.alertsComeOneAfterAnother() }
+            try await step("files can't be added while an alert is open") { try await self.filesFailUnderAlert() }
+            try await step("a change to the calendar is tried again") { try await self.calendarChangeIsTriedAgain() }
             // Last, since the calendar can't be changed afterwards.
             try await step("a calendar from a newer version arrives") { try await self.newerCalendarArrives() }
         } catch {

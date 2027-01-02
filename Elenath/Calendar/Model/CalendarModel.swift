@@ -51,19 +51,8 @@ final class CalendarModel {
     /// The calendar is shown, never changed: events.json is from a newer version, or the library is
     /// read-only.
     private(set) var isReadOnly = false
-    /// Set after a recovery; the UI shows an alert, then sets nil.
-    var recoveryNotice: RecoveryReport? = nil
-    /// Set when events.json was lost with nothing to bring it back from and an empty calendar started;
-    /// the UI shows an alert, then sets false.
-    var startedOverLostFile = false
-    /// Why changes aren't saved. One alert shows both, because the calendar and its settings are in two files, and neither
-    /// failure hides the other.
-    var saveError: String? {
-        let messages = [calendarSaveError, settingsSaveError].compactMap { $0 }
-        return messages.isEmpty ? nil : messages.joined(separator: "\n\n")
-    }
-    private var calendarSaveError: String? = nil
-    private var settingsSaveError: String? = nil
+    /// The main window's alerts. What the calendar tells the user waits there for its turn, and goes when it is over.
+    let alerts: AlertQueue
     /// The calendar's folder (`<library>/Calendar`), while `.ready`.
     private(set) var rootURL: URL? = nil
     let isDemo: Bool
@@ -220,7 +209,7 @@ final class CalendarModel {
     /// dragging the color picker) become one Undo step.
     @ObservationIgnored private var lastSubjectEdit: SubjectEditUndo?
 
-    init(options: LaunchOptions, settings: AppSettings, defaults: UserDefaults) {
+    init(options: LaunchOptions, settings: AppSettings, defaults: UserDefaults, alerts: AlertQueue) {
         let timeSource = options.timeSource
         let now = timeSource.now
         let math = CalendarMath(timeZone: .current, firstWeekday: settings.effectiveFirstWeekday)
@@ -228,6 +217,7 @@ final class CalendarModel {
         self.isDemo = options.isDemo
         self.settings = settings
         self.defaults = defaults
+        self.alerts = alerts
         self.timeSource = timeSource
         self.now = now
         self.math = math
@@ -710,32 +700,19 @@ final class CalendarModel {
         }
     }
 
-    /// Saves the current library again, after a failed save, and the settings that aren't saved yet.
+    /// Saves the settings and the change to the calendar that aren't saved yet. What fails again is said again. A
+    /// calendar that is saved, or on its way, isn't saved once more: if that were refused, the user would hear that a
+    /// change is gone.
     func retrySave() {
-        showsSaveError = false
+        alerts.remove(.calendarNotSaved, .homeNotSaved)
         tellsOfUnsavedSettings = true
         saveChangedSettings()
-        guard canEdit else { return }
+        guard canEdit, changeStands, !isSavingCalendar else { return }
         scheduleSave()
     }
 
-    var showsRecoveryNotice: Bool {
-        get { recoveryNotice != nil }
-        set {
-            if !newValue {
-                recoveryNotice = nil
-            }
-        }
-    }
-
-    var showsSaveError: Bool {
-        get { saveError != nil }
-        set {
-            if !newValue {
-                calendarSaveError = nil
-                settingsSaveError = nil
-            }
-        }
+    private func tell(_ kind: AppAlert.Kind, _ message: String) {
+        alerts.add(AppAlert(kind: kind, message: message))
     }
 
     // MARK: - Change observers
@@ -797,11 +774,14 @@ final class CalendarModel {
             changeStands = error != nil
         }
         if let error {
-            calendarSaveError = CalendarMessages.saveFailed(error)
+            tell(.calendarNotSaved, CalendarMessages.saveFailed(error))
             if CalendarMessages.isUnavailable(error) {
                 lastReadingFailed = true
                 readAfterWait()
             }
+        } else {
+            // It held all of the calendar, so it took along what couldn't be saved before.
+            alerts.remove(.calendarNotSaved)
         }
         readIfDue()
     }
@@ -821,7 +801,7 @@ final class CalendarModel {
     /// library; in a read-only library the calendar is read-only too.
     func open(libraryRoot: URL, libraryID: LibraryID, safetyDirectory: URL, snapshot: LibrarySnapshot) {
         loadGeneration += 1
-        showsSaveError = false
+        alerts.remove(.calendarRestored, .calendarStartedOver, .calendarNotSaved, .homeNotSaved, .changeGone)
         state = .loading
         spaces = snapshot.spaces
         openSettings(snapshot.calendarSettings, libraryID: libraryID)
@@ -1074,8 +1054,12 @@ final class CalendarModel {
                     // From a newer version, and it can't even be shown.
                     becomeReadOnly()
                 }
-                calendarSaveError =
-                    isReadOnly ? CalendarMessages.saveFailed(refusal) : CalendarMessages.changesStillOpen
+                if isReadOnly {
+                    alerts.remove(.calendarNotSaved)
+                    tell(.changeGone, CalendarMessages.saveFailed(refusal))
+                } else {
+                    tell(.calendarNotSaved, CalendarMessages.changesStillOpen)
+                }
             } else if isLost || reading.unsaved != nil || (failedBefore && failure == nil && !isInFile) {
                 scheduleSave()
             }
@@ -1094,10 +1078,13 @@ final class CalendarModel {
     /// When it takes the place of a change that isn't saved, the user hears of it.
     private func takeIn(_ load: CalendarLoad) {
         let isShown = load.document == library
+        // A change that couldn't be saved is in the file after all, or it is gone.
+        alerts.remove(.calendarNotSaved)
         if changeStands || isSavingCalendar, !isShown {
             // In a calendar from a newer version, the change can't be made again.
-            calendarSaveError = CalendarMessages.saveFailed(
-                load.isReadOnly ? DocumentStoreError.readOnly : .changedOnDisk)
+            tell(
+                .changeGone,
+                CalendarMessages.saveFailed(load.isReadOnly ? DocumentStoreError.readOnly : .changedOnDisk))
         }
         changeStands = false
         lastFinishedSaveNumber = saveNumber
@@ -1106,7 +1093,7 @@ final class CalendarModel {
         }
         // A file recovered from a backup is said, as at open.
         if let recovery = load.recovery {
-            recoveryNotice = recovery
+            tell(.calendarRestored, CalendarMessages.recovery(recovery))
         }
         guard !isShown else { return }
         logger.notice("events.json changed outside Elenath; showing the new version")
@@ -1182,8 +1169,12 @@ final class CalendarModel {
         changeStands = false
         isReadOnly = load.isReadOnly
         rootURL = store.folder
-        recoveryNotice = load.recovery
-        startedOverLostFile = load.startedOverLostFile
+        if let recovery = load.recovery {
+            tell(.calendarRestored, CalendarMessages.recovery(recovery))
+        }
+        if load.startedOverLostFile {
+            tell(.calendarStartedOver, CalendarMessages.startedOverLostFile)
+        }
         selectedOccurrenceID = nil
         pendingEditorOccurrenceID = nil
         // Undo steps hold snapshots of the calendar that was open before.
@@ -1249,10 +1240,13 @@ final class CalendarModel {
         if shown != calendarSettings {
             calendarSettings = shown
         }
+        if calendarSettings == savedSettings { alerts.remove(.homeNotSaved) }
     }
 
     private func changeSettings(to updated: CalendarSettings) {
         calendarSettings = updated
+        // The user can have taken back what couldn't be saved.
+        if calendarSettings == savedSettings { alerts.remove(.homeNotSaved) }
         tellsOfUnsavedSettings = true
         saveChangedSettings()
     }
@@ -1301,7 +1295,7 @@ final class CalendarModel {
         logger.error("Could not save the calendar settings: \(reason, privacy: .private)")
         guard tellsOfUnsavedSettings, calendarSettings != savedSettings else { return }
         tellsOfUnsavedSettings = false
-        settingsSaveError = CalendarMessages.settingsSaveFailed(error)
+        tell(.homeNotSaved, CalendarMessages.settingsSaveFailed(error))
     }
 
     // MARK: - Clock

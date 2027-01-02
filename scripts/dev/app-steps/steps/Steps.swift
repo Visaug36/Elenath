@@ -38,6 +38,7 @@ struct Step {
     Step(name: "the file is read again by itself") { try await $0.readAgainByItself() },
     Step(name: "a change is saved once the file can be read") { try await $0.savedOnceReadable() },
     Step(name: "another version comes during a save that fails") { try await $0.otherVersionDuringFailedSave() },
+    Step(name: "a change is tried again while it is on its way to the file") { try await $0.triedAgainWhileSaving() },
     Step(name: "a change is made before another version is reported") { try await $0.changeBeforeReport() },
     Step(name: "a change is made after another version was reported") { try await $0.changeAfterReport() },
     Step(name: "a save can't look at the file, and a reading can") { try await $0.lookFails() },
@@ -344,7 +345,10 @@ extension DemoSelfCheck {
     func newerCannotBeShown() async throws {
         try await holdWatcher()
         defer { releaseWatcher() }
-        let newer = try await calendarNobodyRead {
+        // Nobody can try again with this one any more.
+        _ = try await addWhileUnreadable()
+        try setReadable(true, eventsFile)
+        let newer = try changeOutside {
             $0["schemaVersion"] = CalendarDocument.currentSchemaVersion + 1
             $0["events"] = "in another form"
         }
@@ -467,7 +471,6 @@ extension DemoSelfCheck {
         }
         try await calendarSaved()
         try checkFileHoldsWhatIsShown()
-        try await closeAlerts()
         try check(calendar.saveError == nil, said)
 
         _ = try await addWhileUnreadable()
@@ -493,6 +496,28 @@ extension DemoSelfCheck {
         try await otherVersionShown()
         // Only by the save of the change that is made again, which looks at the file first.
         try await checkReadings(1, seconds: 0.2) { try await self.checkMadeAgain(in: changed) }
+    }
+
+    /// The save on its way holds all of the calendar, so there is nothing left to save after it. Another one would
+    /// meet the version from outside, and the user would hear that a change is gone, though that version was made with
+    /// it.
+    func triedAgainWhileSaving() async throws {
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        _ = try await addWhileUnwritable()
+        try setWritable(true, hiddenFolder)
+        orderDisk.holdNext(.write)
+        defer { orderDisk.letGo() }
+        addEvent("On its way")
+        try await waitFor("the save", seconds: 5) { orderDisk.isHolding }
+        calendar.retrySave()
+        _ = try changeOutside(keeping(2))
+        orderDisk.letGo()
+        try await calendarSaved()
+        try check(calendar.saveError == nil, said)
+        await calendar.reloadFromDisk()?.value
+        try await otherVersionShown()
+        try check(calendar.saveError == nil, said)
     }
 
     /// Nothing has said yet that the file changed. The change doesn't go over that version unseen.
@@ -530,15 +555,17 @@ extension DemoSelfCheck {
         addEvent("Saved before")
         try await waitFor("the first save", seconds: 5) { orderDisk.isHolding }
         calendar.reloadFromDisk()
-        addEvent("Saved once the file can be read")
+        let event = addEvent("Saved once the file can be read")
         let file = eventsFile
         try setReadable(false, file)
         afterRefusedSave { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
         orderDisk.letGo()
-        try await waitFor("the failed save", seconds: 5) { self.calendar.saveError != nil }
-        try await settle(seconds: 0.2)
+        try await waitFor("the change to be saved", seconds: 5) {
+            (try? self.eventsInFile().contains(event.uuidString)) == true
+        }
+        try await calendarSaved()
         try checkFileHoldsWhatIsShown()
-        try check(calendar.saveError == CalendarMessages.changesStillOpen && !calendar.changeStands, said)
+        try check(calendar.saveError == nil && !calendar.changeStands, said)
     }
 
     /// What is in the file then is no version from outside, neither for the next save nor for a reading.
@@ -1158,18 +1185,20 @@ extension DemoSelfCheck {
     var calendar: CalendarModel { model.calendar }
     /// The library that the step began with.
     var root: URL { safetyDirectory.deletingLastPathComponent().appending(path: "Library") }
-    private var eventsFile: URL { root.appending(path: "Calendar/.ithil/events.json") }
+    var eventsFile: URL { root.appending(path: "Calendar/.ithil/events.json") }
     /// Every save of events.json writes in it.
     private var hiddenFolder: URL { eventsFile.deletingLastPathComponent() }
     /// The one of the library that is open.
     var libraryFile: URL { (model.rootURL ?? root).appending(path: ".elenath/library.json") }
-    private var refused: String { CalendarMessages.saveFailed(DocumentStoreError.changedOnDisk) }
+    /// The title of the alert about a change that isn't saved, or is gone.
+    var notSaved: String { "Elenath couldn't save your calendar" }
+    var refused: String { CalendarMessages.saveFailed(DocumentStoreError.changedOnDisk) }
     var said: String { "the calendar said: \(calendar.saveError ?? "nothing")" }
     /// What the app said it couldn't do.
     var reported: String? { model.alerts.message(of: .operation) }
     /// The backups of events.json, and every safety copy.
     private var copiesOfTheCalendar: [URL] { [hiddenFolder.appending(path: "backups"), safetyDirectory] }
-    private var placesOfTheCalendar: [URL] { [eventsFile] + copiesOfTheCalendar }
+    var placesOfTheCalendar: [URL] { [eventsFile] + copiesOfTheCalendar }
 
     /// Opens the library again, and waits for nothing. The observer hears what its calendar does from then on.
     private func openAgain() async throws -> Openings {
@@ -1218,7 +1247,7 @@ extension DemoSelfCheck {
     }
 
     /// Changes events.json from outside.
-    private func changeOutside(_ change: (inout [String: Any]) -> Void) throws -> Data {
+    func changeOutside(_ change: (inout [String: Any]) -> Void) throws -> Data {
         var object = try jsonObject(in: eventsFile)
         change(&object)
         let changed = try JSONSerialization.data(withJSONObject: object)
@@ -1227,7 +1256,7 @@ extension DemoSelfCheck {
     }
 
     /// A change that leaves only the first events.
-    private func keeping(_ count: Int) -> (inout [String: Any]) -> Void {
+    func keeping(_ count: Int) -> (inout [String: Any]) -> Void {
         { $0["events"] = Array(($0["events"] as? [Any] ?? []).prefix(count)) }
     }
 
@@ -1263,7 +1292,7 @@ extension DemoSelfCheck {
         try await body()
     }
 
-    /// Adds an event that gets to the file, though the disk says that it didn't, and closes the alert.
+    /// Adds an event that gets to the file, though the disk says that it didn't. Nobody closes the alert.
     private func addAndGetNoAnswer() async throws {
         try await withoutAnswer {
             addEvent("Saved without an answer")
@@ -1271,7 +1300,6 @@ extension DemoSelfCheck {
         }
         try check(calendar.saveError != nil, "nothing was said about a save that failed")
         try checkFileHoldsWhatIsShown()
-        try await closeAlerts()
     }
 
     /// Checks how many times events.json is read while `body` runs and in the `seconds` after it.
@@ -1326,12 +1354,13 @@ extension DemoSelfCheck {
     private func checkReadOnly(_ newer: Data) async throws {
         try check(calendar.isReadOnly && !calendar.canEdit, "a calendar from a newer version can be changed")
         try check(calendar.saveError == CalendarMessages.saveFailed(DocumentStoreError.readOnly), said)
+        try check(model.alerts.message(of: .changeGone) != nil, "the user is asked to try again")
         try check(model.undoManager?.canUndo == false, "undo steps of the calendar shown before are left")
         try await closeAlerts()
         try check(try Data(contentsOf: eventsFile) == newer, "the newer calendar was written over")
     }
 
-    private func checkFileHoldsWhatIsShown() throws {
+    func checkFileHoldsWhatIsShown() throws {
         let events = try eventsInFile()
         try check(
             Set(events) == Set(calendar.library.events.map(\.id.uuidString)),

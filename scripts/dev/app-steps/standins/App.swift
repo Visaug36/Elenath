@@ -160,7 +160,7 @@ struct AppLog: Sendable {
         }
     }
     var librarySession = 0
-    let alerts = AlertQueue()
+    var alerts: AlertQueue { calendar.alerts }
     var session: EditorSession?
     var undoManager: UndoManager?
     var stepsInFlight = 0
@@ -271,25 +271,26 @@ struct AppLog: Sendable {
 /// Apple's pages tell. Where they don't, it is the harder way round: a sheet goes on closing when its window has let go
 /// of it, and an alert that is presented before that is over is never seen.
 @MainActor final class MainWindow {
-    private let alerts: AlertQueue
+    private let calendar: CalendarModel
     private let window = NSApp.windows[0]
+    private var alerts: AlertQueue { calendar.alerts }
     /// The alert on the screen, also while it closes.
     private var presented: AppAlert?
     private var isDrawnOpen = false
-    private var isDrawnWaiting = false
+    private var isDrawnWithAlerts = false
     private var looking: Task<Void, Never>?
     /// How often it was opened. What changes isn't drawn for a window that was closed since.
     private var opened = 0
     /// What a user would have missed, or wondered at.
     private(set) var faults: [String] = []
 
-    init(alerts: AlertQueue) { self.alerts = alerts }
+    init(calendar: CalendarModel) { self.calendar = calendar }
 
     func open() {
         opened += 1
         window.attachedSheet = nil
         window.isVisible = true
-        (presented, isDrawnOpen, isDrawnWaiting) = (nil, false, false)
+        (presented, isDrawnOpen, isDrawnWithAlerts) = (nil, false, false)
         draw()
     }
 
@@ -300,11 +301,14 @@ struct AppLog: Sendable {
         alerts.windowClosed()
     }
 
+    /// The user closes the alert, and SwiftUI tells nobody.
+    func closeAlertUnheard() { dismiss() }
+
     /// Like a view, it is drawn again when something that it read has changed.
     private func draw() {
         guard window.isVisible else { return }
-        let (alert, isOpen, wantsNext) = withObservationTracking {
-            (alerts.latest, alerts.isOpen, alerts.wantsNext)
+        let (alert, isOpen, hasAlerts) = withObservationTracking {
+            (alerts.latest, alerts.isOpen, alerts.hasAlerts)
         } onChange: { [weak self, opened] in
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(10))
@@ -318,12 +322,14 @@ struct AppLog: Sendable {
             isDrawnOpen = isOpen
             if isOpen, let alert { present(alert) } else { dismiss() }
         }
-        if wantsNext != isDrawnWaiting {
-            isDrawnWaiting = wantsNext
+        if hasAlerts != isDrawnWithAlerts {
+            isDrawnWithAlerts = hasAlerts
             looking?.cancel()
-            guard wantsNext else { return }
+            guard hasAlerts else { return }
             looking = Task { [alerts, window] in
-                await alerts.showWaiting { window.isVisible && window.attachedSheet == nil }
+                await alerts.showWaiting {
+                    window.isVisible ? window.attachedSheet == nil ? .free : .covered : .away
+                }
             }
         }
     }
@@ -335,10 +341,20 @@ struct AppLog: Sendable {
         }
         presented = alert
         let texts = [LibraryMessages.title(of: alert.kind), alert.message]
-        let buttons = alert.kind == .keptEdits ? ["Put Them Back", "Later"] : ["OK"]
+        let buttons =
+            switch alert.kind {
+            case .keptEdits: ["Put Them Back", "Later"]
+            case .calendarNotSaved, .homeNotSaved: ["Try Again", "OK"]
+            default: ["OK"]
+            }
         let content = NSView()
         content.subviews += texts.map { NSTextField(labelWithString: $0) }
-        content.subviews += buttons.map { title in NSButton(title: title) { [alerts] in alerts.close(alert) } }
+        content.subviews += buttons.map { title in
+            NSButton(title: title) { [calendar] in
+                calendar.alerts.close(alert)
+                if title == "Try Again" { calendar.retrySave() }
+            }
+        }
         let sheet = NSWindow()
         sheet.contentView = content
         window.attachedSheet = sheet
@@ -365,7 +381,7 @@ struct AppLog: Sendable {
 
     init(model: AppModel) {
         self.model = model
-        mainWindow = MainWindow(alerts: model.alerts)
+        mainWindow = MainWindow(calendar: model.calendar)
     }
 
     /// Opens a library as the app does, instead of the one that is open.

@@ -203,11 +203,18 @@ All", and its folders and notes. A folder's page has the folder's name and the s
 VoiceOver reads a space row as "Uni, space" or "Red Cross, sealed space", and the Inbox as "Inbox, 3 items".
 
 **Alerts** come one after another, in the order things happened: what goes wrong while an alert is open gets one of its
-own once that is closed. One also waits for a sheet that is open, and for the window when it is closed. "That didn't
-work" is the title for something the user asked for, "Elenath can't use that folder" for a folder they chose, and
-"Elenath looked after your library" for a settings file that was restored or a space that was sealed because its
-settings couldn't be read. Each of these has OK. When many notes can't be saved for one action, one alert tells why the
-first one couldn't. The calendar's own alerts aren't among them.
+own once that is closed. One also waits for a sheet that is open, and for the window when it is closed. When what an
+alert says is over, it closes by itself, or never comes. "That didn't work" is the title for something the user asked
+for, "Elenath can't use that folder" for a folder they chose, and "Elenath looked after your library" for a settings
+file that was restored or a space that was sealed because its settings couldn't be read. Each of these has OK. When
+many notes can't be saved for one action, one alert tells why the first one couldn't.
+
+**The calendar's alerts** are among them: "Elenath restored your calendar" for a calendar file that came back from a
+backup or the safety copy, "Elenath started an empty calendar" when there was nothing to bring it back from, "There was
+a problem with your files" for an event's files and folders, and "Elenath couldn't save your calendar". Each has OK.
+The last one also has Try Again (default) while a change to the calendar, or a subject's home, isn't saved yet. It
+closes by itself once that is saved. When another version of the calendar took the place of the change, the next alert
+says so, with OK only.
 
 **Alerts about kept edits.** When the library opens with edits kept in Recovery: "Elenath kept edits it
 couldn't save" / "2 notes couldn't be saved before Elenath closed. The text is safe: put it back where it was written,
@@ -564,13 +571,13 @@ another word, for as long as the file says the same as before.
 
 **A subject's home that isn't saved yet** stays as the user chose it. It is in the library file. When that one changed
 outside Elenath, nobody has to choose again: Elenath reads the file and saves the home in what it says now, without a
-word. When it can't be saved, the alert says "Elenath couldn't save the calendar's settings.", then why (for a file that
-can't be read "Elenath couldn't read the library file just now."), then "Your changes are still open in Elenath. Try
-again in a moment.", with Try Again. It says so once for each change. When the calendar's own file can't be saved either,
-one alert says both, a blank line apart, and Try Again tries both. Elenath also tries again by itself whenever it reads
-the library, and when the user chooses the same home again. When the library file is from a newer version, the alert says
-"Elenath couldn't save the calendar's settings. This library was saved by a newer version of Elenath. This version won't
-change it."
+word. When it can't be saved, the alert says "Elenath couldn't save the calendar's settings.", then why (for a file
+that can't be read "Elenath couldn't read the library file just now."), then "Your changes are still open in Elenath.
+Try again in a moment.", with Try Again. It says so once for each change. When the calendar's own file can't be saved
+either, that is an alert of its own, and Try Again in one of the two tries both. Elenath also tries again by itself
+whenever it reads the library, and when the user chooses the same home again. When the library file is from a newer
+version, the alert says "Elenath couldn't save the calendar's settings. This library was saved by a newer version of
+Elenath. This version won't change it."
 
 **Notifications** (drawn by macOS): Ithil's. Title "Physics Lecture in 10 min", body "14:00 – 15:30 · Room B204 ·
 4 files", the "Open Files" action. The same for sealed events. Identifiers start with `elenath.alert.`.

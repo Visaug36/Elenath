@@ -59,7 +59,7 @@ extension DemoSelfCheck {
         files.addFiles([source], to: withFiles)
         try await waitFor("the file to be copied", seconds: 30) { self.files.imports.isEmpty }
         try await settle(seconds: 0.5)
-        try check(files.lastError == nil, "copying a file into an event: \(files.lastError ?? "")")
+        try check(filesError == nil, "copying a file into an event: \(filesError ?? "")")
 
         try await calendarAct("delete it") { calendar.delete(withFiles, scope: .thisEvent) }
 
@@ -227,6 +227,32 @@ extension DemoSelfCheck {
         try await closeAlerts()
     }
 
+    /// The calendar's folder can't be written. The alert comes again after a click on Try Again that didn't help, and
+    /// the next one saves the change.
+    func calendarChangeIsTriedAgain() async throws {
+        let calendar = model.calendar
+        guard let folder = calendar.rootURL?.appending(path: ".ithil") else {
+            throw Failure(description: "the calendar isn't open")
+        }
+        try await holdWatcher()
+        defer { releaseWatcher() }
+        var event = calendar.newEvent(on: calendar.today, startMinute: 10 * 60)
+        event.title = "Self-check event, tried again"
+        let id = event.id.uuidString
+
+        try setWritable(false, folder)
+        calendar.add(event)
+        for isWritable in [false, true] {
+            try await alertSays("Elenath couldn't save your calendar", "Elenath couldn't save your latest changes.")
+            try setWritable(isWritable, folder)
+            try await click("Try Again")
+        }
+        try await noAlertComes()
+        try await waitFor("the event to be saved", seconds: 30) { !calendar.hasPendingSaves }
+        let events = try jsonObject(in: folder.appending(path: "events.json"))["events"] as? [[String: Any]] ?? []
+        try check(events.contains { $0["id"] as? String == id }, "the event that was tried again isn't in the file")
+    }
+
     /// library.json changes while Elenath can't read it. A home chosen then goes into what the file says now, and nobody
     /// has to choose it again. One chosen while the file can't be read stays, and is saved once it can.
     func libraryChangesOutside() async throws {
@@ -382,6 +408,12 @@ extension DemoSelfCheck {
             [.posixPermissions: isReadable ? 0o644 : 0], ofItemAtPath: file.path)
     }
 
+    /// Takes away the permission to write in a folder, or gives it back.
+    private func setWritable(_ isWritable: Bool, _ folder: URL) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: isWritable ? 0o755 : 0o555], ofItemAtPath: folder.path)
+    }
+
     /// What the watcher sees waits until `releaseWatcher()`, as it does for one of Elenath's own steps: a change made
     /// outside is then found by the save it stops, and never by the watcher first.
     private func holdWatcher() async throws {
@@ -399,8 +431,7 @@ extension DemoSelfCheck {
     private func closeAlerts() async throws {
         // An alert that is still opening gets there first.
         try await settle(seconds: 1)
-        model.calendar.showsSaveError = false
-        model.alerts.remove(.operation)
+        model.alerts.remove(.operation, .calendarNotSaved, .homeNotSaved, .changeGone)
         try await settle(seconds: 1)
         for window in NSApp.windows {
             guard let sheet = window.attachedSheet else { continue }
@@ -421,7 +452,7 @@ extension DemoSelfCheck {
         if let error = model.calendar.saveError {
             throw Failure(description: "\(name): the calendar reported: \(error)")
         }
-        if let error = files.lastError {
+        if let error = filesError {
             throw Failure(description: "\(name): the files reported: \(error)")
         }
     }
@@ -444,8 +475,20 @@ extension DemoSelfCheck {
         }
     }
 
+    /// What the files of events told the user.
+    private var filesError: String? { model.alerts.message(of: .files) }
+
     private func occurrence(of eventID: UUID) -> Occurrence? {
         guard let event = model.calendar.library.event(withID: eventID) else { return nil }
         return model.calendar.occurrence(id: Occurrence.ID(eventID: eventID, date: event.timing.startDate))
+    }
+}
+
+extension CalendarModel {
+    /// What the alerts say about a change that isn't saved or is gone, in the order of their kinds.
+    var saveError: String? {
+        let kinds: [AppAlert.Kind] = [.calendarNotSaved, .homeNotSaved, .changeGone]
+        let messages = kinds.compactMap { alerts.message(of: $0) }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n\n")
     }
 }

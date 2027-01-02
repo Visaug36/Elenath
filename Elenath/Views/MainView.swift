@@ -23,7 +23,6 @@ struct MainView: View {
         content
             .frame(minWidth: Metrics.windowMinimumWidth, minHeight: Metrics.windowMinimumHeight)
             .modifier(QueuedAlert())
-            .modifier(CalendarAlerts())
             .onAppear {
                 model.undoManager = undoManager
                 model.calendar.undoManager = undoManager
@@ -166,9 +165,9 @@ private struct QueuedAlert: ViewModifier {
             } message: { alert in
                 Text(verbatim: alert.message)
             }
-            .task(id: alerts.wantsNext) {
-                guard alerts.wantsNext else { return }
-                await alerts.showWaiting { window.isFree }
+            .task(id: alerts.hasAlerts) {
+                guard alerts.hasAlerts else { return }
+                await alerts.showWaiting { window.look }
             }
             .onDisappear {
                 alerts.windowClosed()
@@ -186,7 +185,15 @@ private struct QueuedAlert: ViewModifier {
                 model.alerts.close(alert)
                 model.postponeRecoveredEdits()
             }
-        case .recovery, .folder, .operation:
+        case .calendarNotSaved, .homeNotSaved:
+            Button("Try Again") {
+                model.alerts.close(alert)
+                model.calendar.retrySave()
+            }
+            Button("OK", role: .cancel) {
+                model.alerts.close(alert)
+            }
+        case .recovery, .folder, .operation, .calendarRestored, .calendarStartedOver, .changeGone, .files:
             Button("OK") {
                 model.alerts.close(alert)
             }
@@ -198,11 +205,10 @@ private struct QueuedAlert: ViewModifier {
 @MainActor private final class WindowReference {
     weak var view: NSView?
 
-    /// Whether it is on the screen and has no sheet. `isPresented` can't tell: it is false before the sheet of an alert
-    /// is gone.
-    var isFree: Bool {
-        guard let window = view?.window else { return false }
-        return window.isVisible && window.attachedSheet == nil
+    /// What it looks like now. `isPresented` can't tell: it is false before the sheet of an alert is gone.
+    var look: AlertWindow {
+        guard let window = view?.window, window.isVisible else { return .away }
+        return window.attachedSheet == nil ? .free : .covered
     }
 }
 

@@ -32,18 +32,6 @@ final class FilesController: CalendarChangeObserver {
     private(set) var imports: [Occurrence.ID: FileCopyProgress] = [:]
     /// The library is being moved to another folder (Settings › Files): no file work until it has reopened.
     var isMovingLibrary: Bool { model.isMovingLibrary }
-    /// The last failure as a sentence for the user. `MainView` shows it as an alert, then sets nil.
-    var lastError: String? = nil
-
-    /// For `.alert(isPresented:)`.
-    var showsLastError: Bool {
-        get { lastError != nil }
-        set {
-            if !newValue {
-                lastError = nil
-            }
-        }
-    }
 
     // MARK: - Private state
 
@@ -87,6 +75,10 @@ final class FilesController: CalendarChangeObserver {
         if model.state == .ready, let current = model.rootURL {
             startSession(at: current)
         }
+    }
+
+    private func tell(_ message: String) {
+        model.alerts.add(AppAlert(kind: .files, message: message))
     }
 
     // MARK: - Counts
@@ -242,14 +234,14 @@ final class FilesController: CalendarChangeObserver {
     /// Opens the file in its default app.
     func open(_ file: EventFile) {
         if !NSWorkspace.shared.open(file.url) {
-            lastError = FileMessages.couldNotOpenFile(name: file.name)
+            tell(FileMessages.couldNotOpenFile(name: file.name))
         }
     }
 
     /// Moves one file (or folder) from an event's folder to the Trash. Never deletes anything.
     func moveToTrash(_ file: EventFile) {
         guard model.canEdit, let folders else {
-            lastError = FileMessages.couldNotTrashFile(name: file.name, error: FilesError.notReady)
+            tell(FileMessages.couldNotTrashFile(name: file.name, error: FilesError.notReady))
             return
         }
         let session = self.session
@@ -264,7 +256,7 @@ final class FilesController: CalendarChangeObserver {
         if let failure {
             let reason = String(describing: failure)
             logger.error("Could not trash \(file.name, privacy: .private): \(reason, privacy: .private)")
-            lastError = FileMessages.couldNotTrashFile(name: file.name, error: failure)
+            tell(FileMessages.couldNotTrashFile(name: file.name, error: failure))
         } else {
             logger.info("Moved \(file.name, privacy: .private) to the Trash")
         }
@@ -307,21 +299,21 @@ final class FilesController: CalendarChangeObserver {
 
     /// Copies (never moves) `urls` into the occurrence's folder, creating it if needed, in the background
     /// with progress in `imports`. Files dropped while a copy into the same occurrence runs are copied
-    /// right after it. The occurrence must already be in the library (add a new event first). Failures
-    /// set `lastError`; cancelling is silent.
+    /// right after it. The occurrence must already be in the library (add a new event first). The user
+    /// hears of a failure; cancelling is silent.
     func addFiles(_ urls: [URL], to occurrence: Occurrence) {
         let sources = Self.uniqueFileURLs(urls)
         guard !sources.isEmpty else { return }
         guard !isMovingLibrary else {
-            lastError = FileMessages.cannotAddWhileMoving
+            tell(FileMessages.cannotAddWhileMoving)
             return
         }
         guard model.canEdit, folders != nil else {
-            lastError = FileMessages.cannotAddFilesNow
+            tell(FileMessages.cannotAddFilesNow)
             return
         }
         guard let current = model.occurrence(id: occurrence.id) else {
-            lastError = FileMessages.importFailed(FilesError.eventNotFound, progress: nil)
+            tell(FileMessages.importFailed(FilesError.eventNotFound, progress: nil))
             return
         }
         let id = current.id
@@ -438,7 +430,7 @@ final class FilesController: CalendarChangeObserver {
             let name = progress?.currentName ?? ""
             logger.error("Could not copy \(name, privacy: .private): \(reason, privacy: .private)")
             if !job.isCancelled {
-                lastError = FileMessages.importFailed(error, progress: progress)
+                tell(FileMessages.importFailed(error, progress: progress))
             }
         }
         // Its count is read again even if no view asked for it yet.
@@ -452,7 +444,7 @@ final class FilesController: CalendarChangeObserver {
         guard let queued = queuedSources.removeValue(forKey: id), !queued.isEmpty else { return }
         guard model.canEdit, !isMovingLibrary, let current = model.occurrence(id: id) else {
             imports[id] = nil
-            lastError = FileMessages.importFailed(FilesError.eventNotFound, progress: nil)
+            tell(FileMessages.importFailed(FilesError.eventNotFound, progress: nil))
             return
         }
         startImport(queued, for: current)
@@ -761,11 +753,11 @@ final class FilesController: CalendarChangeObserver {
         if let failure = report.failures.first {
             switch kind {
             case .carry:
-                lastError = FileMessages.couldNotRenameFolder(title: failure.title, error: failure.error)
+                tell(FileMessages.couldNotRenameFolder(title: failure.title, error: failure.error))
             case .trash:
-                lastError = FileMessages.couldNotTrashFolder(title: failure.title, error: failure.error)
+                tell(FileMessages.couldNotTrashFolder(title: failure.title, error: failure.error))
             case .putBack:
-                lastError = FileMessages.couldNotPutBackFolder(title: failure.title, error: failure.error)
+                tell(FileMessages.couldNotPutBackFolder(title: failure.title, error: failure.error))
             }
         }
         if report.changed > 0 || !report.failures.isEmpty {

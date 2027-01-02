@@ -1019,17 +1019,24 @@ func relocateFolder(_ chosen: URL)                   // only an existing library
   `AppAlert` is a kind, which gives it its title and buttons, and its words. They come on the screen in the order they
   were added (`add(_:)`), and the same one isn't there twice. `close(_:)` closes only the alert whose button was
   pressed, because SwiftUI can say so late. `remove(_:)` takes away a kind when what it says is over: what waits, and
-  the open one, which closes by itself when `isPresented` turns false (seen on macOS 27). What one action of the user
-  meets in many places, such as a full disk at every note, is one alert (`report(_:)` with all the errors). The
-  calendar's alerts aren't in the queue.
+  the open one, which closes by itself when `isPresented` turns false. What one action of the user meets in many
+  places, such as a full disk at every note, is one alert (`report(_:)` with all the errors). The calendar's alerts are
+  in the same queue, which `CalendarModel` gets when it is made.
   - *The next one comes when the sheet of the one before is gone.* `isPresented` is false earlier than that: `NSAlert`
-    calls its handler first, and takes its sheet away after it. So the window is asked (`showWaiting(whenFree:)`). It
-    has to be on the screen without an `attachedSheet` twice, with a pause between, in case it lets go of a sheet
+    calls its handler first, and takes its sheet away after it. So the window is asked (`showWaiting(on:)`). It has to
+    be on the screen without an `attachedSheet` twice in a row, with a pause between, in case it lets go of a sheet
     that is still closing. In the pause SwiftUI also draws the window without an alert, or it wouldn't present the next
     one. An alert waits for every other sheet of the window in the same way.
-  - *What waits doesn't have the view drawn again under an open alert* (`wantsNext` looks at it only while none is open).
+  - *Seen on macOS 27, by the crash check:* an alert is its window's `attachedSheet`, with its title and its words in
+    `NSTextField`s. A `performClick` on its button closes it, and so does `remove(_:)`, and the next one comes after
+    that. In its words, `AttributedString(localized:)` makes "2 notes" of a count.
+  - *What waits doesn't have the view drawn again under an open alert:* `hasAlerts` looks at it only while none is open.
     On Apple's forums, an alert whose view is evaluated again can miss that it was closed. `MainView` can still be drawn
     again for a reason of its own, such as another state of the library.
+  - *An alert that nobody says was closed doesn't hold up the others.* They would wait until the window is closed and
+    opened again. So the window is asked while an alert is open, too. Once the alert's sheet was there, and the window
+    is without one twice in a row, the alert counts as closed. One whose sheet was never seen is left alone, because
+    SwiftUI can still be on its way to presenting it.
   - *Without a window nothing is shown.* When it closes under an alert, nobody has pressed a button, and the same alert
     is the first one when there is a window again.
 - **Undo and Redo.** Text edits use the text view's own undo. Everything else (create, rename, move, delete,
@@ -1374,8 +1381,7 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
     changed. So does one that is refused with `readOnly`: the library is from a newer version and shown as read-only
     from then on, and the user is told that this one can't save the home.
   - *When it fails*, for the second time in a row or for another reason, the loop ends and the change stands. The user is
-    told once about each change; what starts the loop again by itself only logs. `saveError` has one message for
-    events.json and one for the settings, and the alert shows both.
+    told once about each change; what starts the loop again by itself only logs.
   - *Quitting and moving the library* wait for the loop, not for a change that stands. No loop starts while the library
     moves or none is open; one does when the move has failed and when a library opens. A library that is opened again, also
     in another place, still has the change on top; another library never gets it.
@@ -1440,6 +1446,21 @@ Ithil's app layer came across the same way, fitted into Elenath's window:
   the first reading that works after the file couldn't be read. No other reading does, or the user would be told at
   every report that it failed again. The version the store knew never takes its place: the watcher reports it when
   only the file's date changed, and when it is late with the save before the one that failed.
+- **What the calendar tells the user** goes into the main window's queue (`CalendarModel.alerts`), and each message
+  goes when its reason is over, whether its alert is open or waits. So no message takes the place of another one, and
+  nobody is asked to try again when there is nothing left to save.
+  - *A change to events.json isn't saved* (`calendarNotSaved`): over once a save works, because each one holds all of
+    the calendar, or when what was read from the file is shown. When the change is gone then, or can't be saved because
+    the calendar is from a newer version, `changeGone` says so in an alert of its own.
+  - *A home isn't saved* (`homeNotSaved`): over once library.json holds all of the settings that are shown.
+  - *Try Again*, which only these two have, takes both away and tries what isn't saved in both files (`retrySave()`).
+    What fails again is said again. A calendar without such a change, or whose change is on its way, isn't saved once
+    more: when another version has come meanwhile, the user would hear that a change is gone. A `changeGone` that waits
+    stays.
+  - *The calendar came back from a copy, or an empty one was started* (`calendarRestored`, `calendarStartedOver`). When
+    a library opens, everything that was said about the calendar before is over.
+  - *An event's files* (`files`): `FilesController` uses the calendar's queue. What went wrong with a file stays true,
+    so only the user closes it.
 - **Where it shows:** the `calendar` route (`CalendarDetailView`: Ithil's week and day grid, month, details,
   editor, files and search), the mini month and subjects in the sidebar under Calendar, `CalendarToolbar`
   while it's open, Up next on Today, the menu bar extra and Quick Capture's event line.

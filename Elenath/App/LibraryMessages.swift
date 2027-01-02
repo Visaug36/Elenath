@@ -13,6 +13,10 @@ enum LibraryMessages {
         case .keptEdits: String(localized: "Elenath kept edits it couldn't save")
         case .folder: String(localized: "Elenath can't use that folder")
         case .operation: String(localized: "That didn't work")
+        case .calendarRestored: String(localized: "Elenath restored your calendar")
+        case .calendarStartedOver: String(localized: "Elenath started an empty calendar")
+        case .calendarNotSaved, .homeNotSaved, .changeGone: String(localized: "Elenath couldn't save your calendar")
+        case .files: String(localized: "There was a problem with your files")
         }
     }
 

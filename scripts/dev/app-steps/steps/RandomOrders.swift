@@ -17,14 +17,13 @@ import os
 // closes one, its brackets go.
 // - 2r: a calendar from a newer version isn't read again while it is open. And its file is read twice: when it goes away in
 //   between, an empty calendar is shown.
-// - 2p: there is one message at a time. "Your change is gone" can be replaced before its alert is closed. It is also
-//   said when a save without a change was refused: after a Try Again with nothing left to save, or when the calendar on
-//   the screen was to take the place of a lost file.
 // - 6: when the file is gone or damaged, what comes from a backup or the safety copy takes the place of the calendar on the
 //   screen, which is newer.
 // - 11: a change that couldn't be saved is lost when the library closes.
 // - 74: a version that comes between the look that a save takes at the file and its write is saved over. The same when
 //   `load()` writes a restored or an empty calendar.
+// - No chunk has this one: "your change is gone" is also said when a save without a change was refused. The calendar on
+//   the screen was to take the place of a lost file then, or the change was saved and the disk said that it wasn't.
 
 extension DemoSelfCheck {
     /// `count` random orders, with the seeds from `firstSeed` on. The first one that goes wrong ends the step.
@@ -73,9 +72,7 @@ final class OrderLog: @unchecked Sendable {
         case note(String)
         case report(isSaving: Bool, isReading: Bool)
         case shown(Set<UUID>, String)
-        /// What was read came from a backup or the safety copy.
-        case restored
-        case said(String?)
+        case said(AppAlert.Kind, String)
         /// What the file held right before, what it holds now, and what the store had seen in it when it looked.
         /// Nil: it didn't look.
         case wrote(before: Set<UUID>, after: Set<UUID>, seen: Set<UUID>?)
@@ -351,7 +348,6 @@ struct SplitMix64: RandomNumberGenerator {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: object).write(to: file, options: .atomic)
         await open()
-        calendar.showsSaveError = false
         guard await quiet(3), calendar.state == .ready else { return (["the start didn't work"], []) }
         log.clear()
         log.add(.shown(Set(calendar.library.events.map(\.id)), "start"))
@@ -432,8 +428,8 @@ struct SplitMix64: RandomNumberGenerator {
                     if Bool.random(using: &random) { try? await Task.sleep(for: .microseconds(700)) }
                     await open()
                 } else {
-                    log.add(.note("the alert is closed"))
-                    calendar.showsSaveError = false
+                    log.add(.note("the alerts are closed"))
+                    calendar.alerts.remove(.calendarNotSaved, .changeGone)
                 }
             }
             switch Int.random(in: 0..<6, using: &random) {
@@ -468,20 +464,23 @@ struct SplitMix64: RandomNumberGenerator {
         let screen = Set(calendar.library.events.map(\.id))
         let inFile = OrderDisk.ids(in: try? Data(contentsOf: file))
         found += judge(screen: screen, inFile: inFile)
+        let alerts = [AppAlert.Kind.calendarNotSaved, .changeGone].compactMap { kind in
+            calendar.alerts.message(of: kind).map { inShort(kind, $0) }
+        }
         let ending =
             "screen \(name(screen)), file \(name(inFile)), stands \(calendar.changeStands), state \(calendar.state), "
-            + "read-only \(calendar.isReadOnly), said \(kind(calendar.calendarSaveError))"
+            + "read-only \(calendar.isReadOnly), alerts \(alerts)"
         return (found, story() + [ending])
     }
 
     // MARK: - What must be true
 
-    func kind(_ text: String?) -> String {
-        guard let text else { return "nothing" }
-        if text == CalendarMessages.saveFailed(DocumentStoreError.changedOnDisk) { return "GONE" }
-        if text == CalendarMessages.saveFailed(DocumentStoreError.readOnly) { return "GONE (newer)" }
-        if text == CalendarMessages.changesStillOpen { return "still open" }
-        return "not saved"
+    func inShort(_ kind: AppAlert.Kind, _ text: String) -> String {
+        switch kind {
+        case .changeGone: text == CalendarMessages.saveFailed(DocumentStoreError.readOnly) ? "GONE (newer)" : "GONE"
+        case .calendarNotSaved: text == CalendarMessages.changesStillOpen ? "still open" : "not saved"
+        default: "\(kind)"
+        }
     }
 
     /// What must be true, by the events' ids:
@@ -495,6 +494,8 @@ struct SplitMix64: RandomNumberGenerator {
     /// - in the end, with a disk that is well and one more report, the screen shows what the file says (DIFFERENT), or
     ///   a change stands, and the user was told after the last one (STANDS). None stands because the file couldn't be
     ///   read;
+    /// - only the user closes the alert that a change is gone, or a calendar that opens (TAKEN AWAY). Nobody is asked
+    ///   to try again when nothing is left to save (STILL ASKED);
     /// - a calendar that couldn't be opened is open by then, when its file can be shown (NOT OPEN).
     /// `run` sees to the rest: every save and every reading ends (HANG), and with a disk that is well another try saves
     /// the change that stands.
@@ -506,7 +507,7 @@ struct SplitMix64: RandomNumberGenerator {
         /// an empty calendar, and then this is all of it.
         var onScreenOnly: Set<UUID> = []
         var saidGone = false
-        var openMessage = "nothing"
+        var goneIsOpen = false
         var lastChange = -1
         /// A save was on its way that holds no change of the user's.
         var savedNoChange = false
@@ -520,14 +521,12 @@ struct SplitMix64: RandomNumberGenerator {
             case .change(let id):
                 unsaved.insert(id)
                 lastChange = index
-            case .said(let text):
-                let now = kind(text)
-                if now.hasPrefix("GONE") { saidGone = true }
-                if openMessage.hasPrefix("GONE"), now != "nothing", !now.hasPrefix("GONE") {
-                    found.append("(GONE was replaced by another message before the alert was closed: 2p)")
-                }
-                openMessage = now
-                if now != "nothing" { (lastFailureSaid, lastFailure) = (index, now) }
+            case .said(.changeGone, let text):
+                (saidGone, goneIsOpen) = (true, true)
+                (lastFailureSaid, lastFailure) = (index, inShort(.changeGone, text))
+            case .said(.calendarNotSaved, let text):
+                (lastFailureSaid, lastFailure) = (index, inShort(.calendarNotSaved, text))
+            case .said(.calendarRestored, _): isFromACopy = true
             case .shown(let ids, let kind):
                 let vanished = unsaved.intersection(screen).subtracting(ids)
                 let isAnotherVersion = kind == "restored" || kind == "newer"
@@ -538,7 +537,7 @@ struct SplitMix64: RandomNumberGenerator {
                 } else if vanished.isEmpty, onScreenOnly.isSubset(of: ids), saidGone, isAnotherVersion {
                     found.append(
                         savedNoChange
-                            ? "(told that a change is gone when only a save without one was refused: 2p)"
+                            ? "(told that a change is gone when only a save without one was refused)"
                             : "FALSE ALARM: told that a change is gone when none was")
                 }
                 if isAnotherVersion, isFromACopy, !screen.isSubset(of: ids) {
@@ -582,15 +581,21 @@ struct SplitMix64: RandomNumberGenerator {
                 unsaved = []
                 screen = []
                 onScreenOnly = []
-            case .note(let text):
-                if text.hasSuffix("Try Again") || text == "that write threw all the same" { savedNoChange = true }
-            case .restored: isFromACopy = true
+                goneIsOpen = false
+            case .note("the alerts are closed"): goneIsOpen = false
+            case .note("that write threw all the same"): savedNoChange = true
             case .read: isFromACopy = false
-            case .outside, .report, .writeFailed: break
+            case .outside, .report, .writeFailed, .said, .note: break
             }
         }
         for how in Set(atClose.values) {
             found.append("(unsaved when the library closed, \(how), and gone without a word: 11)")
+        }
+        if goneIsOpen, calendar.alerts.message(of: .changeGone) == nil {
+            found.append("TAKEN AWAY: nobody closed the alert that a change is gone")
+        }
+        if !calendar.changeStands, calendar.alerts.message(of: .calendarNotSaved) != nil {
+            found.append("STILL ASKED: the user can try again, and nothing is left to save")
         }
         if inFile == nil {
             found.append("(the file can't be shown in the end)")
@@ -625,8 +630,7 @@ struct SplitMix64: RandomNumberGenerator {
             case .report(let isSaving, let isReading):
                 "report" + (isReading ? " while reading" : isSaving ? " while saving" : "")
             case .shown(let ids, let kind): "  shown \(name(ids)) (\(kind))"
-            case .restored: "  from a backup or the safety copy"
-            case .said(let text): "  said: \(kind(text))"
+            case .said(let kind, let text): "  said: \(inShort(kind, text))"
             case .wrote(let before, let after, let seen):
                 "  wrote \(name(after)) over \(name(before))"
                     + (seen == nil ? " without a look" : seen == before ? "" : ", having seen \(name(seen))")

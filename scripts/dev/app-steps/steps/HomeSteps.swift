@@ -24,6 +24,10 @@ import Foundation
     Step(name: "a home is taken back while it can't be saved") { try await $0.homeTakenBack() },
     Step(name: "a home is refused again and again") { try await $0.homeAlwaysRefused() },
     Step(name: "an event and a home can't be saved") { try await $0.eventAndHomeNotSaved() },
+    Step(name: "a home is saved under its alert") { try await $0.homeSavedUnderAlert() },
+    Step(name: "the calendar changes outside Elenath behind the alert about a home") {
+        try await $0.calendarChangesBehindHome()
+    },
     Step(name: "a home waits while the library moves") { try await $0.homeWhileMoving() },
     Step(name: "a home isn't saved, and its library is opened again") { try await $0.homeInLibraryOpenedAgain() },
     Step(name: "a home isn't saved, and another library is opened") { try await $0.homeAndAnotherLibrary() },
@@ -348,29 +352,87 @@ extension DemoSelfCheck {
         try checkShown(sealed, of: subject)
     }
 
-    /// They are in two files. The alert says both, whichever fails first.
+    /// They are in two files, and each has an alert of its own, in the order they failed. Try Again tries both, and
+    /// what the other one would have said is over.
     func eventAndHomeNotSaved() async throws {
         watchNothing()
         let (subject, sealed, open) = try newHomes()
         let folders = [libraryFolder, root.appending(path: "Calendar/.ithil")]
-        for folder in folders { try setWritable(false, folder) }
+        let words = ["couldn't save your latest changes", "couldn't save the calendar's settings"]
         for (home, eventFirst) in [(sealed, true), (open, false)] {
+            for folder in folders { try setWritable(false, folder) }
             if eventFirst { addEvent("Not saved") }
             try await calendarSaved()
             calendar.setHome(home, forSubject: subject)
             try await calendarSaved()
             if !eventFirst { addEvent("Not saved either") }
             try await calendarSaved()
-            for text in ["couldn't save your latest changes", "couldn't save the calendar's settings"] {
-                try check(calendar.saveError?.contains(text) == true, "“\(text)” is missing: \(said)")
-            }
-            closeAlert()
+            try await alertSays(notSaved, words[eventFirst ? 0 : 1])
+
+            // Both fail again, and the other one for another reason.
+            let other = eventFirst ? libraryFile : eventsFile
+            try setReadable(false, other)
+            try await click("Try Again")
+            try await calendarSaved()
+            let messages = (calendar.saveError ?? "").components(separatedBy: "\n\n")
+            let expected = eventFirst ? [words[0], homeNotSaved] : [CalendarMessages.changesStillOpen, words[1]]
+            try check(messages.count == 2 && zip(messages, expected).allSatisfy { $0.contains($1) }, said)
+
+            try await alertSays(notSaved)
+            try setReadable(true, other)
+            for folder in folders { try setWritable(true, folder) }
+            try await click("Try Again")
+            try await calendarSaved()
+            try await noAlertComes()
+            try checkFileHoldsWhatIsShown()
+            try checkSaved(home, of: subject)
         }
-        for folder in folders { try setWritable(true, folder) }
-        calendar.retrySave()
-        try await calendarSaved()
-        try check(calendar.saveError == nil, said)
-        try checkSaved(open, of: subject)
+    }
+
+    /// First by a reading, then because the user takes it back.
+    func homeSavedUnderAlert() async throws {
+        watchNothing()
+        let (subject, sealed, open) = try newHomes()
+        for home in [sealed, open] {
+            try setReadable(false, libraryFile)
+            await model.reloadSpaces()
+            calendar.setHome(home, forSubject: subject)
+            try await alertSays(notSaved, homeNotSaved)
+            if home == sealed {
+                try setReadable(true, libraryFile)
+                await model.reloadSpaces()
+            } else {
+                calendar.setHome(sealed, forSubject: subject)
+            }
+            try await noAlertComes()
+        }
+        try setReadable(true, libraryFile)
+        try checkSaved(sealed, of: subject)
+    }
+
+    /// The user hears that a change is gone when one is, and Try Again for the home doesn't take that away. It doesn't
+    /// say so either when there was no change.
+    func calendarChangesBehindHome() async throws {
+        watchNothing()
+        let (subject, sealed, open) = try newHomes()
+        for (home, isChanged) in [(sealed, false), (open, true)] {
+            try setReadable(false, libraryFile)
+            await model.reloadSpaces()
+            calendar.setHome(home, forSubject: subject)
+            try await alertSays(notSaved, homeNotSaved)
+            _ = try changeOutside(keeping(2))
+            if isChanged { addEvent("Refused") }
+            try await calendarSaved()
+            try setReadable(true, libraryFile)
+            try await click("Try Again")
+            try await calendarSaved()
+            try checkSaved(home, of: subject)
+            if isChanged {
+                try await alertSays(notSaved, refused)
+                try await click("OK")
+            }
+            try await noAlertComes()
+        }
     }
 
     /// The move fails in the end. The user clicked Try Again during it, so the home is saved as soon as it can be.
@@ -636,9 +698,9 @@ extension DemoSelfCheck {
         model.stepsInFlight += 1
     }
 
+    /// The user has read what isn't saved.
     private func closeAlert() {
-        calendar.showsSaveError = false
-        NSApp.windows[0].attachedSheet = nil
+        model.alerts.remove(.calendarNotSaved, .homeNotSaved, .changeGone)
     }
 
     /// What the alert says while library.json can't be read.
@@ -685,11 +747,6 @@ extension DemoSelfCheck {
     }
 
     private var libraryFolder: URL { libraryFile.deletingLastPathComponent() }
-
-    func setWritable(_ isWritable: Bool, _ folder: URL) throws {
-        try FileManager.default.setAttributes(
-            [.posixPermissions: isWritable ? 0o755 : 0o555], ofItemAtPath: folder.path)
-    }
 
     private typealias Save = @MainActor () async throws -> CalendarSettings
 

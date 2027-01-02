@@ -208,7 +208,7 @@ final class AppModel {
         self.settings = settings
         self.defaults = defaults
         support = .standard
-        calendar = CalendarModel(options: options, settings: settings, defaults: defaults)
+        calendar = CalendarModel(options: options, settings: settings, defaults: defaults, alerts: alerts)
     }
 
     /// Opens the library: the demo folder, the saved folder, or `.needsFolder`. Call once at launch;

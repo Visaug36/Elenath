@@ -37,7 +37,8 @@ import os
         _ = try await DemoLibrary.write(
             to: root, safetyDirectory: safety, now: Date(), timeZone: .current, fileSystem: files)
 
-        let calendar = CalendarModel(options: LaunchOptions(), settings: AppSettings(), defaults: .standard)
+        let calendar = CalendarModel(
+            options: LaunchOptions(), settings: AppSettings(), defaults: .standard, alerts: AlertQueue())
         let model = AppModel(calendar: calendar, safetyDirectory: safety)
         let undoManager = UndoManager()
         calendar.undoManager = undoManager
@@ -48,27 +49,14 @@ import os
 
         os.onError = nil
         check.mainWindow.open()
-        let alerts = Task { await showAlerts(of: calendar) }
         defer {
             // Nothing of this step goes on in the next one.
             model.closeLibrary()
-            alerts.cancel()
             check.mainWindow.close()
         }
         try await check.step(step.name) { try await step.body(check) }
         let faults = check.mainWindow.faults
         try check.check(faults.isEmpty, faults.joined(separator: "; "))
-    }
-
-    /// The calendar's own alert: a sheet that stays open when its error is cleared, the harder of the two things that
-    /// an alert could do on a Mac.
-    @MainActor private static func showAlerts(of calendar: CalendarModel) async {
-        while !Task.isCancelled {
-            if calendar.saveError != nil, NSApp.windows[0].attachedSheet == nil {
-                NSApp.windows[0].attachedSheet = NSWindow()
-            }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
     }
 
     private static func write(_ line: String) {

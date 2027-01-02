@@ -1,7 +1,7 @@
 import AppKit
 import ElenathCore
 
-/// The crash check's step for the main window's alerts: what nobody could see without a Mac.
+/// The crash check's steps for the main window's alerts: what nobody could see without a Mac.
 extension DemoSelfCheck {
     /// Two more things happen while an alert is open. Each gets an alert of its own: one when the user has closed the
     /// alert before it, and one when what that says is over.
@@ -18,6 +18,21 @@ extension DemoSelfCheck {
         model.alerts.remove(.folder)
         try await alertSays("Elenath kept edits it couldn't save", "2 notes couldn't be saved before Elenath closed.")
         try await click("Later")
+        try await noAlertComes()
+    }
+
+    /// The event that files were dropped on is gone, and they say so in an alert of their own.
+    func filesFailUnderAlert() async throws {
+        model.report(NoteStoreError.tooLarge)
+        try await alertSays("That didn't work", LibraryMessages.operationFailed(NoteStoreError.tooLarge))
+        let today = model.calendar.today
+        let gone = Occurrence(
+            event: model.calendar.newEvent(on: today, startMinute: 10 * 60), date: today, start: .now, end: .now)
+        files.addFiles([FileManager.default.temporaryDirectory.appending(component: "Handout.txt")], to: gone)
+        try await click("OK")
+        try await alertSays(
+            "There was a problem with your files", FileMessages.importFailed(FilesError.eventNotFound, progress: nil))
+        try await click("OK")
         try await noAlertComes()
     }
 
@@ -50,7 +65,7 @@ extension DemoSelfCheck {
     func noAlertComes() async throws {
         try await settle(seconds: 1)
         try check(openSheet() == nil, "an alert is open; \(describeAlert())")
-        try check(model.alerts.shown == nil && !model.alerts.wantsNext, "an alert waits that never comes")
+        try check(!model.alerts.hasAlerts, "an alert waits that never comes")
     }
 
     private func openSheet() -> NSWindow? {
@@ -77,6 +92,6 @@ extension DemoSelfCheck {
     private func describeAlert() -> String {
         let views = alertViews().map { "\(type(of: $0)) \(($0 as? NSButton)?.title ?? "")" }
         let queue = "the queue shows \(model.alerts.shown?.message ?? "nothing")"
-        return "\(queue), wantsNext is \(model.alerts.wantsNext), and the sheet says \(openAlert()) in \(views)"
+        return "\(queue), hasAlerts is \(model.alerts.hasAlerts), and the sheet says \(openAlert()) in \(views)"
     }
 }

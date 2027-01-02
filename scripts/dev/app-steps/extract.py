@@ -19,9 +19,9 @@ TAKEN = [
         "handleResponse", "calendarDidChange", "handlePendingResponse"]),
     ("Elenath/App/DemoSelfCheck.swift", "DemoSelfCheck", ["step", "settle", "waitFor", "check", "say"]),
     ("Elenath/App/DemoSelfCheck+Calendar.swift", "DemoSelfCheck", [
-        "calendarChangesOutside", "libraryChangesOutside", "spaceChangesOutside", "spaceIsSealedWhileUnreadable",
-        "newerCalendarArrives", "jsonObject", "homeInFile", "setReadable", "holdWatcher", "releaseWatcher",
-        "closeAlerts"]),
+        "calendarChangesOutside", "calendarChangeIsTriedAgain", "libraryChangesOutside", "spaceChangesOutside",
+        "spaceIsSealedWhileUnreadable", "newerCalendarArrives", "jsonObject", "homeInFile", "setReadable",
+        "setWritable", "holdWatcher", "releaseWatcher", "closeAlerts"]),
     ("Elenath/App/DemoSelfCheck+Alerts.swift", "DemoSelfCheck", [
         "alertsComeOneAfterAnother", "alertSays", "click", "noAlertComes", "openSheet", "openAlert", "alertViews",
         "describeAlert"]),
@@ -32,6 +32,7 @@ TYPES = [
     ("Elenath/App/AppModel+Files.swift", "enum LibraryMoveError"),
     ("Elenath/App/LibraryWatcher.swift", "struct WatchedChange"),
     ("Elenath/Calendar/Notifications/NotificationDelegate.swift", "struct NotificationResponse"),
+    ("Elenath/App/DemoSelfCheck+Calendar.swift", "extension CalendarModel"),
 ]
 
 
